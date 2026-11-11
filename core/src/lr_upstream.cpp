@@ -519,23 +519,21 @@ bool isHtmlResponseBody(std::string_view contentType, std::string_view body) {
 
 bool isCloudflareBlockedBody(int status, std::string_view server,
                              std::string_view cfRay, std::string_view body) {
-    const bool cf_server =
-        toLower(server).find("cloudflare") != std::string::npos || !cfRay.empty();
-    if (status == 403 || status == 503 || status == 429) {
-        if (cf_server) {
-            return true;
-        }
-        const std::string lower = toLower(body);
-        if (lower.find("cloudflare") != std::string::npos &&
-            (lower.find("attention required") != std::string::npos ||
-             lower.find("sorry, you have been blocked") != std::string::npos ||
-             lower.find("just a moment...") != std::string::npos ||
-             lower.find("turnstile") != std::string::npos ||
-             lower.find("cf-wrapper") != std::string::npos)) {
-            return true;
-        }
+    // A relay behind Cloudflare still uses `server: cloudflare` and `cf-ray`
+    // for its own JSON errors. Those headers identify the edge, not a WAF
+    // challenge, so only the body can prove that the edge blocked us.
+    (void)server;
+    (void)cfRay;
+    if (status != 403 && status != 503 && status != 429) {
+        return false;
     }
-    return false;
+    const std::string lower = toLower(body);
+    return lower.find("cloudflare") != std::string::npos &&
+           (lower.find("attention required") != std::string::npos ||
+            lower.find("sorry, you have been blocked") != std::string::npos ||
+            lower.find("just a moment...") != std::string::npos ||
+            lower.find("turnstile") != std::string::npos ||
+            lower.find("cf-wrapper") != std::string::npos);
 }
 
 UpstreamFailure classifyUpstreamFailure(

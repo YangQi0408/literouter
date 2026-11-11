@@ -989,6 +989,12 @@ struct ProviderProbe {
 // console discovers what a relay actually serves.
 ProviderProbe probeProvider(const ProviderConfig &provider, int timeout_sec = 15);
 
+// Response-shape classifiers shared by the upstream call and the proxy's
+// terminal-error formatter. Both consumers must make the same WAF decision.
+bool isHtmlResponseBody(std::string_view contentType, std::string_view body);
+bool isCloudflareBlockedBody(int status, std::string_view server,
+                             std::string_view cfRay, std::string_view body);
+
 // What a failed upstream answer actually was, as opposed to what its status
 // code claims. One verdict feeds both decisions that used to be made in two
 // places and could disagree: whether the hop may be retried (the failover gate)

@@ -660,9 +660,8 @@ template <typename HeadersT>
 std::string summarizeHtmlError(std::string_view provider_id, int status,
                                const HeadersT &headers, std::string_view body) {
     const std::string cf_ray = headerValue(headers, "cf-ray");
-    const bool is_cf = !cf_ray.empty() ||
-                       toLower(headerValue(headers, "server")).find("cloudflare") != std::string::npos ||
-                       toLower(body).find("cloudflare") != std::string::npos;
+    const bool is_cf_block = isCloudflareBlocked(
+        status, headers, body);
 
     const std::string title = extractTagContent(body, "title");
     const std::string h1 = extractTagContent(body, "h1");
@@ -681,7 +680,7 @@ std::string summarizeHtmlError(std::string_view provider_id, int status,
     }
 
     std::string prefix;
-    if (is_cf) {
+    if (is_cf_block) {
         prefix = "Cloudflare WAF / protection blocked request";
     } else {
         prefix = std::format("Upstream returned HTTP {} with HTML error", status);

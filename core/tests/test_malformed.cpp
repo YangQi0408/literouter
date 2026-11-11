@@ -534,6 +534,102 @@ void testCloudflareBlockedFailsOver() {
     thread.join();
 }
 
+// Cloudflare fronts many ordinary API relays. A relay's own JSON 503 still
+// carries `server: cloudflare` and `cf-ray`, but it is a capacity failure rather
+// than a challenge. Misreading it as WAF protection hides the actual upstream
+// error and sends operators looking for a browser challenge that does not exist.
+void testCloudflareFrontedJson503IsNotWaf() {
+    lr_test::group("a Cloudflare-fronted JSON 503 is a capacity failure, not a WAF block");
+    httplib::Server relay;
+    relay.Post("/chat/completions", [](const httplib::Request &, httplib::Response &res) {
+        res.status = 503;
+        res.set_header("Server", "cloudflare");
+        res.set_header("CF-RAY", "test-capacity-ray");
+        res.set_content(
+            R"({"error":{"message":"Service temporarily unavailable","type":"api_error"}})",
+            "application/json");
+    });
+    const int port = relay.bind_to_any_port("127.0.0.1");
+    std::thread thread([&] { relay.listen_after_bind(); });
+    relay.wait_until_ready();
+
+    Fixture fixture;
+    if (!fixture.start(std::format("http://127.0.0.1:{}", port))) {
+        relay.stop();
+        thread.join();
+        return;
+    }
+
+    literouter::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    fixture.proxy.updateConfig(single);
+
+    const Exchange exchange = post(*fixture.client, /*stream=*/false);
+    LR_CHECK(exchange.client_ok);
+    LR_CHECK_EQ(exchange.status, 503);
+    LR_CHECK_MSG(exchange.body.find("Service temporarily unavailable") != std::string::npos,
+                 "the relay's JSON error was lost");
+
+    const auto snapshot = fixture.finish("Cloudflare-fronted JSON 503");
+    const auto logs = fixture.proxy.logsSince(0, 64);
+    const auto false_waf = std::ranges::find_if(logs, [](const literouter::LogEntry &entry) {
+        return entry.message.find("Cloudflare WAF blocked") != std::string::npos;
+    });
+    LR_CHECK_MSG(false_waf == logs.end(), "a JSON capacity 503 was labelled as a WAF block");
+    if (const auto *one = statOf(snapshot, "one"); one != nullptr) {
+        LR_CHECK_EQ(one->failures, 1);
+    }
+
+    relay.stop();
+    thread.join();
+}
+
+// The same distinction applies after an HTML error is wrapped for the caller.
+// Cloudflare can sit in front of an ordinary gateway page, so response headers
+// alone must not turn that page into a fabricated WAF challenge message.
+void testCloudflareFrontedHtml503IsNotWaf() {
+    lr_test::group("a Cloudflare-fronted HTML 503 is not described as a WAF block");
+    httplib::Server relay;
+    relay.Post("/chat/completions", [](const httplib::Request &, httplib::Response &res) {
+        res.status = 503;
+        res.set_header("Server", "cloudflare");
+        res.set_header("CF-RAY", "test-html-ray");
+        res.set_content(
+            "<!DOCTYPE html><html><head><title>Service unavailable</title></head>"
+            "<body><h1>Gateway is restarting</h1></body></html>",
+            "text/html");
+    });
+    const int port = relay.bind_to_any_port("127.0.0.1");
+    std::thread thread([&] { relay.listen_after_bind(); });
+    relay.wait_until_ready();
+
+    Fixture fixture;
+    if (!fixture.start(std::format("http://127.0.0.1:{}", port))) {
+        relay.stop();
+        thread.join();
+        return;
+    }
+
+    literouter::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    fixture.proxy.updateConfig(single);
+
+    const Exchange exchange = post(*fixture.client, /*stream=*/false);
+    LR_CHECK(exchange.client_ok);
+    LR_CHECK_EQ(exchange.status, 503);
+    LR_CHECK_MSG(exchange.body.find("Gateway is restarting") != std::string::npos,
+                 "the HTML error heading was lost");
+    LR_CHECK_MSG(exchange.body.find("Cloudflare WAF") == std::string::npos,
+                 "a Cloudflare-fronted HTML error was described as a WAF block");
+    LR_CHECK_MSG(exchange.body.find("Upstream returned HTTP 503 with HTML error") !=
+                     std::string::npos,
+                 "the wrapped error did not identify an ordinary upstream HTML error");
+    fixture.finish("Cloudflare-fronted HTML 503");
+
+    relay.stop();
+    thread.join();
+}
+
 // When every relay fails or there is no fallback, a Cloudflare 403 block HTML
 // must be converted into standard OpenAI JSON format instead of dumping raw HTML.
 void testCloudflareBlockedTerminalConvertsToJson() {
@@ -627,6 +723,8 @@ int main() {
     testStreamWithoutTerminatorCloses();
     testCommittedErrorOnStreamSurvives();
     testCloudflareBlockedFailsOver();
+    testCloudflareFrontedJson503IsNotWaf();
+    testCloudflareFrontedHtml503IsNotWaf();
     testCloudflareBlockedTerminalConvertsToJson();
     testStillWorksAfterwards();
     return LR_SUMMARY("test_malformed");
