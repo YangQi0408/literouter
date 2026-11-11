@@ -74,6 +74,10 @@ literouter-tray --no-autostart      # 移除
 literouter-tray --autostart-status  # 只查询
 ```
 
+登录自启会加上 `--quiet`，只启动托盘与网关；需要界面时右键 **Show**。
+手动启动默认打开浏览器，关闭浏览器不会停止中转。自启项会保存实际配置和状态目录的绝对路径，
+也支持 `--config 路径 --state-dir 路径` 指定；无需注册系统服务。
+
 它只写**用户级**位置，你可以手工删除、无需管理员权限：
 
 | 平台 | 位置 |

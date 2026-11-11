@@ -116,6 +116,7 @@ std::string readFile(const std::filesystem::path &path) {
     return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
 }
 
+#if defined(__APPLE__)
 std::string xmlEscape(const std::string &text) {
     std::string escaped;
     for (const char c : text) {
@@ -127,6 +128,48 @@ std::string xmlEscape(const std::string &text) {
     }
     return escaped;
 }
+#endif
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+// Desktop Entry string escaping is applied after Exec argument quoting.
+// Percent signs must also be escaped so paths cannot become field codes.
+std::string desktopArgument(const std::string &text) {
+    std::string quoted = "\"";
+    for (const char c : text) {
+        if (c == '%') quoted += "%%";
+        else {
+            if (c == '\\' || c == '"' || c == '`' || c == '$') quoted += '\\';
+            quoted += c;
+        }
+    }
+    quoted += '"';
+    std::string escaped;
+    for (const char c : quoted) {
+        if (c == '\\') escaped += "\\\\";
+        else if (c == '\n') escaped += "\\n";
+        else if (c == '\r') escaped += "\\r";
+        else if (c == '\t') escaped += "\\t";
+        else escaped += c;
+    }
+    return escaped;
+}
+#elif defined(_WIN32)
+std::wstring windowsArgument(const std::string &text) {
+    const auto wide = std::filesystem::path{std::u8string{
+        reinterpret_cast<const char8_t *>(text.data()), text.size()}}.wstring();
+    std::wstring quoted = L"\"";
+    std::size_t slashes = 0;
+    for (const wchar_t c : wide) {
+        if (c == L'\\') { ++slashes; continue; }
+        quoted.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+        slashes = 0;
+        quoted += c;
+    }
+    quoted.append(slashes * 2, L'\\');
+    quoted += L'"';
+    return quoted;
+}
+#endif
 
 } // namespace
 
@@ -167,13 +210,16 @@ AutostartStatus queryAutostart() {
     // the user is offered a rewrite rather than being told it is already on.
     const std::string contents = readFile(path);
     const std::string self = executablePath().string();
-    if (!self.empty() && contents.find(self) != std::string::npos) {
+    if (!self.empty() && (contents.find("Exec=" + desktopArgument(self) + " ") != std::string::npos ||
+        contents.find("Exec=/usr/bin/env -- " + desktopArgument(self) + " ") != std::string::npos) &&
+        contents.find("Hidden=true") == std::string::npos &&
+        contents.find("X-GNOME-Autostart-enabled=false") == std::string::npos) {
         return {AutostartState::Enabled, path, {}};
     }
     return {AutostartState::Disabled, path, "an autostart entry exists but points elsewhere"};
 }
 
-AutostartStatus enableAutostart() {
+AutostartStatus enableAutostart(const std::vector<std::string> &arguments) {
     const std::string path = autostartPath();
     if (path.empty()) {
         return {AutostartState::Unsupported, {}, "no XDG_CONFIG_HOME and no HOME"};
@@ -185,12 +231,18 @@ AutostartStatus enableAutostart() {
     // Exec is quoted because a path with a space would otherwise be split into
     // two arguments. X-GNOME-Autostart-enabled is what GNOME reads; the other
     // desktops ignore it and go by Hidden.
+    // GLib checks the first Exec token before expanding %% field codes. For
+    // executable paths containing %, use env to exec the expanded path; it is
+    // replaced by the tray process and adds no resident process.
+    std::string command = self.find('%') == std::string::npos ? "" : "/usr/bin/env -- ";
+    command += desktopArgument(self) + " --quiet";
+    for (const auto &argument : arguments) command += " " + desktopArgument(argument);
     const std::string contents =
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=literouter\n"
         "Comment=Local AI relay gateway\n"
-        "Exec=\"" + self + "\"\n"
+        "Exec=" + command + "\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"
         "Hidden=false\n";
@@ -243,7 +295,7 @@ AutostartStatus queryAutostart() {
     return {AutostartState::Enabled, path, {}};
 }
 
-AutostartStatus enableAutostart() {
+AutostartStatus enableAutostart(const std::vector<std::string> &loginArguments) {
     const std::string path = autostartPath();
     if (path.empty()) {
         return {AutostartState::Unsupported, {}, "HOME is not set"};
@@ -256,11 +308,15 @@ AutostartStatus enableAutostart() {
     // start a copy that LaunchServices does not associate with the app.
     const std::filesystem::path bundle = bundlePathFromExecutable(executable);
     const std::string target = xmlEscape(bundle.empty() ? executable.string() : bundle.string());
-    const std::string arguments = bundle.empty()
+    std::string arguments = bundle.empty()
         ? "        <string>" + target + "</string>\n"
         : "        <string>/usr/bin/open</string>\n"
           "        <string>-a</string>\n"
-          "        <string>" + target + "</string>\n";
+          "        <string>" + target + "</string>\n"
+          "        <string>--args</string>\n";
+    arguments += "        <string>--quiet</string>\n";
+    for (const auto &argument : loginArguments)
+        arguments += "        <string>" + xmlEscape(argument) + "</string>\n";
     const std::string contents =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
@@ -341,7 +397,7 @@ AutostartStatus queryAutostart() {
     return {AutostartState::Enabled, path, {}};
 }
 
-AutostartStatus enableAutostart() {
+AutostartStatus enableAutostart(const std::vector<std::string> &arguments) {
     const std::string path = autostartPath();
     if (path.empty()) {
         return {AutostartState::Unsupported, {}, "cannot resolve the Startup folder"};
@@ -367,6 +423,13 @@ AutostartStatus enableAutostart() {
         return {AutostartState::Unsupported, path, "cannot create a shell link"};
     }
     link->SetPath(self.c_str());
+    std::wstring command = L"--quiet";
+    for (const auto &argument : arguments) command += L" " + windowsArgument(argument);
+    const HRESULT configured = link->SetArguments(command.c_str());
+    if (FAILED(configured)) {
+        link->Release();
+        return {AutostartState::Unsupported, path, "cannot persist the shell link"};
+    }
     link->SetDescription(L"literouter");
     link->SetWorkingDirectory(self.parent_path().c_str());
 

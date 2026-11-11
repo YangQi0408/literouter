@@ -85,6 +85,16 @@ The macOS and Windows install forms install the **desktop app** (tray icon with 
 3. Double-clicking starts the gateway inside the app's own process, opens `http://127.0.0.1:8787/ui/` in your browser, and puts an icon in the system tray. The app has **no window of its own** — the console is the interface;
 4. The tray menu has two entries: **Show** opens the console, **Exit** stops the gateway and quits.
 
+Closing the browser keeps the gateway running. `literouter-tray --autostart`
+registers a user login entry with `--quiet`, retaining absolute config and state
+paths. Use `--config PATH --state-dir PATH` to choose them. Linux quiet launch
+waits up to 30 seconds for the tray panel; compositor sessions such as niri must
+support XDG desktop autostart. Manual launch opens the browser by default.
+
+To migrate from a system service, copy and validate its active configuration and
+desired telemetry in user-owned locations first. Once the tray is ready, stop
+and disable the service and launch the tray. **Exit** then stops its own gateway.
+
 > If a gateway is already running (say you started `literouter serve` yourself), the app **adopts** it — it opens that instance's console, keeps the icon, and does not stop a gateway it did not start.
 
 #### Windows: using the installer

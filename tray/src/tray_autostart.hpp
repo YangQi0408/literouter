@@ -18,6 +18,7 @@
 
 #include <string>
 #include <filesystem>
+#include <vector>
 
 namespace lrtray {
 
@@ -49,7 +50,9 @@ AutostartStatus queryAutostart();
 
 // Writes the entry for the running executable. Returns the resulting status;
 // check `.state` rather than assuming success.
-AutostartStatus enableAutostart();
+// Login always uses --quiet. Additional arguments retain the selected config
+// and state paths without relying on the environment of a terminal session.
+AutostartStatus enableAutostart(const std::vector<std::string> &arguments = {});
 
 // Removes the entry. Idempotent: removing a missing entry is Disabled, not an
 // error.

@@ -74,6 +74,11 @@ literouter-tray --no-autostart      # remove it
 literouter-tray --autostart-status  # report it
 ```
 
+Login entries use `--quiet` to start the tray and gateway silently; choose
+**Show** when you need the console. Manual launch opens the browser, and closing
+it keeps the gateway running. The entry retains absolute config and state paths;
+use `--config PATH --state-dir PATH` to choose them. No system service is needed.
+
 The entry goes in a **user-scoped** location you can delete by hand, no elevation needed:
 
 | Platform | Path |

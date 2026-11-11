@@ -95,6 +95,8 @@ no way to reach it.
 
 ```bash
 literouter-tray                    # run the app
+literouter-tray --quiet            # run without opening the browser
+literouter-tray --config /path/config.json --state-dir /path/state
 literouter-tray --autostart        # add a sign-in entry, then run
 literouter-tray --no-autostart     # remove it, then run
 literouter-tray --autostart-status # report it and exit
@@ -104,6 +106,10 @@ The app inherits the environment, so `LITEROUTER_CONFIG` and
 `LITEROUTER_STATE_DIR` work as they do everywhere else. On first run it writes
 the seed config if there is none — "double-click and it works" has to mean that.
 A config that exists but does not parse is reported rather than replaced.
+
+Closing the browser leaves the tray and gateway running. On Linux the tray
+waits for GLib events, with a one-second timer to check signals and console
+shutdown. It does not create a graphics window or a WebView.
 
 ### When a gateway is already running
 
@@ -141,6 +147,25 @@ that you can delete by hand without elevation:
 | Linux | `$XDG_CONFIG_HOME/autostart/literouter.desktop` |
 | macOS | `~/Library/LaunchAgents/io.github.yangqi0408.literouter.plist` |
 | Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\literouter.lnk` |
+
+Login entries pass `--quiet`, so signing in starts the tray and gateway without
+opening a browser. **Show** opens it when needed. The entry also records absolute
+config and state paths, including paths selected with `LITEROUTER_CONFIG` /
+`LITEROUTER_STATE_DIR` or `--config` / `--state-dir`. Environment variable secrets
+still need to be available in the desktop session; their values are never copied
+into the entry. Linux quiet launches wait up to 30 seconds for the panel's
+StatusNotifierWatcher before failing.
+
+On niri and similar compositors, the session must process XDG desktop autostart
+entries. Keep the extracted app directory at a stable path before enabling
+autostart.
+
+When migrating from a CLI system service, first copy its active config and any
+desired telemetry into user-owned locations and validate the copied config.
+Once the tray is ready, stop and disable the old service, then launch
+`literouter-tray --quiet --autostart --config /path/config.json --state-dir /path/state`.
+This lets **Exit** stop the gateway the tray owns. An attached external gateway
+continues running on tray exit.
 
 Deliberately *not* used, and why:
 

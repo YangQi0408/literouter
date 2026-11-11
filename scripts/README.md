@@ -33,6 +33,19 @@ effective configuration and can also check a real status reply. Its module
 docstring contains a complete isolated invocation. `web/dist/` must remain in
 sync with the frontend build even on hosts that have no Node.js at compile time.
 
+On Linux, validate the packaged tray with the system Python (requires dbus and
+PyGObject):
+
+```bash
+/usr/bin/python3 scripts/verify_tray.py --tray staging/package/literouter-tray \
+  --cli staging/package/literouter
+```
+
+This uses a private D-Bus watcher, browser stub, temporary home and dynamic
+ports. It checks silent launch, delayed panel startup, Show/Exit, idle wakeups,
+real desktop autostart path escaping, console/signal shutdown, and attachment to
+an external gateway.
+
 ## Linux archive
 
 ```bash
