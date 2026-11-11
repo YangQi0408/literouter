@@ -1213,6 +1213,54 @@ std::string adaptResponsesToChat(std::string_view responses_request_json) {
     return dumpJson(chat);
 }
 
+constexpr std::string_view kEncryptedPartPlaceholder = "[encrypted content omitted]";
+
+bool isEncryptedResponsesPart(const json &part) {
+    if (!part.is_object() || part.value("type", "") != "encrypted_content") {
+        return false;
+    }
+    const auto content = part.find("encrypted_content");
+    return content != part.end() && content->is_string() && !content->get_ref<const std::string &>().empty();
+}
+
+int replaceEncryptedResponsesParts(json &parts) {
+    if (!parts.is_array()) {
+        return 0;
+    }
+    int replaced = 0;
+    for (auto &part : parts) {
+        if (!isEncryptedResponsesPart(part)) {
+            continue;
+        }
+        part = json{{"type", "input_text"}, {"text", kEncryptedPartPlaceholder}};
+        ++replaced;
+    }
+    return replaced;
+}
+
+std::optional<std::size_t> currentResponsesRootTaskIndex(const json &input) {
+    for (std::size_t index = input.size(); index > 0; --index) {
+        const auto &item = input[index - 1];
+        if (!item.is_object()) {
+            continue;
+        }
+        const std::string type = item.value("type", "");
+        if (type == "compaction_trigger" || type == "additional_tools") {
+            continue;
+        }
+        if (type != "agent_message") {
+            return std::nullopt;
+        }
+        const std::string author = item.value("author", "");
+        const std::string recipient = item.value("recipient", "");
+        if (author == "/root" && !recipient.empty() && recipient != "/root") {
+            return index - 1;
+        }
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
 std::string stripResponsesState(std::string_view responses_request_json, int &stripped) {
     stripped = 0;
     json root = json::parse(responses_request_json, nullptr, false);
@@ -1224,7 +1272,9 @@ std::string stripResponsesState(std::string_view responses_request_json, int &st
         ++stripped;
     }
     if (auto input = root.find("input"); input != root.end() && input->is_array()) {
-        for (auto &item : *input) {
+        const auto current_root_task = currentResponsesRootTaskIndex(*input);
+        for (std::size_t index = 0; index < input->size(); ++index) {
+            auto &item = (*input)[index];
             if (!item.is_object()) continue;
             if (item.contains("id")) {
                 item.erase("id");
@@ -1240,6 +1290,32 @@ std::string stripResponsesState(std::string_view responses_request_json, int &st
                     ++stripped;
                 } else {
                     ++field;
+                }
+            }
+
+            // Codex multi-agent turns keep opaque state inside content arrays:
+            // function results and older delegated tasks use an
+            // `encrypted_content` part rather than a top-level field. A relay
+            // can only validate ciphertext issued by its own backend, so replay
+            // across a relay is rejected even after the top-level fields are
+            // gone. Replace historical parts with visible text. Keep only the
+            // latest root-to-subagent task delegated in this turn; its
+            // encrypted payload carries the instructions. Child-to-root
+            // results are history and must never masquerade as that task.
+            const std::string type = item.value("type", "");
+            if (type == "function_call_output" || type == "custom_tool_call_output") {
+                auto output = item.find("output");
+                if (output != item.end()) {
+                    stripped += replaceEncryptedResponsesParts(*output);
+                }
+            } else if (type == "agent_message") {
+                const bool keep = current_root_task && index == *current_root_task;
+                if (keep) {
+                    continue;
+                }
+                auto content = item.find("content");
+                if (content != item.end()) {
+                    stripped += replaceEncryptedResponsesParts(*content);
                 }
             }
         }

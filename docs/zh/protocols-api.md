@@ -164,7 +164,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
    - 适用于支持 OpenAI 新一代 Responses 协议的上游端点。
    - 默认鉴权：`Authorization: Bearer <api_key>`；路径 `/v1/responses`。
    - 该协议是**有状态**的：应答里的 item（`msg_…` / `rs_…` / 工具调用）与加密思维链 `encrypted_content` 由创建它的服务端存储与加密。若上游是在多个 Azure OpenAI 资源间轮转、且不做会话粘性的中转站，会话的下一轮落到别的资源上会被拒为 400（`The requested item was created under a different Azure OpenAI resource` / `The encrypted content for item rs_… could not be verified`）。
-   - 对策是 `providers[].strip_responses_state: true`：转发前剥离 `input` 中每个 item 的 `id`、item 上任何 `encrypted*` 字段以及顶层 `previous_response_id`，让每个请求变成无状态形态。消息正文、`call_id` 与工具参数照常透传；有剥离字段时重新序列化，请求日志记录数量。代价是模型不再跨轮接续隐藏思维链，每轮重新推理。该选项默认关闭，非 Responses 形态会产生校验告警。实现移植自 [codex-strip-proxy](https://github.com/AnnaofArendelle/codex-strip-proxy)（作者 AnnaofArendelle）。
+   - 对策是 `providers[].strip_responses_state: true`：转发前剥离 `input` 中每个 item 的 `id`、item 上任何 `encrypted*` 字段、顶层 `previous_response_id`，以及函数输出和历史多 agent 消息里的嵌套 `encrypted_content` 片段，让每个请求变成无状态形态。本轮最后一条 `agent_message` 保留，避免子 agent 丢失任务。消息正文、`call_id` 与工具参数照常透传；有剥离字段时重新序列化，请求日志记录数量。代价是模型不再跨轮接续隐藏思维链，每轮重新推理。该选项默认关闭，非 Responses 形态会产生校验告警。实现移植自 [codex-strip-proxy](https://github.com/AnnaofArendelle/codex-strip-proxy)（作者 AnnaofArendelle）。
 5. **`azure`**（Azure OpenAI）：
    - 报文与 `openai` 同形，避免协议转换；路径、鉴权不同：模型是 deployment，带 api-version，密钥走 api-key。
    - 路径：`/openai/deployments/{model}/chat/completions?api-version={api_version}`，`api_version` 留空时用 `2024-10-21`。

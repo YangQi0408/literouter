@@ -3391,8 +3391,9 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
     route.targets = {literouter::RouteTarget{.provider = relay.id, .model = {}}};
     config.routes = {route};
 
-    // The shape a real Codex turn replays: item ids, an encrypted reasoning
-    // chain, and the id of the response the previous turn produced.
+    // The shape a real Codex multi-agent turn replays: item ids, an encrypted
+    // reasoning chain, nested ciphertext in tool history, and the id of the
+    // response the previous turn produced.
     const json replay{{"model", kRouteModel},
                       {"previous_response_id", "resp_previous"},
                       {"input", json::array({json{{"type", "message"}, {"id", "msg_1"},
@@ -3400,7 +3401,11 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
                                                   {"content", json::array({json{{"type", "input_text"},
                                                                                 {"text", "hi"}}})}},
                                              json{{"type", "reasoning"}, {"id", "rs_1"},
-                                                  {"encrypted_content", "gAAA"}}})}};
+                                                  {"encrypted_content", "gAAA"}},
+                                             json{{"type", "function_call_output"},
+                                                  {"call_id", "call_1"},
+                                                  {"output", json::array({json{{"type", "encrypted_content"},
+                                                                               {"encrypted_content", "gBBB"}}})}}})}};
 
     literouter::ProxyServer proxy;
     const auto started = proxy.start(config);
@@ -3439,6 +3444,10 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
                      "an item id survived the strip: " + forwarded.dump());
         LR_CHECK_MSG(!forwarded["input"][1].contains("encrypted_content"),
                      "the encrypted reasoning chain survived the strip: " + forwarded.dump());
+        LR_CHECK_MSG(forwarded["input"][2]["output"][0]["type"] == "input_text" &&
+                         forwarded["input"][2]["output"][0]["text"] ==
+                             "[encrypted content omitted]",
+                     "nested function-output ciphertext survived the strip: " + forwarded.dump());
         // The conversation itself is not the state: it has to arrive intact or
         // the relay would be answering a different question.
         LR_CHECK_MSG(forwarded["input"][0]["content"][0]["text"] == "hi",
@@ -3463,7 +3472,7 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
         if (entry.path != "/v1/responses") {
             continue;
         }
-        if (entry.message.find("stripped 4 Responses state fields") != std::string::npos) {
+        if (entry.message.find("stripped 5 Responses state fields") != std::string::npos) {
             saw_strip_note = true;
         }
         if (entry.message.find("stripped") != std::string::npos &&
@@ -3473,6 +3482,43 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
     }
     LR_CHECK_MSG(saw_strip_note, "the log never said how much the strip removed");
     LR_CHECK_MSG(!saw_untouched_note, "a request with nothing to strip still claimed a strip count");
+
+    // In a live multi-agent turn the trailing item can be a child result, not
+    // the root's next task. Both the completed root task and the child result
+    // are history, so neither ciphertext may survive.
+    json multi_agent_replay = replay;
+    multi_agent_replay["input"].push_back(
+        json{{"type", "agent_message"},
+             {"author", "/root"},
+             {"recipient", "/root/worker"},
+             {"content", json::array({json{{"type", "input_text"},
+                                           {"text", "Message Type: NEW_TASK\nPayload:\n"}},
+                                      json{{"type", "encrypted_content"},
+                                           {"encrypted_content", "gAAA-task"}}})}});
+    multi_agent_replay["input"].push_back(
+        json{{"type", "agent_message"},
+             {"author", "/root/worker"},
+             {"recipient", "/root"},
+             {"content", json::array({json{{"type", "input_text"},
+                                           {"text", "Message Type: FINAL_ANSWER\nPayload:\n"}},
+                                      json{{"type", "encrypted_content"},
+                                           {"encrypted_content", "gAAA-result"}}})}});
+    relay_a.resetCounters();
+    const Hit multi_agent = postJson(proxy.boundPort(), "/v1/responses", multi_agent_replay.dump());
+    LR_CHECK_EQ(multi_agent.status, 200);
+    const json forwarded_multi = json::parse(relay_a.lastChatBody(), nullptr, false);
+    LR_CHECK_MSG(forwarded_multi.is_object(), "the multi-agent request did not reach the relay");
+    if (forwarded_multi.is_object()) {
+        LR_CHECK_MSG(forwarded_multi["input"][3]["content"][1]["type"] == "input_text" &&
+                         forwarded_multi["input"][3]["content"][1]["text"] ==
+                             "[encrypted content omitted]",
+                     "the completed root-to-child task ciphertext survived: " +
+                         forwarded_multi.dump());
+        LR_CHECK_MSG(forwarded_multi["input"][4]["content"][1]["type"] == "input_text" &&
+                         forwarded_multi["input"][4]["content"][1]["text"] ==
+                             "[encrypted content omitted]",
+                     "the child-result ciphertext survived: " + forwarded_multi.dump());
+    }
 
     // Streamed turns go through a different code path and must be stripped too.
     relay_a.setMode(StubRelay::Mode::Stream);

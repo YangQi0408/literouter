@@ -380,6 +380,115 @@ void testResponsesStateStrip() {
     LR_CHECK_MSG(out["input"][1]["summary"].is_array(), out.dump());
     LR_CHECK_MSG(out["tools"][0]["name"] == "shell", out.dump());
 
+    // Codex multi-agent v2 also places ciphertext inside content arrays. A
+    // replay from another relay cannot validate those parts, even though they
+    // are not top-level item fields. Historical tasks and tool results become
+    // visible placeholders; the trailing task for this turn stays encrypted so
+    // the receiving sub-agent still knows what it was asked to do.
+    const std::string agent_replay = R"({
+        "model":"gpt-6-astra","input":[
+            {"type":"agent_message","author":"/root","recipient":"/root/old","content":[
+                {"type":"input_text","text":"Message Type: NEW_TASK\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-old"}
+            ]},
+            {"type":"function_call_output","call_id":"call_1","output":[
+                {"type":"input_text","text":"tool result"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-result"}
+            ]},
+            {"type":"custom_tool_call_output","call_id":"call_2","output":[
+                {"type":"encrypted_content","encrypted_content":"gAAAA-custom"}
+            ]},
+            {"type":"agent_message","author":"/root","recipient":"/root/worker","content":[
+                {"type":"input_text","text":"Message Type: NEW_TASK\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-current"}
+            ]},
+            {"type":"compaction_trigger"}
+        ]
+    })";
+    int agent_stripped = 0;
+    const json agent_out = json::parse(stripResponsesState(agent_replay, agent_stripped));
+    LR_CHECK_MSG(agent_stripped == 3,
+                 std::format("stripped {} nested fields, expected 3", agent_stripped));
+    LR_CHECK_MSG(agent_out["input"][0]["content"][1]["type"] == "input_text" &&
+                     agent_out["input"][0]["content"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 agent_out.dump());
+    LR_CHECK_MSG(agent_out["input"][1]["output"][1]["type"] == "input_text" &&
+                     agent_out["input"][1]["output"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 agent_out.dump());
+    LR_CHECK_MSG(agent_out["input"][2]["output"][0]["type"] == "input_text" &&
+                     agent_out["input"][2]["output"][0]["text"] ==
+                         "[encrypted content omitted]",
+                 agent_out.dump());
+    LR_CHECK_MSG(agent_out["input"][3]["content"][1]["type"] == "encrypted_content" &&
+                     agent_out["input"][3]["content"][1]["encrypted_content"] ==
+                         "gAAAA-current",
+                 "the current sub-agent task was removed: " + agent_out.dump());
+
+    // A child result can be the trailing agent_message while the main agent
+    // waits for it. Its ciphertext belongs to the child backend and must not be
+    // preserved as though it were the root's task.
+    const std::string child_result_tail = R"({
+        "model":"gpt-6-astra","input":[
+            {"type":"agent_message","author":"/root","recipient":"/root/worker","content":[
+                {"type":"input_text","text":"Message Type: NEW_TASK\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-task"}
+            ]},
+            {"type":"agent_message","author":"/root/worker","recipient":"/root","content":[
+                {"type":"input_text","text":"Message Type: FINAL_ANSWER\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-result"}
+            ]},
+            {"type":"compaction_trigger"}
+        ]
+    })";
+    int child_stripped = 0;
+    const json child_out = json::parse(stripResponsesState(child_result_tail, child_stripped));
+    LR_CHECK_MSG(child_stripped == 2,
+                 std::format("stripped {} child-result fields, expected 2; input={}",
+                             child_stripped, child_out.dump()));
+    LR_CHECK_MSG(child_out["input"][0]["content"][1]["type"] == "input_text" &&
+                     child_out["input"][0]["content"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 "the completed root task ciphertext survived: " + child_out.dump());
+    LR_CHECK_MSG(child_out["input"][1]["content"][1]["type"] == "input_text" &&
+                     child_out["input"][1]["content"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 "the child result ciphertext survived: " + child_out.dump());
+
+    // Once the delegated task is complete, that old root-to-child message is
+    // history too. If its ciphertext remains while the result is stripped, the
+    // next main-agent turn can still fail to decode it.
+    const std::string completed_child = R"({
+        "model":"gpt-6-astra","input":[
+            {"type":"agent_message","author":"/root","recipient":"/root/worker","content":[
+                {"type":"input_text","text":"Message Type: NEW_TASK\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-old-task"}
+            ]},
+            {"type":"agent_message","author":"/root/worker","recipient":"/root","content":[
+                {"type":"input_text","text":"Message Type: FINAL_ANSWER\nPayload:\n"},
+                {"type":"encrypted_content","encrypted_content":"gAAAA-result"}
+            ]},
+            {"type":"message","role":"user","content":[
+                {"type":"input_text","text":"continue"}
+            ]}
+        ]
+    })";
+    int completed_stripped = 0;
+    const json completed_out =
+        json::parse(stripResponsesState(completed_child, completed_stripped));
+    LR_CHECK_MSG(completed_stripped == 2,
+                 std::format("stripped {} completed-child fields, expected 2",
+                             completed_stripped));
+    LR_CHECK_MSG(completed_out["input"][0]["content"][1]["type"] == "input_text" &&
+                     completed_out["input"][0]["content"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 "the completed child task ciphertext survived: " + completed_out.dump());
+    LR_CHECK_MSG(completed_out["input"][1]["content"][1]["type"] == "input_text" &&
+                     completed_out["input"][1]["content"][1]["text"] ==
+                         "[encrypted content omitted]",
+                 "the completed child result ciphertext survived: " + completed_out.dump());
+
     // A request that carries nothing to strip is returned byte for byte, not
     // re-serialised: the same-protocol fast path promises the client's own bytes.
     const std::string clean = R"({"model":"m","input":[{"role":"user","content":"hi"}]})";

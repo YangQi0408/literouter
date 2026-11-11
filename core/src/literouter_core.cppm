@@ -108,9 +108,12 @@ struct ProviderConfig {
     std::string aws_session_token;
     // Strip the server-side state the Responses API carries, before the request
     // leaves for this relay: every input item's `id`, any `encrypted*` field on
-    // an item (an encrypted reasoning chain), and the top-level
-    // `previous_response_id`. Everything else — message text, tool call ids and
-    // arguments — is forwarded untouched.
+    // an item (an encrypted reasoning chain), the top-level
+    // `previous_response_id`, and nested ciphertext in tool outputs and
+    // multi-agent history. A trailing root-to-subagent `agent_message` is kept
+    // so the child still receives this turn's task; once a child response or a
+    // later item follows it, its ciphertext is history too. Everything else —
+    // message text, tool call ids and arguments — is forwarded untouched.
     //
     // This exists because Azure OpenAI stores items and encrypts reasoning
     // content *per resource*, and a relay that load-balances across several
@@ -1097,10 +1100,14 @@ std::string adaptChatResponse(const ProviderConfig &provider,
 std::string adaptResponsesToChat(std::string_view responses_request_json);
 
 // Removes the server-side state a Responses request carries — every input
-// item's `id`, any `encrypted*` field on an item, and the top-level
-// `previous_response_id` — so the request can be served by any resource of a
-// multi-resource relay (see ProviderConfig::strip_responses_state). Returns the
-// rewritten body and, through `stripped`, how many fields were removed.
+// item's `id`, any `encrypted*` field on an item, the top-level
+// `previous_response_id`, and nested ciphertext in function outputs and
+// multi-agent history — so the request can be served by any resource of a
+// multi-resource relay (see ProviderConfig::strip_responses_state). A trailing
+// root-to-subagent agent message is retained as this turn's delegated task;
+// child results and completed tasks are treated as history. Returns the
+// rewritten body and, through `stripped`, how many state values were removed or
+// replaced.
 //
 // A body that is not a JSON object, or an item that is not, is returned
 // unchanged rather than rejected: this is a workaround in front of a relay, not
