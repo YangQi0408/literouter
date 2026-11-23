@@ -2,7 +2,6 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { App } from '@/App'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { I18nProvider } from '@/lib/i18n'
 import { ThemeProvider } from '@/lib/theme'
 import { StoreProvider } from '@/store'
@@ -15,11 +14,9 @@ createRoot(container).render(
   <StrictMode>
     <ThemeProvider>
       <I18nProvider>
-        <TooltipProvider delayDuration={300}>
-          <StoreProvider>
-            <App />
-          </StoreProvider>
-        </TooltipProvider>
+        <StoreProvider>
+          <App />
+        </StoreProvider>
       </I18nProvider>
     </ThemeProvider>
   </StrictMode>,

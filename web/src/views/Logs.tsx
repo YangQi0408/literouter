@@ -2,6 +2,7 @@ import { ArrowDownWideNarrow, Download, Pause, Play, Search, SlidersHorizontal, 
 import { useDeferredValue, useMemo, useState } from 'react'
 
 import { LogTable } from '@/components/LogTable'
+import { TokenCount } from '@/components/TokenCount'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -9,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useI18n } from '@/lib/i18n'
 import { ACTIVITY_KINDS, activityTotals, filterActivity } from '@/lib/activity'
 import { activityAsCsv, activityAsJson } from '@/lib/activity-export'
-import { humanCount, humanTokens } from '@/lib/format'
+import { humanCount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
@@ -117,7 +118,7 @@ export function Logs({ initialQuery = '', onConfigureLogging }: { initialQuery?:
         </div>
         <div className="flex min-h-12 flex-wrap items-center gap-x-5 gap-y-2 border-b border-border/70 bg-muted/15 px-5 py-3 text-xs text-muted-foreground">
           <span className="font-medium text-foreground" aria-live="polite">{t('activityCount', { shown: filtered.length, total: logs.length })}</span>
-          {totals.tokens > 0 ? <span><span className="font-medium text-foreground">{humanTokens(totals.tokens)}</span> {t('activitySummaryTokens')}</span> : null}
+          {totals.tokens > 0 ? <span><TokenCount prompt={totals.promptTokens} completion={totals.completionTokens} className="font-medium text-foreground" /> {t('activitySummaryTokens')}</span> : null}
           {totals.costUsd > 0 ? <span><span className="font-medium text-foreground">${totals.costUsd.toFixed(4)}</span> {t('activitySummaryCost')}</span> : null}
           {totals.cacheHits > 0 ? <span><span className="font-medium text-foreground">{humanCount(totals.cacheHits)}</span> {t('activitySummaryCache')}</span> : null}
           <span className="ml-auto flex items-center gap-2">

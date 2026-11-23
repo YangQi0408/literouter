@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { TokenCount } from '@/components/TokenCount'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { LogEntry } from '@/lib/api'
 import { humanBytes, humanTokens, humanMillis } from '@/lib/format'
@@ -102,7 +103,7 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
                 <td><div className="max-w-36 truncate text-xs" title={entry.provider}>{entry.provider || '—'}</div>{entry.cache_status ? <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground"><Database className="size-3" />{cacheLabel(t, entry.cache_status)}</div> : null}</td>
                 <td className="text-right"><Badge variant="outline" className={statusBadgeClass(entry.status)}>{entry.status || '—'}</Badge></td>
                 <td className="whitespace-nowrap text-right font-mono text-xs tnum" title={latencyTitle(entry)}>{entry.latency_ms ? humanMillis(entry.latency_ms) : '—'}</td>
-                <td className="whitespace-nowrap text-right font-mono text-xs tnum">{tokenTotal(entry) > 0 ? humanTokens(tokenTotal(entry)) : '—'}</td>
+                <td className="whitespace-nowrap text-right font-mono text-xs tnum"><TokenCount prompt={entry.prompt_tokens} completion={entry.completion_tokens}>{tokenTotal(entry) > 0 ? humanTokens(tokenTotal(entry)) : '—'}</TokenCount></td>
                 <td className="whitespace-nowrap text-right font-mono text-xs tnum">{entry.cost_usd > 0 ? `$${entry.cost_usd.toFixed(4)}` : '—'}</td>
                 <td className="max-w-72 text-xs leading-relaxed text-muted-foreground"><p className="line-clamp-2 break-words">{entry.message || '—'}</p></td>
                 <td className="w-10"><Button size="icon" variant="ghost" className="size-8 text-muted-foreground group-hover:text-primary" aria-label={`${t('activityInspect')} ${entry.request_id || entry.seq}`} title={t('activityInspect')} onClick={() => setSelected(entry)}><ArrowUpRight className="size-4" /></Button></td>
@@ -114,7 +115,8 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
 
       <div className="max-h-[65dvh] divide-y overflow-auto md:hidden">
         {entries.map((entry) => (
-          <button key={entry.seq} type="button" onClick={() => setSelected(entry)} className="block w-full space-y-3 px-4 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" aria-label={`${t('activityInspect')} ${entry.request_id || entry.seq}`}>
+          <div key={entry.seq} className="block w-full space-y-3 px-4 py-4 text-left">
+            <button type="button" onClick={() => setSelected(entry)} className="block w-full space-y-3 rounded text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${t('activityInspect')} ${entry.request_id || entry.seq}`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2"><Badge variant="outline" className={levelBadgeClass(entry.level)}>{levelName(entry.level)}</Badge><span className="font-mono text-[11px] text-muted-foreground">{entry.time}</span></div>
               <div className="flex items-center gap-1.5"><Badge variant="outline" className={statusBadgeClass(entry.status)}>{entry.status || '—'}</Badge><ChevronRight className="size-3.5 text-muted-foreground" /></div>
@@ -122,14 +124,15 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
             <div className="space-y-1"><p className="truncate font-mono text-sm font-medium">{entry.model || kindName(entry.kind)}</p><p className="truncate text-xs text-muted-foreground">{entry.provider || kindName(entry.kind)}{entry.stream ? ` · ${t('activityStream')}` : ''}{entry.failover ? ` · ${t('activityFailover')}` : ''}{entry.cache_status ? ` · ${cacheLabel(t, entry.cache_status)}` : ''}</p></div>
             {requestLine(entry) ? <div className="space-y-1 font-mono text-[11px] text-muted-foreground"><p className="truncate" title={requestLine(entry)}>{requestLine(entry)}</p>{protocolLine(entry) ? <p className="truncate" title={protocolLine(entry)}>{protocolLine(entry)}</p> : null}{entry.client_ip || entry.user_agent ? <p className="truncate" title={[entry.client_ip, entry.user_agent].filter(Boolean).join(' · ')}>{[entry.client_ip, entry.user_agent].filter(Boolean).join(' · ')}</p> : null}</div> : null}
             {entry.message ? <p className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">{entry.message}</p> : null}
+            </button>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
               {entry.latency_ms ? <span className="flex items-center gap-1.5"><Clock3 className="size-3" />{humanMillis(entry.latency_ms)}</span> : null}
               {entry.request_bytes > 0 ? <span>{humanBytes(entry.request_bytes)} ↑</span> : null}
               {entry.bytes > 0 ? <span>{humanBytes(entry.bytes)} ↓</span> : null}
-              {tokenTotal(entry) > 0 ? <span>{t('activityTokenCount', { count: humanTokens(tokenTotal(entry)) })}</span> : null}
+              {tokenTotal(entry) > 0 ? <TokenCount prompt={entry.prompt_tokens} completion={entry.completion_tokens}>{t('activityTokenCount', { count: humanTokens(tokenTotal(entry)) })}</TokenCount> : null}
               {entry.cost_usd > 0 ? <span>${entry.cost_usd.toFixed(4)}</span> : null}
             </div>
-          </button>
+          </div>
         ))}
       </div>
 
@@ -176,9 +179,9 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
             {tokenTotal(selected) > 0 || selected.cost_usd > 0 ? <section className="space-y-4">
               <h3 className="text-sm font-medium">{t('activityUsage')}</h3>
               <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-xl border bg-muted/20 p-4 sm:gap-y-5 sm:p-5">
-                <DetailField label={t('activityInputTokens')}>{humanTokens(selected.prompt_tokens)}</DetailField>
-                <DetailField label={t('activityOutputTokens')}>{humanTokens(selected.completion_tokens)}</DetailField>
-                <DetailField label={t('activityTotalTokens')}>{humanTokens(tokenTotal(selected))}</DetailField>
+                <DetailField label={t('activityInputTokens')}><TokenCount prompt={selected.prompt_tokens} completion={selected.completion_tokens} display="prompt" /></DetailField>
+                <DetailField label={t('activityOutputTokens')}><TokenCount prompt={selected.prompt_tokens} completion={selected.completion_tokens} display="completion" /></DetailField>
+                <DetailField label={t('activityTotalTokens')}><TokenCount prompt={selected.prompt_tokens} completion={selected.completion_tokens} /></DetailField>
                 <DetailField label={t('activityCost')}>{selected.cost_usd > 0 ? `$${selected.cost_usd.toFixed(6)}` : '—'}</DetailField>
               </dl>
             </section> : null}

@@ -1,12 +1,13 @@
 import type { LucideIcon } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
 export interface MetricProps {
   icon: LucideIcon
   label: string
-  value: string
-  sub?: string
+  value: ReactNode
+  sub?: ReactNode
   /** 0..1 — draws the progress line under the value (success rate). */
   ratio?: number
   long?: boolean

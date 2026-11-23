@@ -179,6 +179,8 @@ In the modern, embedded Web Console, you can:
 
 > 💡 *Command-line enthusiasts can also configure everything via CLI: `literouter providers add <id> --base-url <url> --key-env <VAR>`.*
 
+Token counts use `K/M/B/T` abbreviations (`B` means billion). Hover or focus a dotted-underlined count in the overview, model table, relay metrics or logs to see the full total, input and output counts with thousands separators. Click to keep the panel open, or tap on mobile. Each row's copy button copies an integer without commas. Use Escape, the close button or an outside click to dismiss; Tab or Arrow Down enters the panel from the count.
+
 ### Step 3: Send a Test Request
 ```bash
 curl http://127.0.0.1:8787/v1/chat/completions \

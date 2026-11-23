@@ -3,6 +3,7 @@ import { useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { TokenCount } from '@/components/TokenCount'
 import type { HealthState } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { formatTokens, stateBadgeClass } from '@/lib/present'
@@ -107,7 +108,7 @@ export function RelayHealth({ onInspect }: { onInspect: (provider: string) => vo
               </summary>
               <div className="mt-3 grid grid-cols-2 gap-4 rounded-xl border border-border/60 bg-muted/20 p-4 lg:grid-cols-4">
                 <div><div className="text-[11px] text-muted-foreground">{t('overviewP95')}</div><div className="mt-1.5 text-xs font-medium tnum">{stat.latency_ms_p95 ? humanMillis(stat.latency_ms_p95) : '—'}</div></div>
-                <div><div className="text-[11px] text-muted-foreground">{t('colTokens')}</div><div className="mt-1.5 text-xs font-medium tnum">{formatTokens(stat)}</div></div>
+                <div><div className="text-[11px] text-muted-foreground">{t('colTokens')}</div><div className="mt-1.5 text-xs font-medium tnum"><TokenCount prompt={stat.tokens_prompt} completion={stat.tokens_completion}>{formatTokens(stat)}</TokenCount></div></div>
                 <div><div className="text-[11px] text-muted-foreground">{t('colBytes')}</div><div className="mt-1.5 break-words text-xs font-medium tnum">{humanBytes(stat.bytes_in)} / {humanBytes(stat.bytes_out)}</div></div>
                 <div><div className="text-[11px] text-muted-foreground">{t('colCost')}</div><div className="mt-1.5 text-xs font-medium tnum">{stat.cost_usd > 0 ? `$${stat.cost_usd.toFixed(4)}` : '—'}</div></div>
                 <div className="col-span-2 border-t border-border/65 pt-3 lg:col-span-4"><div className="text-[11px] text-muted-foreground">{t('lastError')}</div><p className="mt-1.5 break-words text-xs leading-relaxed text-muted-foreground">{state?.last_error || t('overviewNoError')}</p></div>

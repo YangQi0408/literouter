@@ -39,9 +39,11 @@ export function filterActivity(
 }
 
 export function activityTotals(entries: LogEntry[]) {
-  const totals = { requests: entries.length, tokens: 0, costUsd: 0, cacheHits: 0, failed: 0 }
+  const totals = { requests: entries.length, tokens: 0, promptTokens: 0, completionTokens: 0, costUsd: 0, cacheHits: 0, failed: 0 }
   for (const entry of entries) {
     totals.tokens += (entry.prompt_tokens || 0) + (entry.completion_tokens || 0)
+    totals.promptTokens += entry.prompt_tokens || 0
+    totals.completionTokens += entry.completion_tokens || 0
     totals.costUsd += entry.cost_usd || 0
     if (entry.cache_status === 'hit') totals.cacheHits += 1
     if (entry.level === 'error') totals.failed += 1

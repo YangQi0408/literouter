@@ -22,15 +22,16 @@ import {
 } from 'lucide-react'
 
 import { Metric } from '@/components/Metric'
+import { TokenCount } from '@/components/TokenCount'
 import { toast } from 'sonner'
 import { HourlyTrend } from '@/components/HourlyTrend'
 import { RelayHealth } from '@/components/RelayHealth'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { humanBytes, humanCount, humanTokens, humanUptime, humanMillis, pct, successRatio } from '@/lib/format'
+import { humanBytes, humanCount, humanUptime, humanMillis, pct, successRatio } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
-import { clientBaseUrl, totalTokens } from '@/lib/present'
+import { clientBaseUrl } from '@/lib/present'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
@@ -135,8 +136,8 @@ export function Overview({ onNavigate, onInspectRelay }: { onNavigate?: (page: '
               ratio={successRatio(snapshot.total_success, snapshot.total_requests)}
               sub={`${humanCount(snapshot.total_success)} ${t('ok')} · ${humanCount(snapshot.total_failure)} ${t('failed')}`} />
             <Metric icon={ArrowDownUp} tone="blue" label={t('metricTokens')}
-              value={humanTokens(totalTokens(snapshot.tokens_prompt, snapshot.tokens_completion))}
-              sub={`${humanTokens(snapshot.tokens_prompt)} ${t('prompt')} · ${humanTokens(snapshot.tokens_completion)} ${t('completion')}`} />
+              value={<TokenCount prompt={snapshot.tokens_prompt} completion={snapshot.tokens_completion} />}
+              sub={<><TokenCount prompt={snapshot.tokens_prompt} completion={snapshot.tokens_completion} display="prompt" /> {t('prompt')} · <TokenCount prompt={snapshot.tokens_prompt} completion={snapshot.tokens_completion} display="completion" /> {t('completion')}</>} />
             <Metric icon={Coins} tone="amber" label={t('metricCost')}
               value={snapshot.cost_usd > 0 ? `$${snapshot.cost_usd.toFixed(4)}` : '—'} sub={t('costSub')} />
           </div>
@@ -221,8 +222,8 @@ export function Overview({ onNavigate, onInspectRelay }: { onNavigate?: (page: '
                             <div className="mt-1 text-[10px] text-muted-foreground">{t('overviewModelSuccess')} {humanCount(stat.successes)} · {t('overviewModelFailures')} {humanCount(stat.failures)}</div>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 tnum">
-                            <div>{humanTokens(stat.tokens_prompt + stat.tokens_completion)}</div>
-                            <div className="mt-1 text-[10px] text-muted-foreground">{humanTokens(stat.tokens_prompt)} / {humanTokens(stat.tokens_completion)}</div>
+                            <div><TokenCount prompt={stat.tokens_prompt} completion={stat.tokens_completion} /></div>
+                            <div className="mt-1 text-[10px] text-muted-foreground"><TokenCount prompt={stat.tokens_prompt} completion={stat.tokens_completion} display="prompt" /> / <TokenCount prompt={stat.tokens_prompt} completion={stat.tokens_completion} display="completion" /></div>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 tnum">{stat.cost_usd > 0 ? `$${stat.cost_usd.toFixed(4)}` : '—'}</td>
                           <td className="whitespace-nowrap px-4 py-3 tnum">{stat.latency_ms_avg > 0 ? humanMillis(stat.latency_ms_avg) : '—'}</td>

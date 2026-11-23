@@ -27,6 +27,12 @@ export function humanTokens(value: number): string {
     : `${Math.round(scaled).toFixed(0)}${unit}`
 }
 
+/** Never claim exactness after JSON numbers have exceeded JS integer precision. */
+export function exactTokenCount(value: number): string | null {
+  if (!Number.isSafeInteger(value) || value < 0) return null
+  return value.toLocaleString('en-US', { maximumFractionDigits: 0 })
+}
+
 export function humanBytes(value: number): string {
   const n = Number(value || 0)
   if (n < 1024) return `${n} B`

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { humanBytes, humanCount, humanTokens, humanDuration, humanMillis, humanUptime, pct, successRatio } from '@/lib/format'
+import { exactTokenCount, humanBytes, humanCount, humanTokens, humanDuration, humanMillis, humanUptime, pct, successRatio } from '@/lib/format'
 
 /** These tables are not invented here: they are the same values core/tests/
  *  test_util.cpp pins for the C++ formatters, which the CLI uses.
@@ -48,6 +48,14 @@ describe('humanDuration compacts', () => {
 })
 
 describe('the compact metric formats', () => {
+  it.each([
+    [0, '0'], [1250, '1,250'], [4044606853, '4,044,606,853'],
+    [14948659, '14,948,659'], [Number.MAX_SAFE_INTEGER, '9,007,199,254,740,991'],
+    [Number.MAX_SAFE_INTEGER + 1, null], [Infinity, null], [NaN, null], [-1, null], [1.5, null],
+  ])('exactTokenCount(%s) = %s', (value, want) => {
+    expect(exactTokenCount(value as number)).toBe(want)
+  })
+
   it.each([
     [0, '0'],
     [999, '999'],

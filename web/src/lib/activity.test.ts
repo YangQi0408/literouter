@@ -40,6 +40,7 @@ describe('request activity', () => {
     expect(filterActivity(entries, '', 'all', 'all', 'cache').map((e) => e.seq)).toEqual([2])
     expect(filterActivity(entries, '', 'all', 'all', 'failover').map((e) => e.seq)).toEqual([3])
     expect(filterActivity(entries, '127.0.0.1', 'all', 'all').map((e) => e.seq)).toEqual([3, 2, 1])
-    expect(activityTotals(entries)).toEqual({ requests: 3, tokens: 15, costUsd: 0.0012, cacheHits: 1, failed: 1 })
+    expect(activityTotals(entries)).toEqual({ requests: 3, tokens: 15, promptTokens: 10, completionTokens: 5, costUsd: 0.0012, cacheHits: 1, failed: 1 })
+    expect(activityTotals(filterActivity(entries, '', 'all', 'all', 'errors'))).toEqual({ requests: 1, tokens: 0, promptTokens: 0, completionTokens: 0, costUsd: 0, cacheHits: 0, failed: 1 })
   })
 })

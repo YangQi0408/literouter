@@ -21,8 +21,9 @@ export default defineConfig({
     cssCodeSplit: false,
     modulePreload: false,
     sourcemap: false,
-    // The gateway embeds one JS asset; retain a size budget for that entry.
-    chunkSizeWarningLimit: 600,
+    // The gateway embeds one JS asset. Exact token popovers bring it to ~607 kB
+    // (~185 kB gzip); keep a small, explicit budget above the measured bundle.
+    chunkSizeWarningLimit: 620,
     rollupOptions: {
       output: {
         entryFileNames: 'app.js',

@@ -178,6 +178,8 @@ literouter serve
 
 > 💡 *偏好命令行的用户也可以完全通过 CLI 完成配置：`literouter providers add <id> --base-url <url> --key-env <VAR>`。*
 
+Token 数以 `K/M/B/T` 简写（`B` 为十亿）。在总览、模型表、中转站指标或日志中，悬停或键盘聚焦带点状下划线的数字即可查看总计、输入与输出的千分位完整值；点击可固定展开，手机上点按查看。每行的复制按钮提供不带逗号的整数。按 Esc、关闭按钮或点击外部收起浮层；键盘可用 Tab 或下方向键进入浮层操作。
+
 ### 第 3 步：发送测试请求
 ```bash
 curl http://127.0.0.1:8787/v1/chat/completions \
