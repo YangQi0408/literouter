@@ -61,7 +61,9 @@ describe('the table badges', () => {
 
 describe('formatTokens', () => {
   it('adds the two directions and shows a dash for none', () => {
-    expect(formatTokens({ tokens_prompt: 1200, tokens_completion: 300 } as never)).toBe('1.5k')
+    // Token counts use K/M/B/T consistently across the summary and tables.
+    expect(formatTokens({ tokens_prompt: 1200, tokens_completion: 300 } as never)).toBe('1.5K')
+    expect(formatTokens({ tokens_prompt: 2_000_000_000, tokens_completion: 0 } as never)).toBe('2.0B')
     expect(formatTokens({ tokens_prompt: 0, tokens_completion: 0 } as never)).toBe('—')
   })
 })

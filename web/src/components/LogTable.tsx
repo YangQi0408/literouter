@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { LogEntry } from '@/lib/api'
-import { humanBytes, humanCount, humanMillis } from '@/lib/format'
+import { humanBytes, humanTokens, humanMillis } from '@/lib/format'
 import { levelBadgeClass, statusBadgeClass } from '@/lib/present'
 import { useI18n } from '@/lib/i18n'
 import { activityKindKey } from '@/lib/activity'
@@ -102,7 +102,7 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
                 <td><div className="max-w-36 truncate text-xs" title={entry.provider}>{entry.provider || '—'}</div>{entry.cache_status ? <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground"><Database className="size-3" />{cacheLabel(t, entry.cache_status)}</div> : null}</td>
                 <td className="text-right"><Badge variant="outline" className={statusBadgeClass(entry.status)}>{entry.status || '—'}</Badge></td>
                 <td className="whitespace-nowrap text-right font-mono text-xs tnum" title={latencyTitle(entry)}>{entry.latency_ms ? humanMillis(entry.latency_ms) : '—'}</td>
-                <td className="whitespace-nowrap text-right font-mono text-xs tnum">{tokenTotal(entry) > 0 ? humanCount(tokenTotal(entry)) : '—'}</td>
+                <td className="whitespace-nowrap text-right font-mono text-xs tnum">{tokenTotal(entry) > 0 ? humanTokens(tokenTotal(entry)) : '—'}</td>
                 <td className="whitespace-nowrap text-right font-mono text-xs tnum">{entry.cost_usd > 0 ? `$${entry.cost_usd.toFixed(4)}` : '—'}</td>
                 <td className="max-w-72 text-xs leading-relaxed text-muted-foreground"><p className="line-clamp-2 break-words">{entry.message || '—'}</p></td>
                 <td className="w-10"><Button size="icon" variant="ghost" className="size-8 text-muted-foreground group-hover:text-primary" aria-label={`${t('activityInspect')} ${entry.request_id || entry.seq}`} title={t('activityInspect')} onClick={() => setSelected(entry)}><ArrowUpRight className="size-4" /></Button></td>
@@ -126,7 +126,7 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
               {entry.latency_ms ? <span className="flex items-center gap-1.5"><Clock3 className="size-3" />{humanMillis(entry.latency_ms)}</span> : null}
               {entry.request_bytes > 0 ? <span>{humanBytes(entry.request_bytes)} ↑</span> : null}
               {entry.bytes > 0 ? <span>{humanBytes(entry.bytes)} ↓</span> : null}
-              {tokenTotal(entry) > 0 ? <span>{t('activityTokenCount', { count: humanCount(tokenTotal(entry)) })}</span> : null}
+              {tokenTotal(entry) > 0 ? <span>{t('activityTokenCount', { count: humanTokens(tokenTotal(entry)) })}</span> : null}
               {entry.cost_usd > 0 ? <span>${entry.cost_usd.toFixed(4)}</span> : null}
             </div>
           </button>
@@ -176,9 +176,9 @@ export function LogTable({ entries, emptyFiltered = false, onConfigureLogging }:
             {tokenTotal(selected) > 0 || selected.cost_usd > 0 ? <section className="space-y-4">
               <h3 className="text-sm font-medium">{t('activityUsage')}</h3>
               <dl className="grid grid-cols-2 gap-x-5 gap-y-4 rounded-xl border bg-muted/20 p-4 sm:gap-y-5 sm:p-5">
-                <DetailField label={t('activityInputTokens')}>{humanCount(selected.prompt_tokens)}</DetailField>
-                <DetailField label={t('activityOutputTokens')}>{humanCount(selected.completion_tokens)}</DetailField>
-                <DetailField label={t('activityTotalTokens')}>{humanCount(tokenTotal(selected))}</DetailField>
+                <DetailField label={t('activityInputTokens')}>{humanTokens(selected.prompt_tokens)}</DetailField>
+                <DetailField label={t('activityOutputTokens')}>{humanTokens(selected.completion_tokens)}</DetailField>
+                <DetailField label={t('activityTotalTokens')}>{humanTokens(tokenTotal(selected))}</DetailField>
                 <DetailField label={t('activityCost')}>{selected.cost_usd > 0 ? `$${selected.cost_usd.toFixed(6)}` : '—'}</DetailField>
               </dl>
             </section> : null}

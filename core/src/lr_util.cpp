@@ -800,6 +800,27 @@ std::string humanMillis(double ms) {
     return std::format("{:.2f}s", ms / 1000.0);
 }
 
+std::string humanTokens(std::uint64_t value) {
+    if (value < 1000) {
+        return std::to_string(value);
+    }
+    // Decimal token counts: B means billion. Keep the units, band promotion
+    // and rounding in sync with web/src/lib/format.ts.
+    static constexpr std::array<std::string_view, 4> units{"K", "M", "B", "T"};
+    double scaled = static_cast<double>(value);
+    std::size_t divisions = 0;
+    do {
+        scaled /= 1000.0;
+        ++divisions;
+    } while (scaled >= 999.5 && divisions < units.size());
+
+    const std::string_view unit = units[divisions - 1];
+    // Round positive ties up explicitly; std::format and JS toFixed otherwise
+    // disagree on values such as 1.25K and 10.5K.
+    return scaled < 10.0 ? std::format("{:.1f}{}", std::round(scaled * 10.0) / 10.0, unit)
+                         : std::format("{:.0f}{}", std::round(scaled), unit);
+}
+
 std::string humanBytes(std::uint64_t bytes) {
     if (bytes < 1024) {
         return std::format("{}B", bytes);

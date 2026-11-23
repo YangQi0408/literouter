@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { humanBytes, humanCount, humanDuration, humanMillis, humanUptime, pct, successRatio } from '@/lib/format'
+import { humanBytes, humanCount, humanTokens, humanDuration, humanMillis, humanUptime, pct, successRatio } from '@/lib/format'
 
 /** These tables are not invented here: they are the same values core/tests/
  *  test_util.cpp pins for the C++ formatters, which the CLI uses.
@@ -57,6 +57,38 @@ describe('the compact metric formats', () => {
     [3000000000, '3.0G'],
   ])('humanCount(%i) = %s', (value, want) => {
     expect(humanCount(value)).toBe(want)
+  })
+
+  // Keep these token display cases aligned with core/tests/test_util.cpp.
+  it.each([
+    [0, '0'],
+    [999, '999'],
+    [1000, '1.0K'],
+    [1200, '1.2K'],
+    [1250, '1.3K'],
+    [2250, '2.3K'],
+    [10000, '10K'],
+    [10500, '11K'],
+    [1000000, '1.0M'],
+    [2500000, '2.5M'],
+    [1000000000, '1.0B'],
+    [4024130684, '4.0B'],
+    [1000000000000, '1.0T'],
+    [999499, '999K'],
+    [999500, '1.0M'],
+    [999999, '1.0M'],
+    [999499999, '999M'],
+    [999500000, '1.0B'],
+    [999499999999, '999B'],
+    [999500000000, '1.0T'],
+    [1000000000000000, '1000T'],
+  ])('humanTokens(%i) = %s', (value, want) => {
+    expect(humanTokens(value)).toBe(want)
+  })
+
+  it('uses billion for tokens while general-purpose counts retain G', () => {
+    expect(humanCount(4024130684)).toBe('4.0G')
+    expect(humanTokens(4024130684)).toBe('4.0B')
   })
 
   it.each([

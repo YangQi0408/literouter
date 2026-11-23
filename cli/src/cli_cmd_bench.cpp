@@ -186,7 +186,7 @@ void runBench(Context &ctx, const BenchOptions &opts) {
                                                       : row.error),
                    ok ? literouter::humanMillis(row.latencyAvg) : "—",
                    ok ? literouter::humanMillis(row.latencyMin) : "—",
-                   ok ? literouter::humanCount(row.promptTokens + row.completionTokens) : "—",
+                   ok ? literouter::humanTokens(row.promptTokens + row.completionTokens) : "—",
                    row.cost > 0.0 ? std::format("${:.4f}", row.cost) : "—"});
         rows.push_back(std::move(row));
     }

@@ -1391,6 +1391,9 @@ std::string redactSecrets(std::string_view text);
 
 // "1.2k", "3.4M" — for the console's compact metric tiles.
 std::string humanCount(std::uint64_t value);
+// "1.2K", "3.4M", "4.0B" — decimal token counts; B means billion, T trillion.
+// Positive rounding ties round up, consistently with the Web console.
+std::string humanTokens(std::uint64_t value);
 // "820ms", "12.4s"
 std::string humanMillis(double ms);
 std::string humanBytes(std::uint64_t bytes);

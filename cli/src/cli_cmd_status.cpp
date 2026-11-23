@@ -34,8 +34,8 @@ void printMetrics(const literouter::Snapshot &s) {
                 s.total_requests == 0 ? "—" : literouter::humanMillis(s.latency_ms_avg));
     metrics.add(std::string(literouter::i18n::tr("tokens")),
                 std::format("{} prompt + {} completion",
-                            literouter::humanCount(s.tokens_prompt),
-                            literouter::humanCount(s.tokens_completion)));
+                            literouter::humanTokens(s.tokens_prompt),
+                            literouter::humanTokens(s.tokens_completion)));
     metrics.add(std::string(literouter::i18n::tr("bytes out")), literouter::humanBytes(s.bytes_out));
     metrics.add(std::string(literouter::i18n::tr("breakers")),
                 std::format("{} {}", s.breakers_open, literouter::i18n::tr("open")));

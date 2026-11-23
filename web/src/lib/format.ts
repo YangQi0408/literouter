@@ -9,6 +9,24 @@ export function humanCount(value: number): string {
   return `${(n / 1e9).toFixed(1)}G`
 }
 
+/** Decimal token counts: B means billion. Keep units, band promotion and
+ *  positive ties rounding up in sync with the C++ humanTokens(). */
+export function humanTokens(value: number): string {
+  const n = Number(value || 0)
+  if (n < 1000) return String(n)
+  const units = ['K', 'M', 'B', 'T']
+  let scaled = n
+  let divisions = 0
+  do {
+    scaled /= 1000
+    divisions += 1
+  } while (scaled >= 999.5 && divisions < units.length)
+  const unit = units[divisions - 1]
+  return scaled < 10
+    ? `${(Math.round(scaled * 10) / 10).toFixed(1)}${unit}`
+    : `${Math.round(scaled).toFixed(0)}${unit}`
+}
+
 export function humanBytes(value: number): string {
   const n = Number(value || 0)
   if (n < 1024) return `${n} B`

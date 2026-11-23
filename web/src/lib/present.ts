@@ -1,5 +1,5 @@
 import type { HealthState, IssueLevel, ProviderConfig, ProviderStat } from '@/lib/api'
-import { humanCount } from '@/lib/format'
+import { humanTokens } from '@/lib/format'
 
 /** Presentational helpers shared by the tables — kept out of the components so
  *  a badge looks the same wherever the same state is shown. */
@@ -37,7 +37,7 @@ export function statusBadgeClass(status: number): string {
 
 export function formatTokens(stat: ProviderStat): string {
   const total = stat.tokens_prompt + stat.tokens_completion
-  return total ? humanCount(total) : '—'
+  return total ? humanTokens(total) : '—'
 }
 
 export function totalTokens(prompt: number, completion: number): number {

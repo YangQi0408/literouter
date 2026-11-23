@@ -245,6 +245,37 @@ void testHumanCount() {
     LR_CHECK_EQ(literouter::humanCount(1000000000000000ull), "1000T");
 }
 
+void testHumanTokens() {
+    LR_GROUP("humanTokens");
+    // Keep these token display cases aligned with web/src/lib/format.test.ts.
+    LR_CHECK_EQ(literouter::humanTokens(0), "0");
+    LR_CHECK_EQ(literouter::humanTokens(999), "999");
+    LR_CHECK_EQ(literouter::humanTokens(1000), "1.0K");
+    LR_CHECK_EQ(literouter::humanTokens(1200), "1.2K");
+    LR_CHECK_EQ(literouter::humanTokens(1250), "1.3K");
+    LR_CHECK_EQ(literouter::humanTokens(2250), "2.3K");
+    LR_CHECK_EQ(literouter::humanTokens(10000), "10K");
+    LR_CHECK_EQ(literouter::humanTokens(10500), "11K");
+    LR_CHECK_EQ(literouter::humanTokens(1000000), "1.0M");
+    LR_CHECK_EQ(literouter::humanTokens(2500000), "2.5M");
+    // 4,024,130,684 — the live figure that prompted this formatter.
+    LR_CHECK_EQ(literouter::humanTokens(4024130684ull), "4.0B");
+    LR_CHECK_EQ(literouter::humanTokens(1000000000ull), "1.0B");
+    LR_CHECK_EQ(literouter::humanTokens(1000000000000ull), "1.0T");
+    // Same rounding boundary as humanCount, so the pair cannot disagree on
+    // where a band starts.
+    LR_CHECK_EQ(literouter::humanTokens(999499), "999K");
+    LR_CHECK_EQ(literouter::humanTokens(999500), "1.0M");
+    LR_CHECK_EQ(literouter::humanTokens(999999), "1.0M");
+    LR_CHECK_EQ(literouter::humanTokens(999499999), "999M");
+    LR_CHECK_EQ(literouter::humanTokens(999500000), "1.0B");
+    LR_CHECK_EQ(literouter::humanTokens(999499999999ull), "999B");
+    LR_CHECK_EQ(literouter::humanTokens(999500000000ull), "1.0T");
+    LR_CHECK_EQ(literouter::humanTokens(1000000000000000ull), "1000T");
+    // General-purpose counts retain their existing SI notation.
+    LR_CHECK_EQ(literouter::humanCount(4024130684ull), "4.0G");
+}
+
 void testHumanMillis() {
     LR_GROUP("humanMillis");
     LR_CHECK_EQ(literouter::humanMillis(0.0), "—");
@@ -574,6 +605,7 @@ int main() {
     testUserHomeWithoutHomeOrCwd();
 #endif
     testHumanCount();
+    testHumanTokens();
     testHumanMillis();
     testHumanBytes();
     testHumanDuration();
