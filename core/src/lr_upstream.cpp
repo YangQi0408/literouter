@@ -15,6 +15,7 @@ import nlohmann.json;
 
 #include "lr_tls.h"
 #include "lr_http_tls.h"
+#include "lr_js_plugins.h"
 
 namespace literouter {
 
@@ -389,6 +390,10 @@ UpstreamResult upstreamPostRaw(const ProviderConfig &provider, std::string_view 
                               std::string_view body, std::string_view content_type,
                               std::string_view accept, int timeout_sec_override) {
     UpstreamResult out;
+    if (detail::isPluginProtocol(provider.protocol)) {
+        out.error = "Protocol plugins require the running proxy";
+        return out;
+    }
     const double started = nowUnix();
 
     if (const auto proxy = resolveUpstreamProxy(); proxy.scheme == "https" && !proxy.warning.empty()) {
@@ -570,7 +575,8 @@ UpstreamFailure classifyUpstreamFailure(
     return failure;
 }
 
-ProviderProbe probeProvider(const ProviderConfig &provider, int timeout_sec) {
+static ProviderProbe probeAtPath(const ProviderConfig &provider, int timeout_sec,
+                                 std::string_view models_path) {
     ProviderProbe probe;
     const double started = nowUnix();
     if (const auto proxy = resolveUpstreamProxy(); proxy.scheme == "https" && !proxy.warning.empty()) {
@@ -596,7 +602,6 @@ ProviderProbe probeProvider(const ProviderConfig &provider, int timeout_sec) {
     client.set_read_timeout(timeout_sec, 0);
     client.set_write_timeout(timeout_sec, 0);
 
-    const std::string models_path = resolveModelsPath(provider);
     const std::string target = joinPath(prefix, models_path);
     auto built = buildHeaders(provider, "application/json", "GET", target, "", nowUnix());
     if (!built) {
@@ -638,6 +643,19 @@ ProviderProbe probeProvider(const ProviderConfig &provider, int timeout_sec) {
         }
     }
     return probe;
+}
+
+ProviderProbe probeProvider(const ProviderConfig &provider, int timeout_sec) {
+    if (detail::isPluginProtocol(provider.protocol)) {
+        return {.detail = "Protocol plugins require the running proxy"};
+    }
+    return probeAtPath(provider, timeout_sec, resolveModelsPath(provider));
+}
+
+ProviderProbe detail::probePluginProvider(const ProviderConfig &provider, int timeout_sec,
+                                          std::string_view models_path) {
+    if (models_path.empty()) return {.detail = "Plugin protocol does not advertise a models_path"};
+    return probeAtPath(provider, timeout_sec, models_path);
 }
 
 } // namespace literouter

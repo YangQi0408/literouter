@@ -396,7 +396,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 - **请求**：`GET /__literouter/explain?model=<逻辑模型名>`
 - **响应**：匹配到的规则名（`matched_route`，支持精确或通配符命中）、当前生效策略排序后的候选站、来源分组（`group`）、转发来源路由（`via_route`）、上游模型、权重、熔断状态和排序原因。
-- **说明**：使用运行实例的配置和健康状态；不会发起上游请求或推进加权轮询状态。预览不包含特定会话的亲和选择。
+- **说明**：使用运行实例的配置和健康状态；不会发起上游请求或推进加权轮询状态。预览不包含特定会话的亲和选择或插件排序。存在已加载的插件策略时，`plugin_order_applied` 为 `false`。
 
 ### 3. 配置热重载
 
@@ -455,9 +455,11 @@ curl http://127.0.0.1:8787/v1/images/generations \
     "path": "/home/me/.config/literouter/config.json",
     "exists": true,
     "config": { "server": { "...": "..." }, "providers": [ "..." ], "routes": [ "..." ] },
+    "plugin_protocols": ["plugin:js-example-provider"],
     "validation": { "ok": false, "summary": "0 errors, 1 warning", "issues": [ "..." ] }
   }
   ```
+- `plugin_protocols`、`plugin_strategies` 和 `plugin_providers` 分别列出当前加载的插件协议、JS 路由策略和中转站预设。每个预设以 `插件 ID/预设 ID` 为 `key`，并提供 `id`、`name`、`base_url`、`protocol`、`models` 和 `supports_stream`。这些字段仅为管理接口元数据，不写入配置。
 - **脱敏规则**：服务器/中转站 `api_key` 和中转站 `aws_access_key`、`aws_secret_key`、`aws_session_token` 的字面量及带默认凭据的引用均替换为空字符串，以 `<字段>_source: "literal"` 标记；纯 `$VAR` / `${VAR}` 引用可见，并标记为 `"env"`。鉴权请求头（Authorization、API-key、名称含 auth/token/secret/password、Basic/Bearer 值）同样脱敏，标记放在 `headers_source`。普通业务请求头及 `credentials_file` 文件路径仍可编辑。未知自定义请求头无法可靠识别为凭据，建议密钥使用专用字段。接口标记不写入配置文件。
 
 ### 10. 更新运行配置与持久化
@@ -473,6 +475,12 @@ curl http://127.0.0.1:8787/v1/images/generations \
   - 中转站请求头值中的环境变量引用仅在缓冲、流式及探测路径向上游发包时解析；保存始终保留原始引用文本。
 - **持久化**：有配置文件路径时使用临时文件重命名原子落盘，并调用 `updateConfig()`；无路径时仅更新内存并返回 `"saved": false`。
 - **响应**：`{"ok": true, "saved": true, "path": "...", "summary": "...", "issues": [...]}`
+
+### 11. JavaScript 插件管理
+
+- `GET /__literouter/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设。
+- `POST /__literouter/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
+- `POST /__literouter/plugins/reload`：重新读取本机插件目录，不接受上传或远程地址。详见 [插件文档](plugins.md)。
 
 ---
 

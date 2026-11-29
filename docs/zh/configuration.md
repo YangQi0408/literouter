@@ -259,6 +259,8 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 中转站配置 (`providers`)
 
+`protocol` 也可使用 `plugin:js-<插件 ID>`。启用中转站前请先加载相应的 [JavaScript 插件](plugins.md)。
+
 `providers` 为数组，定义所有可用上游中转站。每个对象包含：
 
 | 字段 | 类型 | 默认值 | 说明 |

@@ -25,6 +25,9 @@ members = ["core", "cli", "tray"]
 [toolchain]
 default = "llvm@22.1.8"
 
+[indices]
+literouter-js = { path = "build-support/js-index" }
+
 [workspace.package]
 version = "0.5.1"
 license = "Apache-2.0"

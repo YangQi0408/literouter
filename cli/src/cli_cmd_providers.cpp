@@ -19,6 +19,7 @@ using json = nlohmann::json;
 struct AddOptions {
     std::string id;
     std::string baseUrl;
+    std::string fromPlugin;
     std::string name;
     std::string key;
     std::string keyEnv;
@@ -207,7 +208,43 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     provider.id = opts.id;
     provider.name = opts.name.empty() ? opts.id : opts.name;
     provider.base_url = opts.baseUrl;
-    provider.protocol = opts.protocol;
+    if (!opts.fromPlugin.empty()) {
+        const auto url = adminBaseUrlOf(*storeOpt);
+        if (url.empty()) { ctx.exitCode = kExitUnreachable; return; }
+        const auto reply = literouter::adminGet(url, "/config", config.server.api_key);
+        if (!reply.reachable || reply.status != 200) {
+            printError(tr("Cannot read provider presets from the running proxy"));
+            ctx.exitCode = kExitUnreachable;
+            return;
+        }
+        const auto data = json::parse(reply.body, nullptr, false);
+        const auto presets = data.is_object() ? data.find("plugin_providers") : data.end();
+        bool found = false;
+        if (presets != data.end() && presets->is_array()) {
+            for (const auto &item : *presets) {
+                if (!item.is_object() || item.value("key", "") != opts.fromPlugin) continue;
+                provider.name = opts.name.empty() ? item.value("name", opts.id) : opts.name;
+                provider.base_url = opts.baseUrl.empty() ? item.value("base_url", "") : opts.baseUrl;
+                provider.protocol = item.value("protocol", "");
+                provider.models = item.value("models", std::vector<std::string>{});
+                provider.supports_stream = item.value("supports_stream", false);
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            printError(tr("Plugin provider preset is not available; load and enable its plugin first"));
+            ctx.exitCode = kExitConfig;
+            return;
+        }
+    } else {
+        if (opts.baseUrl.empty()) {
+            printError(tr("Specify --base-url or --from-plugin"));
+            ctx.exitCode = kExitConfig;
+            return;
+        }
+        provider.protocol = opts.protocol;
+    }
     provider.enabled = opts.enabled;
     provider.priority = opts.priority;
     provider.weight = opts.weight;
@@ -234,7 +271,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
             } catch (...) {}
         }
     }
-    provider.models = opts.models;
+    if (!opts.models.empty()) provider.models = opts.models;
     for (const auto &rawGroup : opts.groups) {
         const std::string tag = literouter::trim(rawGroup);
         if (!tag.empty() &&
@@ -298,6 +335,14 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     }
 
     config.providers.push_back(provider);
+    if (!opts.fromPlugin.empty()) {
+        const auto report = literouter::validate(config);
+        if (!report.ok()) {
+            printIssues(report, std::cerr);
+            ctx.exitCode = kExitConfig;
+            return;
+        }
+    }
     if (!saveOrFail(ctx, *storeOpt)) {
         return;
     }
@@ -480,7 +525,7 @@ void runTest(Context &ctx, const TestOptions &opts) {
                    literouter::humanMillis(probe.latency_ms),
                    std::to_string(probe.models.size()),
                    sample.empty() ? "—" : literouter::truncateUtf8(sample, 48),
-                   literouter::truncateUtf8(probe.detail, 60)});
+                   literouter::truncateUtf8(literouter::i18n::tr(probe.detail), 60)});
 
         if (ctx.json) {
             json node = json::parse(literouter::toJsonString(probe), nullptr, false);
@@ -524,8 +569,9 @@ void registerAdd(CLI::App &parent, Context &ctx) {
     CLI::App *sub = parent.add_subcommand("add", lrcli::tr("Add a relay to the config file"));
     sub->add_option("id", opts->id, lrcli::tr("Relay id (used by routes and logs)"))->required();
     sub->add_option("--base-url", opts->baseUrl,
-                    lrcli::tr("Upstream root, e.g. https://api.openai.com/v1"))
-        ->required();
+                    lrcli::tr("Upstream root, e.g. https://api.openai.com/v1"));
+    auto *preset = sub->add_option("--from-plugin", opts->fromPlugin,
+                                   lrcli::tr("Use a loaded provider preset (plugin-id/preset-id)"));
     sub->add_option("--name", opts->name, lrcli::tr("Human label (defaults to the id)"));
     CLI::Option *key = sub->add_option("--key", opts->key, lrcli::tr("Literal API key"));
     CLI::Option *keyEnv =
@@ -560,7 +606,7 @@ void registerAdd(CLI::App &parent, Context &ctx) {
                     lrcli::tr("Embeddings path (default /embeddings)"));
     sub->add_option("--protocol", opts->protocol,
                     lrcli::tr("Upstream API protocol: openai, anthropic, gemini, openai_responses, "
-                    "azure, vertex, bedrock, ollama (default openai)"));
+                    "azure, vertex, bedrock, ollama, plugin:js-<plugin-id> (default openai)"))->excludes(preset);
     sub->add_option("--api-version", opts->apiVersion,
                     lrcli::tr("Azure: the api-version query; Vertex: the API version segment"));
     sub->add_option("--region", opts->region,

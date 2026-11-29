@@ -23,6 +23,7 @@ export type Protocol =
   | 'bedrock'
   /** Ollama's /api/chat: its own body and newline-delimited JSON stream. */
   | 'ollama'
+  | `plugin:${string}`
 
 export interface LogEntry {
   seq: number
@@ -339,6 +340,24 @@ export interface ConfigResponse {
   exists: boolean
   config: AppConfig
   validation: ValidationReport
+  plugin_protocols?: `plugin:${string}`[]
+  plugin_strategies?: string[]
+  plugin_providers?: PluginProviderPreset[]
+}
+
+export interface PluginProviderPreset {
+  key: string
+  id: string
+  name: string
+  base_url: string
+  protocol: `plugin:${string}`
+  models: string[]
+  supports_stream: boolean
+}
+
+export interface PluginList {
+  supported: boolean
+  plugins: { id: string; enabled: boolean; provider: boolean; error: string; failures: UInt64; options: Record<string, unknown>; strategies: string[]; providers?: PluginProviderPreset[] }[]
 }
 
 export interface SaveResponse extends ValidationReport {
@@ -415,6 +434,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  plugins: () => request<PluginList>('/__literouter/plugins'),
+  reloadPlugins: () => request<PluginList>('/__literouter/plugins/reload', { method: 'POST' }),
+  setPlugin: (id: string, change: { enabled: boolean } | { options: Record<string, unknown> }) =>
+    request<PluginList>('/__literouter/plugins', { method: 'POST', body: JSON.stringify({ id, ...change }) }),
   status: () => request<Snapshot>('/__literouter/status'),
   logs: (since: number, limit = 500) =>
     request<{ entries: LogEntry[]; seq: number }>(

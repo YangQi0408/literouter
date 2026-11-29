@@ -71,6 +71,20 @@ def main():
                     '--key-stdin', input='fake-only-key\r\n')
                 providers = json.loads(config.read_text(encoding='utf-8'))['providers']
                 assert next(item['api_key'] for item in providers if item['id'] == 'stdin-check') == 'fake-only-key'
+                example = Path(__file__).resolve().parents[1] / 'examples' / 'plugins' / 'example-provider'
+                run('plugin', 'add', str(example))
+                run('--json', 'plugin', 'reload')
+                installed = json.loads(run('--json', 'plugin', 'on', 'example-provider'))
+                assert installed['supported'], installed
+                plugin = next(item for item in installed['plugins'] if item['id'] == 'example-provider')
+                assert not plugin['error'] and plugin['providers'][0]['key'] == 'example-provider/demo', plugin
+                run('providers', 'add', 'preset-check', '--from-plugin', 'example-provider/demo',
+                    '--base-url', 'http://127.0.0.1:9', '--key-env', 'EXAMPLE_TEST_KEY')
+                providers = json.loads(config.read_text(encoding='utf-8'))['providers']
+                preset = next(item for item in providers if item['id'] == 'preset-check')
+                assert preset['protocol'] == 'plugin:js-example-provider' and preset['models'] == ['demo'], preset
+                assert preset['base_url'] == 'http://127.0.0.1:9' and preset['api_key'] == '${EXAMPLE_TEST_KEY}', preset
+                run('providers', 'add', 'missing-preset', '--from-plugin', 'example-provider/missing', code=3)
                 connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
                 connection.request('POST', '/__literouter/shutdown')
                 response = connection.getresponse()
@@ -83,7 +97,7 @@ def main():
                 config.write_text('{broken')
                 run('serve', '--port', '0', code=3)
                 assert config.read_text() == '{broken'
-                print('CLI first-run, dynamic-port, stdin, key preservation and shutdown: PASS')
+                print('CLI first-run, dynamic-port, provider presets, key preservation and shutdown: PASS')
             finally:
                 if process is not None and process.poll() is None:
                     process.terminate()

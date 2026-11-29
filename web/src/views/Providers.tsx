@@ -1,4 +1,4 @@
-import { ArrowUpRight, KeyRound, LoaderCircle, Network, Pencil, Plus, Radio, Search, Server, Trash2 } from 'lucide-react'
+import { ArrowUpRight, KeyRound, LoaderCircle, Network, Pencil, Plus, Puzzle, Radio, Search, Server, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -6,6 +6,7 @@ import { ProviderDialog, blankProvider } from '@/components/ProviderDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import type { ProviderConfig } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
@@ -41,6 +42,17 @@ export function Providers() {
     return matchesFilter && matchesGroup && searchable.some((value) => value?.toLowerCase().includes(search))
   })
   const addProvider = () => setEditing({ index: providers.length, draft: blankProvider(), isNew: true })
+  const presets = loaded?.plugin_providers ?? []
+  const addFromPlugin = (key: string) => {
+    const preset = presets.find((item) => item.key === key)
+    if (!preset) return
+    let id = preset.id
+    for (let suffix = 2; providers.some((provider) => provider.id === id); suffix++) id = `${preset.id}-${suffix}`
+    setEditing({ index: providers.length, isNew: true, draft: {
+      ...blankProvider(), id, name: preset.name, base_url: preset.base_url,
+      protocol: preset.protocol, models: [...preset.models], supports_stream: preset.supports_stream,
+    } })
+  }
 
   const runProbe = async (id: string) => {
     setProbing((prev) => new Set(prev).add(id))
@@ -67,9 +79,15 @@ export function Providers() {
           </div>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t('managementProviderIntro')}</p>
         </div>
-        <Button className="shrink-0 self-start sm:self-auto" onClick={addProvider}>
-          <Plus className="size-4" />{t('newProvider')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {presets.length > 0 && <Select value="" onValueChange={addFromPlugin}>
+            <SelectTrigger className="max-w-full" aria-label={t('pluginAddProvider')}><Puzzle className="size-4" /><SelectValue placeholder={t('pluginAddProvider')} /></SelectTrigger>
+            <SelectContent>{presets.map((preset) => <SelectItem key={preset.key} value={preset.key}>
+              <span className="break-all">{preset.name} <span className="text-muted-foreground">({preset.key})</span></span>
+            </SelectItem>)}</SelectContent>
+          </Select>}
+          <Button className="shrink-0" onClick={addProvider}><Plus className="size-4" />{t('newProvider')}</Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-3 gap-2 sm:gap-4">

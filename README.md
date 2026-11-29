@@ -319,6 +319,7 @@ literouter-tray --autostart-status  # 只查询状态
 | 📦 [**部署与运维指南**](docs/zh/deployment.md) | 一键脚本参数、systemd 系统/用户服务、macOS launchd、Docker 与 Nginx 反代 |
 | 🛡️ [**路由与故障转移机制**](docs/zh/routing-failover.md) | 候选链推导、响应头闸门原理、会话粘性、熔断器状态机 |
 | 🔄 [**接口与协议规范**](docs/zh/protocols-api.md) | 各种客户端端点、上游协议适配、同协议直通与 Admin API |
+| [**插件**](docs/zh/plugins.md) | Magpie 风格的 JavaScript 中间件、Provider 预设与插件管理 |
 | 💻 [**命令行工具 (CLI) 手册**](docs/zh/cli.md) | 所有 CLI 子命令参数、实时看板监控与脚本自动化 |
 | ⚙️ [**环境变量参考手册**](docs/zh/environment.md) | 系统环境变量完整列表及跨平台路径解析 |
 

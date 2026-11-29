@@ -258,7 +258,7 @@ void testCliTranslations() {
         "The route's model name",
         "Tie-break weight within a priority (default 1)",
         "Upstream API protocol: openai, anthropic, gemini, openai_responses, azure, vertex, "
-        "bedrock, ollama (default openai)",
+        "bedrock, ollama, plugin:js-<plugin-id> (default openai)",
         "Upstream root, e.g. https://api.openai.com/v1",
         "Validate and report without writing",
         "Validate the config and print every issue",
@@ -273,7 +273,7 @@ void testCliTranslations() {
         "Clear all group tags on this relay",
         "The model name or wildcard pattern (e.g. claude-*) a client sends",
         "provider[:model], @group[:model], or route:<name>[:model] (repeatable, optional |policy)",
-        "Override routing policy for this route (priority, fastest, cheapest, round_robin)",
+        "Override routing policy for this route (priority, fastest, cheapest, round_robin, or plugin/strategy)",
     };
     for (const char* text : kCliStrings) {
         LR_CHECK_MSG(std::string_view(tr(text, Lang::Zh)) != std::string_view(text),

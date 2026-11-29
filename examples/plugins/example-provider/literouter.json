@@ -1,0 +1,12 @@
+{
+  "entry": "index.mjs",
+  "enabled": false,
+  "providers": [
+    {
+      "id": "demo",
+      "name": "Example Provider",
+      "base_url": "http://127.0.0.1:9000",
+      "models": ["demo"]
+    }
+  ]
+}

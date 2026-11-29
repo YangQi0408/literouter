@@ -26,6 +26,11 @@ struct ToggleOptions {
 };
 
 bool isKnownPolicy(std::string_view policy) {
+    const auto slash = policy.find('/');
+    if (slash != std::string_view::npos && slash > 0 && slash + 1 < policy.size() && policy.size() <= 94 &&
+        policy.find('/', slash + 1) == std::string_view::npos &&
+        std::ranges::all_of(policy, [](char c) { return (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '/'; })) return true;
     return policy == "priority" || policy == "fastest" || policy == "cheapest" ||
            policy == "round_robin";
 }
@@ -55,7 +60,7 @@ std::expected<literouter::RouteTarget, std::string> parseTargetSpec(std::string_
         target.policy = literouter::trim(spec.substr(pipe + 1));
         if (!target.policy.empty() && !isKnownPolicy(target.policy)) {
             return std::unexpected(std::format(
-                "unknown target policy `{}` (expected priority, fastest, cheapest, or round_robin)",
+                "unknown target policy `{}` (expected priority, fastest, cheapest, round_robin, or plugin/strategy)",
                 target.policy));
         }
         body = spec.substr(0, pipe);
@@ -229,7 +234,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
 
     if (!opts.policy.empty() && !isKnownPolicy(opts.policy)) {
         printError(std::format(
-            "unknown routing policy `{}` (expected priority, fastest, cheapest, or round_robin)",
+            "unknown routing policy `{}` (expected priority, fastest, cheapest, round_robin, or plugin/strategy)",
             opts.policy));
         ctx.exitCode = kExitConfig;
         return;
@@ -451,7 +456,7 @@ void registerAdd(CLI::App &parent, Context &ctx) {
         ->expected(-1);
     sub->add_option("--policy", opts->policy,
                     lrcli::tr("Override routing policy for this route (priority, fastest, "
-                              "cheapest, round_robin)"));
+                              "cheapest, round_robin, or plugin/strategy)"));
     sub->add_flag("--no-enable", opts->noEnable, lrcli::tr("Add the route disabled"));
     sub->fallthrough();
     sub->callback([&ctx, opts] { runAdd(ctx, *opts); });

@@ -25,6 +25,7 @@ application. Core/CLI dependencies below are linked statically unless noted.
 | `compat.CLI11` | 2.7.2 | BSD-3-Clause | · | ✔ |
 | `compat.openssl` | 3.5.1 | Apache-2.0 | ✔ | ✔ |
 | `compat.zlib` | 1.3.2 | Zlib | ✔ | ✔ |
+| `literouter-js.quickjs-ng` | 0.17.0 | MIT, Unicode-3.0 | ✔ | ✔ |
 
 ### Web Console Frontend Components (Embedded)
 
@@ -101,12 +102,16 @@ with equivalent access, and must update these records if the runtime changes.
 
 ### MIT
 
-Applies to `compat.httplib`, `nlohmann.json`, `react`, `react-dom`, `@radix-ui/*`,
+Applies to `compat.httplib`, `literouter-js.quickjs-ng`, `nlohmann.json`, `react`, `react-dom`, `@radix-ui/*`,
 `clsx`, `tailwind-merge`, `sonner` and `shadcn/ui` (each carries
 `SPDX-License-Identifier: MIT`). Copyright lines:
 
 ```
 cpp-httplib (compat.httplib)  Copyright (c) 2017 yhirose
+QuickJS-ng                   Copyright (c) 2017-2026 Fabrice Bellard
+                             Copyright (c) 2017-2024 Charlie Gordon
+                             Copyright (c) 2023-2026 Ben Noordhuis
+                             Copyright (c) 2023-2026 Saúl Ibarra Corretgé
 nlohmann/json                 Copyright (c) 2013-2025 Niels Lohmann
 react / react-dom             Copyright (c) Meta Platforms, Inc. and affiliates.
 radix-ui primitives           Copyright (c) 2022 WorkOS
@@ -138,6 +143,52 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+### Unicode License V3
+
+Applies to the Unicode tables compiled into QuickJS-ng.
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
 ```
 
 ### BSD-3-Clause

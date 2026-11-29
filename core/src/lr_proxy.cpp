@@ -25,6 +25,7 @@ import nlohmann.json;
 #include "lr_dump.h"
 #include "lr_tls.h"
 #include "lr_http_tls.h"
+#include "lr_js_plugins.h"
 
 namespace literouter {
 
@@ -482,7 +483,8 @@ ProviderConfig providerForRequest(const ProviderConfig &provider, const h::Reque
         }
     }
     const WireShape shape = wireShapeOf(provider.protocol);
-    const auto allowed = [shape, &connection_headers](std::string_view name) {
+    const auto allowed = [shape, scripted = detail::isPluginProtocol(provider.protocol),
+                          &connection_headers](std::string_view name) {
         if (connection_headers.contains(name) ||
             std::ranges::find(kLocalHeaders, name) != std::end(kLocalHeaders)) {
             return false;
@@ -490,7 +492,7 @@ ProviderConfig providerForRequest(const ProviderConfig &provider, const h::Reque
         // A protocol conversion does not make the destination understand the
         // source API's negotiation or account-selection headers.
         if (name == "openai-beta" || name == "openai-organization" || name == "openai-project") {
-            return shape == WireShape::OpenAi || shape == WireShape::Responses;
+            return !scripted && (shape == WireShape::OpenAi || shape == WireShape::Responses);
         }
         if (name == "anthropic-version" || name == "anthropic-beta") {
             return shape == WireShape::Anthropic;
@@ -1206,6 +1208,16 @@ struct RequestContext {
     bool stream = false;
     double started = 0.0;
     AppConfig config;
+    std::shared_ptr<detail::JsRequest> js;
+    json jsContext() const {
+        const auto &proto = ingress_protocol;
+        return {{"model", model}, {"stream", stream}, {"path", path}, {"agent", "other"},
+                {"protocol", proto == "openai" ? "chat" : (proto == "openai_responses" ? "responses" : proto)}};
+    }
+    json pluginMetadata() const {
+        return {{"request_id", id}, {"kind", kind}, {"ingress_protocol", ingress_protocol},
+                {"model", model}, {"stream", stream}};
+    }
     // Every path that ends a request calls finish(), and for a streamed
     // response TWO lambdas can: the content provider when the stream completes,
     // and the resource releaser when httplib tears the response down. They hold
@@ -1226,6 +1238,43 @@ struct ProxyServer::Impl {
     // then Start would otherwise work exactly once. Owning it behind a pointer
     // and constructing a fresh one per start is the whole fix.
     std::unique_ptr<h::Server> server;
+    detail::JsPlugins js_plugins;
+    std::filesystem::path jsDirectory() const {
+        const auto path = configPath();
+        return path.empty() ? std::filesystem::path{} : pathFromUtf8(path).parent_path() / "plugins";
+    }
+    std::mutex js_usage_mutex;
+    std::condition_variable js_usage_cv;
+    std::deque<std::pair<std::shared_ptr<detail::JsRequest>, json>> js_usage;
+    std::thread js_usage_worker;
+    bool js_usage_stop = false;
+
+    void startJsUsage() {
+        std::scoped_lock lock{js_usage_mutex};
+        js_usage_stop = false;
+        js_usage_worker = std::thread([this] {
+            std::unique_lock lock{js_usage_mutex};
+            for (;;) {
+                js_usage_cv.wait(lock, [this] { return js_usage_stop || !js_usage.empty(); });
+                if (js_usage_stop) return;
+                auto [run, row] = std::move(js_usage.front());
+                js_usage.pop_front();
+                lock.unlock();
+                run->usage(row);
+                lock.lock();
+            }
+        });
+    }
+
+    void stopJsUsage() {
+        {
+            std::scoped_lock lock{js_usage_mutex};
+            js_usage_stop = true;
+            js_usage.clear();
+        }
+        js_usage_cv.notify_all();
+        if (js_usage_worker.joinable()) js_usage_worker.join();
+    }
     Router router;
     // Two more gates in front of a relay, for two questions the breaker cannot
     // answer: is this relay full, and has this exact question already been
@@ -1575,6 +1624,17 @@ struct ProxyServer::Impl {
         if (ctx.config.server.log_bodies) {
             const auto limit = static_cast<std::size_t>(ctx.config.server.log_body_limit);
             entry.request_body = truncateUtf8(redactSecrets(ctx.body), limit);
+        }
+
+        if (ctx.js && ctx.js->has("onUsage")) {
+            std::scoped_lock lock{js_usage_mutex};
+            if (js_usage.size() < 1024) {
+                js_usage.emplace_back(ctx.js, json{{"provider", entry.provider}, {"model", entry.model},
+                    {"served", entry.upstream_model}, {"status", entry.status}, {"kind", entry.kind},
+                    {"ms", entry.latency_ms}, {"tries", entry.attempt}, {"cost", entry.cost_usd},
+                    {"tokens", {{"input", entry.prompt_tokens}, {"output", entry.completion_tokens}}}});
+                js_usage_cv.notify_one();
+            }
         }
 
         std::scoped_lock lock{telemetry_mutex};
@@ -1949,6 +2009,45 @@ struct ProxyServer::Impl {
                                  pathToUtf8(state_path)));
     }
 
+    void validatePluginProviders(const AppConfig &config, ValidationReport &report) const {
+        for (std::size_t i = 0; i < config.providers.size(); ++i) {
+            const auto &provider = config.providers[i];
+            if (provider.enabled && detail::isPluginProtocol(provider.protocol) &&
+                !js_plugins.provider(provider.protocol)) {
+                auto path = std::format("providers[{}].protocol", i);
+                if (std::ranges::any_of(report.issues, [&](const auto &issue) {
+                        return issue.level == ValidationIssue::Level::Error && issue.path == path;
+                    })) continue;
+                report.issues.push_back({ValidationIssue::Level::Error,
+                    std::move(path),
+                    "Plugin protocol is not loaded"});
+            }
+        }
+    }
+
+    ValidationReport validateActiveConfig(const AppConfig &config) const {
+        auto report = validate(config);
+        validatePluginProviders(config, report);
+        return report;
+    }
+
+    ProviderProbe probeActiveProvider(const ProviderConfig &provider) const {
+        if (!detail::isPluginProtocol(provider.protocol)) return probeProvider(provider, provider.timeout_sec);
+        const auto plugin = js_plugins.provider(provider.protocol);
+        if (!plugin) return {.detail = "Plugin protocol is not loaded"};
+        if (plugin->has("models")) {
+            json state = json::object();
+            auto result = plugin->call("models", json{{"provider", provider.id},
+                                                     {"model_ids", provider.models}}, json::object(), state);
+            if (result && result->is_array() && result->size() <= 4096 &&
+                std::ranges::all_of(*result, [](const auto &v) { return v.is_string() && !v.empty(); })) {
+                return {.reachable = true, .status = 200, .models = result->get<std::vector<std::string>>()};
+            }
+            return {.detail = "Plugin model discovery failed"};
+        }
+        return detail::probePluginProvider(provider, provider.timeout_sec, plugin->models_path);
+    }
+
     // Swaps the routing model in one place, because two callers need it: the
     // console's edit and the file watcher below. In-flight requests keep the
     // config they began with; the next request sees this one.
@@ -2041,7 +2140,7 @@ struct ProxyServer::Impl {
         if (toJsonString(loaded->config()) == toJsonString(snapshotConfig())) {
             return;
         }
-        const auto report = validate(loaded->config());
+        const auto report = validateActiveConfig(loaded->config());
         if (!report.ok()) {
             recordSystem("config changed on disk but failed validation; keeping the active config", "error");
             return;
@@ -2602,7 +2701,8 @@ struct ProxyServer::Impl {
     }
 
     void applyRoutingPolicy(const std::string &model, const AppConfig &config,
-                            std::vector<Candidate> &candidates, bool advance_round_robin = true) {
+                            std::vector<Candidate> &candidates, bool advance_round_robin = true,
+                            detail::JsRequest *js = nullptr, const json &meta = nullptr) {
         if (candidates.size() < 2) {
             return;
         }
@@ -2622,6 +2722,10 @@ struct ProxyServer::Impl {
                 single_tier ? model : std::format("{}#tier:{}", model, slice.front().tier);
             applyPolicyToSlice(rr_key, model, effective_policy, config, slice,
                                advance_round_robin);
+            if (js && slice.size() > 1 && effective_policy.contains('/')) {
+                auto seats = candidateSeats(slice);
+                if (auto order = js->order(effective_policy, seats, meta)) applyPermutation(slice, *order);
+            }
             for (auto &candidate : slice) {
                 candidates.push_back(std::move(candidate));
             }
@@ -2646,6 +2750,9 @@ struct ProxyServer::Impl {
         result["policy"] = route_policy;
         result["max_attempts"] = config.server.max_attempts;
         result["session_affinity_applied"] = false;
+        if (std::ranges::any_of(js_plugins.snapshot(), [](const auto &p) {
+                return p->enabled && p->error.empty() && !p->strategies().empty();
+            })) result["plugin_order_applied"] = false;
         json entries = json::array();
         for (std::size_t index = 0; index < candidates.size(); ++index) {
             const auto &candidate = candidates[index];
@@ -2688,6 +2795,29 @@ struct ProxyServer::Impl {
 
     // ── the chat / embeddings pipeline ───────────────────────────────────────
 
+    static json candidateSeats(const std::vector<Candidate> &candidates) {
+        json seats = json::array();
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            seats.push_back({{"index", i}, {"provider", candidates[i].provider}, {"model", candidates[i].model}});
+        }
+        return seats;
+    }
+
+    static void applyPermutation(std::vector<Candidate> &candidates, const json &order) {
+        if (!order.is_array() || order.size() != candidates.size()) return;
+        std::vector<bool> seen(candidates.size());
+        std::vector<Candidate> result;
+        result.reserve(candidates.size());
+        for (const auto &index : order) {
+            if (!index.is_number_integer()) return;
+            const auto i = index.get<std::size_t>();
+            if (i >= candidates.size() || seen[i]) return;
+            seen[i] = true;
+            result.push_back(candidates[i]);
+        }
+        candidates = std::move(result);
+    }
+
     void serveJson(const h::Request &req, h::Response &res, std::string_view kind,
                    const MediaRequest *multipart = nullptr) {
         const bool media = kind == "audio" || kind == "images";
@@ -2717,13 +2847,53 @@ struct ProxyServer::Impl {
             ctx.model = req.matches[1].str();
         }
 
+        if (!admitClient(req, res, ctx)) {
+            finish(ctx, {.status = res.status, .message = "client admission rejected"});
+            return;
+        }
+        std::string rewritten_body;
+        const std::string *request_source = &req.body;
+        if (!media && !legacy_completion && kind != "embeddings") {
+            auto run = std::make_shared<detail::JsRequest>(js_plugins.snapshot());
+            if (run->active()) ctx.js = std::move(run);
+        }
+        if (ctx.js && ctx.js->has("onRequest")) {
+            auto original = json::parse(*request_source, nullptr, false);
+            if (original.is_object()) {
+                if (ingress_protocol == "gemini") original["model"] = ctx.model;
+                else if (const auto m = original.find("model"); m != original.end() && m->is_string()) ctx.model = m->get<std::string>();
+                ctx.stream = kind == "gemini_stream" || (ingress_protocol == "gemini" && req.get_param_value("alt") == "sse") ||
+                             (original.contains("stream") && original["stream"] == true);
+                json rejection;
+                json seen = ctx.js->rewrite("onRequest", original, ctx.jsContext(), &rejection);
+                if (rejection.is_object() && rejection.contains("status") && rejection["status"].is_number_integer() &&
+                    rejection.contains("message") && rejection["message"].is_string()) {
+                    const auto status = rejection["status"].get<int>();
+                    if (status >= 400 && status <= 599) {
+                        sendError(res, status, rejection["message"].get<std::string>(), "invalid_request_error", "plugin_rejected");
+                        finish(ctx, {.status = res.status, .message = "request rejected by middleware"});
+                        return;
+                    }
+                }
+                if (seen.is_object() && seen.contains("model") && seen["model"].is_string() &&
+                    !seen["model"].get_ref<const std::string &>().empty() && seen != original) {
+                    ctx.model = seen["model"].get<std::string>();
+                    if (ingress_protocol == "gemini") seen.erase("model");
+                    rewritten_body = dumpJson(seen);
+                    ctx.body = rewritten_body;
+                    request_source = &rewritten_body;
+                }
+            }
+        }
+
+        const auto &request_body = *request_source;
         std::string effective_req_body = ctx.body;
         if (ingress_protocol == "openai_responses") {
-            effective_req_body = adaptResponsesToChat(req.body);
+            effective_req_body = adaptResponsesToChat(request_body);
         } else if (ingress_protocol == "anthropic") {
-            effective_req_body = adaptAnthropicToChat(req.body);
+            effective_req_body = adaptAnthropicToChat(request_body);
         } else if (ingress_protocol == "gemini") {
-            effective_req_body = adaptGeminiToChat(req.body, ctx.model);
+            effective_req_body = adaptGeminiToChat(request_body, ctx.model);
         }
 
         const json body = json::parse(effective_req_body, nullptr, false);
@@ -2763,10 +2933,6 @@ struct ProxyServer::Impl {
                          body.contains("stream") && body["stream"].is_boolean() && body["stream"].get<bool>();
         }
 
-        if (!admitClient(req, res, ctx)) {
-            finish(ctx, {.status = res.status, .message = "client admission rejected"});
-            return;
-        }
         if (!media && ctx.config.server.session_affinity_sec > 0) {
             const auto key = sessionKey(body);
             if (!key.empty()) ctx.affinity_key = key;
@@ -2778,6 +2944,24 @@ struct ProxyServer::Impl {
         // body, and the client asked for an event stream. Media is excluded
         // because its request is multipart and its answer can be binary.
         auto candidates = router.candidatesFor(ctx.model);
+        const bool plugin_candidate = std::ranges::any_of(candidates, [&](const auto &candidate) {
+            const auto *provider = ctx.config.provider(candidate.provider);
+            return provider && detail::isPluginProtocol(provider->protocol);
+        });
+        if (plugin_candidate) {
+            std::erase_if(candidates, [&](const Candidate &candidate) {
+                const auto *provider = ctx.config.provider(candidate.provider);
+                if (!provider || !detail::isPluginProtocol(provider->protocol)) return false;
+                const auto plugin = ctx.js ? ctx.js->provider(provider->protocol) : nullptr;
+                return !plugin || (ctx.stream && !plugin->streaming);
+            });
+            if (candidates.empty()) {
+                sendError(res, 400, "no plugin protocol candidate supports this request",
+                          "invalid_request_error", "unsupported_plugin_protocol");
+                finish(ctx, {.status = res.status, .message = "unsupported plugin protocol request"});
+                return;
+            }
+        }
         if (legacy_completion && !candidates.empty()) {
             std::erase_if(candidates, [&](const auto &candidate) {
                 const auto *provider = ctx.config.provider(candidate.provider);
@@ -2790,10 +2974,10 @@ struct ProxyServer::Impl {
                 return;
             }
         }
-        const bool cacheable = !media && !ctx.stream && response_cache.enabled();
+        const bool cacheable = !media && !ctx.stream && !plugin_candidate && !ctx.js && response_cache.enabled();
         const std::string cache_key =
             cacheable ? requestCacheKey(req, ctx.config, candidates, ingress_protocol,
-                                       ctx.model, req.body)
+                                       ctx.model, request_body)
                       : std::string{};
         if (cacheable) {
             if (auto hit = response_cache.lookup(cache_key, nowUnix()); hit) {
@@ -2849,7 +3033,7 @@ struct ProxyServer::Impl {
         candidates = order(std::move(candidates));
         // Share this order with the read-only `explain` endpoint so its preview
         // cannot drift from the chain a request would actually try.
-        applyRoutingPolicy(ctx.model, ctx.config, candidates);
+        applyRoutingPolicy(ctx.model, ctx.config, candidates, true, ctx.js.get(), ctx.js ? ctx.jsContext() : json{});
         if (!ctx.affinity_key.empty()) {
             const std::string warm = affinityProvider(ctx.affinity_key, nowUnix());
             if (!warm.empty()) {
@@ -2931,18 +3115,49 @@ struct ProxyServer::Impl {
             const std::shared_ptr<UpstreamSlot> slot = std::move(*admitted);
 
             const std::string egress_protocol = provider->protocol.empty() ? "openai" : provider->protocol;
+            const auto plugin = ctx.js ? ctx.js->provider(egress_protocol) : nullptr;
+            if (!plugin && detail::isPluginProtocol(egress_protocol)) continue;
+            auto js_context = ctx.js ? ctx.jsContext() : json::object();
+            std::string edited_attempt_body, edited_canonical_body;
+            const std::string *attempt_source = &request_body;
+            const std::string *canonical_source = &effective_req_body;
+            if (ctx.js) {
+                js_context["provider"] = {{"id", provider->id}, {"name", provider->name}, {"model", upstream_model}};
+                if (ctx.js->has("onProvider")) {
+                    auto original = json::parse(request_body, nullptr, false);
+                    if (original.is_object()) {
+                        auto edited = ctx.js->rewrite("onProvider", original, js_context);
+                        if (edited != original) {
+                            // A provider-scoped hook edits parameters, not the already selected route or stream mode.
+                            for (const char *field : {"model", "stream"}) {
+                                if (original.contains(field)) edited[field] = original[field];
+                                else edited.erase(field);
+                            }
+                            edited_attempt_body = dumpJson(edited);
+                            attempt_source = &edited_attempt_body;
+                            if (ingress_protocol == "openai_responses") edited_canonical_body = adaptResponsesToChat(edited_attempt_body);
+                            else if (ingress_protocol == "anthropic") edited_canonical_body = adaptAnthropicToChat(edited_attempt_body);
+                            else if (ingress_protocol == "gemini") edited_canonical_body = adaptGeminiToChat(edited_attempt_body, ctx.model);
+                            canonical_source = ingress_protocol == "openai" ? attempt_source : &edited_canonical_body;
+                        }
+                    }
+                }
+            }
+            const auto &attempt_body = *attempt_source;
+            const auto &canonical_request = *canonical_source;
             // Compared by wire shape, not by name: an `azure` relay speaks
             // OpenAI's JSON, so a request that arrived in OpenAI's shape needs no
             // conversion even though the two protocol names differ. Comparing
             // names here would send an unconverted body to a relay that cannot
             // read it.
             const bool same_protocol =
-                media || wireShapeOf(ingress_protocol) == wireShapeOf(egress_protocol);
+                !plugin && (media || wireShapeOf(ingress_protocol) == wireShapeOf(egress_protocol));
 
             std::string path =
                 media ? req.path.substr(3)
                       : (kind == "embeddings" ? provider->embeddings_path
-                                              : resolveChatPath(*provider, upstream_model, effective_stream));
+                                              : (plugin ? provider->chat_path :
+                                                 resolveChatPath(*provider, upstream_model, effective_stream)));
             if (legacy_completion) {
                 if (provider->chat_path.empty() || provider->chat_path == "/chat/completions") {
                     if (const auto at = path.find("/chat/completions"); at != std::string::npos) {
@@ -2952,13 +3167,37 @@ struct ProxyServer::Impl {
                     }
                 }
             }
-            std::string payload = req.body;
+            std::string payload = attempt_body;
             // How many Responses fields the relay below did not get to see, so
             // the log line can say the workaround actually fired instead of
             // leaving the operator to guess whether it did.
             int stripped_state = 0;
             const std::string request_type = multipart ? multipart->contentType() : "application/json";
-            if (multipart) {
+            json plugin_context;
+            if (plugin) {
+                plugin_context = ctx.pluginMetadata();
+                plugin_context["provider"] = provider->id;
+                plugin_context["upstream_model"] = upstream_model;
+                plugin_context["chat_path"] = path;
+                json args = plugin_context;
+                args["body"] = json::parse(canonical_request, nullptr, false);
+                if (!args["body"].is_object()) continue;
+                args["body"]["model"] = upstream_model;
+                json hook_state = json::object();
+                auto encoded = plugin->call("encode", args, json::object(), hook_state);
+                if (encoded && encoded->is_object() && encoded->contains("path") &&
+                    (*encoded)["path"].is_string() &&
+                    detail::isPluginPath((*encoded)["path"].get_ref<const std::string &>()) &&
+                    encoded->contains("body") && (*encoded)["body"].is_object()) {
+                    path = (*encoded)["path"].get<std::string>();
+                    payload = dumpJson((*encoded)["body"]);
+                } else {
+                    recordSystem(plugin->id + " / encode: expected a valid path and JSON body", "warn");
+                    last_error = "plugin protocol could not encode the request";
+                    last_status = 502;
+                    continue;
+                }
+            } else if (multipart) {
                 payload = multipart->payload(upstream_model);
             } else if (kind == "embeddings" && upstream_model != ctx.model) {
                 json patched = body;
@@ -2969,19 +3208,19 @@ struct ProxyServer::Impl {
                     // Direct passthrough! When model renaming is configured, rewrite model only if not Gemini (Gemini embeds in path)
                     if (!candidate.model.empty() && candidate.model != ctx.model &&
                         wireShapeOf(egress_protocol) != WireShape::Gemini) {
-                        const json parsed_req = json::parse(req.body, nullptr, false);
+                        const json parsed_req = json::parse(attempt_body, nullptr, false);
                         if (!parsed_req.is_discarded() && parsed_req.is_object()) {
                             json patched = parsed_req;
                             patched["model"] = upstream_model;
                             payload = dumpJson(patched);
                         } else {
-                            payload = req.body;
+                            payload = attempt_body;
                         }
                     } else {
-                        payload = req.body;
+                        payload = attempt_body;
                     }
                 } else {
-                    payload = adaptChatRequest(*provider, upstream_model, effective_req_body, effective_stream);
+                    payload = adaptChatRequest(*provider, upstream_model, canonical_request, effective_stream);
                 }
             }
             // Only a relay that speaks the Responses wire shape can be holding
@@ -2995,11 +3234,15 @@ struct ProxyServer::Impl {
             }
 
             ctx.attempted_upstream = true;
-            const ProviderConfig forwarded_provider = providerForRequest(*provider, req);
+            ProviderConfig forwarded_provider = providerForRequest(*provider, req);
+            // Plugins use the regular HTTP/JSON transport and bearer/configured
+            // headers. The public raw transport rejects unadapted plugin names.
+            if (plugin) forwarded_provider.protocol = "openai";
             if (ctx.stream) {
                 last_status = relayStream(ctx, res, forwarded_provider, candidate, path, payload, attempt,
                                           budget, last_error, ingress_protocol, request_type, media,
-                                          slot, stripped_state);
+                                          slot, stripped_state, plugin, std::move(plugin_context),
+                                          std::move(js_context));
                 if (last_status == 0) {
                     return; // committed: the response is the client's now
                 }
@@ -3065,6 +3308,25 @@ struct ProxyServer::Impl {
             // so client libraries (OpenAI Python SDK, LangChain) do not crash
             // with JSONDecodeError.
             const bool good = result.status >= 200 && result.status < 300;
+            std::string decoded;
+            if (plugin && good) {
+                auto &args = plugin_context;
+                args["status"] = result.status;
+                args["body"] = json::parse(result.body, nullptr, false);
+                json hook_state = json::object();
+                auto converted = args["body"].is_discarded() ? std::nullopt
+                    : plugin->call("decode", args, json::object(), hook_state);
+                if (!converted || !converted->is_object()) {
+                    recordSystem(plugin->id + " / decode: plugin protocol could not decode the response", "warn");
+                    last_error = "plugin protocol could not decode the response";
+                    last_status = 502;
+                    recordAttempt(provider->id, ctx.model, AttemptOutcome::Failure,
+                                  result.latency_ms, result.body.size(), 0, 0, payload.size());
+                    continue;
+                }
+                (*converted)["model"] = ctx.model;
+                decoded = dumpJson(*converted);
+            }
             const bool relay_behaved = good || (!retryable && !is_html_err && result.status != 403);
             if (relay_behaved) {
                 router.recordSuccess(provider->id, upstream_model, result.latency_ms, nowUnix());
@@ -3074,7 +3336,9 @@ struct ProxyServer::Impl {
             }
 
             ProviderStat usage;
-            ProxyServer::accumulateUsage(result.body, usage);
+            const std::string &usage_body = plugin && good ? decoded : result.body;
+            ProxyServer::accumulateUsage(usage_body, usage);
+            const bool usage_reported = tokenUsageReported(usage_body);
             const auto [p_in, p_out] = provider->pricesFor(upstream_model, ctx.model);
             const double attempt_cost =
                 estimateCost(p_in, p_out, usage.tokens_prompt, usage.tokens_completion);
@@ -3104,7 +3368,8 @@ struct ProxyServer::Impl {
                     out_body = result.body;
                     out_content_type = contentTypeOf(result);
                 } else {
-                    std::string canonical_resp = adaptChatResponse(*provider, result.body, ctx.model);
+                    std::string canonical_resp = plugin ? std::move(decoded)
+                                                        : adaptChatResponse(*provider, result.body, ctx.model);
                     if (ingress_protocol == "openai") {
                         out_body = canonical_resp;
                     } else if (ingress_protocol == "openai_responses") {
@@ -3119,8 +3384,16 @@ struct ProxyServer::Impl {
             }
 
             res.status = result.status;
+            if (ctx.js && ctx.js->has("onResponse") && !is_html_err && result.body.size() <= 4 * 1024 * 1024) {
+                auto original = json::parse(out_body, nullptr, false);
+                if (original.is_object()) {
+                    js_context["status"] = result.status;
+                    auto edited = ctx.js->rewrite("onResponse", original, js_context);
+                    if (edited != original) out_body = dumpJson(edited);
+                }
+            }
             for (const auto &[name, value] : result.headers) {
-                if (!isHopByHop(name) && (!is_html_err || !ciEqual(name, "content-type"))) {
+                if (!isHopByHop(name) && (!(is_html_err || (plugin && good)) || !ciEqual(name, "content-type"))) {
                     res.set_header(name, value);
                 }
             }
@@ -3146,7 +3419,7 @@ struct ProxyServer::Impl {
                          .prompt_tokens = usage.tokens_prompt,
                          .completion_tokens = usage.tokens_completion,
                          .cost_usd = attempt_cost,
-                         .usage_reported = tokenUsageReported(result.body),
+                         .usage_reported = usage_reported,
                          .request_bytes = payload.size(),
                          .cache_status = cacheable && good && response_cache.enabled() ? "miss" : std::string{},
                          .message = std::format("{} → {}{}", ctx.model, upstream_model,
@@ -3203,7 +3476,9 @@ struct ProxyServer::Impl {
                     const std::string &request_type = "application/json",
                     bool opaque_response = false,
                     std::shared_ptr<UpstreamSlot> slot = nullptr,
-                    int stripped_state = 0) {
+                    int stripped_state = 0, std::shared_ptr<const detail::JsPlugin> plugin = nullptr,
+                    json plugin_context = nullptr,
+                    json js_context = nullptr) {
         if (const auto proxy = resolveUpstreamProxy(); proxy.scheme == "https" && !proxy.warning.empty()) {
             last_error = proxy.warning;
             return 502;
@@ -3636,6 +3911,7 @@ struct ProxyServer::Impl {
             adapter = std::make_shared<StreamProtocolAdapter>(egress_proto, ingress_proto, ctx.model, request_ctx.id);
             stream_type = "text/event-stream";
         }
+        auto plugin_stream = plugin ? std::make_shared<detail::JsProviderStream>(std::move(plugin), std::move(plugin_context)) : nullptr;
 
         // Counting a streamed answer's tokens means watching the stream: the
         // usage block sits somewhere in the tail, and the reader the
@@ -3657,7 +3933,8 @@ struct ProxyServer::Impl {
             stream_type,
             [this, bridge, client, provider_id, upstream_model, request_ctx, failover, absorbed,
              stream_ok, attempt_number, total_attempts, attempt_started,
-             adapter, usage_observer, provider_root = root, provider, log_body, log_body_limit,
+             adapter, plugin_stream, js_context = std::move(js_context),
+             usage_observer, provider_root = root, provider, log_body, log_body_limit,
              streamed_body, payload_size, observe_sse, media_usage_filter, stripped_state,
              slot = std::move(slot)](std::size_t, h::DataSink &sink) -> bool {
                 // Where this attempt's time went. `headers_unix` is the first
@@ -3699,58 +3976,74 @@ struct ProxyServer::Impl {
                     // high-water mark that this pop just cleared.
                     bridge->cv.notify_all();
 
+                    std::string stream_error;
+                    bool conversion_failed = false;
                     if (done) {
-                        std::string transport_error;
+                        std::scoped_lock lock{bridge->mutex};
+                        stream_error = bridge->error;
+                    }
+                    if (plugin_stream && stream_error.empty()) {
+                        auto converted = done ? plugin_stream->finish() : plugin_stream->feed(chunk);
+                        if (converted) {
+                            chunk = std::move(*converted);
+                        } else {
+                            conversion_failed = true;
+                            stream_error = converted.error();
+                        }
+                    }
+                    if (!stream_error.empty()) {
+                        // Headers are committed: neither a transport failure
+                        // nor a plugin failure can switch providers or emit DONE.
                         {
                             std::scoped_lock lock{bridge->mutex};
-                            transport_error = bridge->error;
+                            bridge->aborted = true;
                         }
-                        if (!transport_error.empty()) {
-                            // Headers have already committed this response. A
-                            // truncated audio file or SSE answer must terminate
-                            // as a transport error, never gain a success marker
-                            // or concatenate bytes from a second provider.
-                            retireUpstreamConnection(provider_root, provider);
-                            router.recordFailure(provider_id, upstream_model, transport_error, nowUnix());
-                            const double latency = (nowUnix() - attempt_started) * 1000.0;
-                            const auto bytes = bridge->bytes_out.load();
-                            const auto tokens = usage_observer->usage();
-                            const auto measured = phases(latency);
-                            const auto [stream_p_in, stream_p_out] =
-                                provider.pricesFor(upstream_model, request_ctx.model);
-                            const double cost = estimateCost(stream_p_in,
-                                                             stream_p_out,
-                                                             tokens.prompt, tokens.completion);
-                            recordAttempt(provider_id, request_ctx.model,
-                                          AttemptOutcome::Failure, latency, bytes,
-                                          tokens.prompt, tokens.completion, payload_size, cost);
-                            finish(request_ctx, {.provider = provider_id,
-                                                 .upstream_model = upstream_model,
-                                                 .status = 502,
-                                                 .bytes = bytes,
-                                                 .prompt_tokens = tokens.prompt,
-                                                 .completion_tokens = tokens.completion,
-                                                 .cost_usd = cost,
-                                                 .request_bytes = payload_size,
-                                                 .message = "upstream stream interrupted: " + transport_error,
-                                                 .wait_ms = (attempt_started - request_ctx.started) * 1000.0,
-                                                 .ttfb_ms = measured.first,
-                                                 .stream_ms = measured.second,
-                                                 .response_body = log_body ? *streamed_body : std::string{},
-                                                 .failover = failover,
-                                                 .attempt = attempt_number,
-                                                 .attempts_total = total_attempts});
-                            return false;
+                        bridge->cv.notify_all();
+                        client->stop();
+                        retireUpstreamConnection(provider_root, provider);
+                        if (!conversion_failed) router.recordFailure(provider_id, upstream_model, stream_error, nowUnix());
+                        const double latency = (nowUnix() - attempt_started) * 1000.0;
+                        const auto bytes = bridge->bytes_out.load();
+                        const auto tokens = usage_observer->usage();
+                        const auto measured = phases(latency);
+                        const auto [stream_p_in, stream_p_out] = provider.pricesFor(upstream_model, request_ctx.model);
+                        const double cost = estimateCost(stream_p_in, stream_p_out, tokens.prompt, tokens.completion);
+                        recordAttempt(provider_id, request_ctx.model, AttemptOutcome::Failure, latency, bytes,
+                                      tokens.prompt, tokens.completion, payload_size, cost);
+                        finish(request_ctx, {.provider = provider_id,
+                                             .upstream_model = upstream_model,
+                                             .status = 502,
+                                             .bytes = bytes,
+                                             .prompt_tokens = tokens.prompt,
+                                             .completion_tokens = tokens.completion,
+                                             .cost_usd = cost,
+                                             .request_bytes = payload_size,
+                                             .message = "upstream stream interrupted: " + stream_error,
+                                             .wait_ms = (attempt_started - request_ctx.started) * 1000.0,
+                                             .ttfb_ms = measured.first,
+                                             .stream_ms = measured.second,
+                                             .response_body = log_body ? *streamed_body : std::string{},
+                                             .failover = failover,
+                                             .attempt = attempt_number,
+                                             .attempts_total = total_attempts});
+                        return false;
+                    }
+                    if (done) {
+                        std::string fin;
+                        if (plugin_stream) {
+                            usage_observer->feed(chunk);
+                            fin = adapter ? adapter->feed(chunk) : std::move(chunk);
                         }
                         if (adapter) {
-                            const std::string fin = adapter->finish();
-                            if (!fin.empty()) {
-                                const bool writable = !sink.is_writable || sink.is_writable();
-                                if (writable) {
-                                    sink.write(fin.data(), fin.size());
-                                    bridge->bytes_out += fin.size();
-                                }
-                            }
+                            fin += adapter->finish();
+                        }
+                        if (observe_sse && request_ctx.js) {
+                            fin = request_ctx.js->events(fin, js_context);
+                            fin += request_ctx.js->flushEvents();
+                        }
+                        if (!fin.empty() && (!sink.is_writable || sink.is_writable()) &&
+                            sink.write(fin.data(), fin.size())) {
+                            bridge->bytes_out += fin.size();
                         }
                         // httplib only installs the sink's done() callback on
                         // the two chunked body writers; the Content-Length
@@ -3818,7 +4111,7 @@ struct ProxyServer::Impl {
                         continue;
                     }
                     // Watched before conversion: the counts are the upstream's.
-                    if (observe_sse) {
+                    if (observe_sse || plugin_stream) {
                         if (media_usage_filter) usage_observer->feed(media_usage_filter->feed(chunk));
                         else usage_observer->feed(chunk);
                     }
@@ -3829,6 +4122,7 @@ struct ProxyServer::Impl {
                     } else {
                         send_chunk = std::move(chunk);
                     }
+                    if (observe_sse && request_ctx.js) send_chunk = request_ctx.js->events(send_chunk, js_context);
 
                     if (send_chunk.empty()) {
                         continue;
@@ -3972,8 +4266,10 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
 
     // TLS is a startup invariant, including --force: invalid credentials must
     // never silently turn a requested HTTPS listener into plaintext HTTP.
-    for (const auto &issue : validate(config).issues) {
-        if (issue.level == ValidationIssue::Level::Error && startsWith(issue.path, "server.tls_")) {
+    impl_->js_plugins.reload(impl_->jsDirectory());
+    for (const auto &issue : impl_->validateActiveConfig(config).issues) {
+        if (issue.level == ValidationIssue::Level::Error &&
+            (startsWith(issue.path, "server.tls_") || issue.path.ends_with(".protocol"))) {
             return std::unexpected(issue.path + ": " + issue.message);
         }
     }
@@ -4390,6 +4686,34 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
 
     const std::string admin{kAdminPrefix};
 
+    server.Get(admin + "/plugins", [this](const h::Request &, h::Response &res) {
+        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+    });
+    server.Post(admin + "/plugins", [this](const h::Request &req, h::Response &res) {
+        auto body = req.body.size() <= 512 * 1024 ? json::parse(req.body, nullptr, false) : json{};
+        if (!body.is_object() || !body.contains("id") || !body["id"].is_string()) {
+            sendError(res, 400, "Expected a plugin id and settings", "invalid_request", "invalid_plugin_settings");
+            return;
+        }
+        const auto id = body["id"].get<std::string>();
+        if (body.contains("enabled") && body["enabled"] == false &&
+            std::ranges::any_of(impl_->snapshotConfig().providers, [&](const auto &p) {
+                return p.enabled && p.protocol == "plugin:js-" + id;
+            })) {
+            sendError(res, 409, "Disable the relays that use this plugin first", "invalid_request", "plugin_in_use");
+            return;
+        }
+        if (auto edited = impl_->js_plugins.edit(id, body); !edited) {
+            sendError(res, 422, edited.error(), "invalid_request", "invalid_plugin_settings");
+            return;
+        }
+        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+    });
+    server.Post(admin + "/plugins/reload", [this](const h::Request &, h::Response &res) {
+        impl_->js_plugins.reload(impl_->jsDirectory());
+        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+    });
+
     // The console's config view. A secret written literally into the file never
     // leaves the machine: it is blanked and labelled, while a `${VAR}` reference
     // passes through untouched — it names a variable, not a key.
@@ -4432,7 +4756,21 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         root["path"] = path;
         root["exists"] = !path.empty() && std::filesystem::is_regular_file(pathFromUtf8(path), ec);
         root["config"] = std::move(doc);
-        root["validation"] = validationJson(validate(cfg));
+        root["validation"] = validationJson(impl_->validateActiveConfig(cfg));
+        std::vector<std::string> protocols;
+        std::vector<std::string> strategies;
+        auto presets = json::array();
+        for (const auto &p : impl_->js_plugins.snapshot()) {
+            if (!p->error.empty()) continue;
+            if (p->provider) {
+                protocols.push_back("plugin:js-" + p->id);
+                for (const auto &preset : p->presets) presets.push_back(preset);
+            }
+            for (const auto &name : p->strategies()) strategies.push_back(p->id + "/" + name);
+        }
+        root["plugin_protocols"] = std::move(protocols);
+        root["plugin_strategies"] = std::move(strategies);
+        root["plugin_providers"] = std::move(presets);
         res.status = 200;
         res.set_content(dumpJson(root, 2), "application/json");
     });
@@ -4496,7 +4834,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         if (clear_server) parsed->server.api_key.clear();
         else if (parsed->server.api_key.empty()) parsed->server.api_key = current.server.api_key;
 
-        const ValidationReport report = validate(*parsed);
+        const ValidationReport report = impl_->validateActiveConfig(*parsed);
         if (!report.ok()) {
             // Nothing is written and nothing takes effect: a half-applied bad
             // config would be the worst of both.
@@ -4601,7 +4939,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             sendError(res, 422, loaded.error(), "invalid_config", "config_invalid");
             return;
         }
-        const ValidationReport report = validate(loaded->config());
+        const ValidationReport report = impl_->validateActiveConfig(loaded->config());
         if (report.ok()) updateConfig(loaded->config());
 
         json root = validationJson(report);
@@ -4659,10 +4997,9 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
                 return;
             }
             provider = *stored;
-            provider.api_key = resolveSecret(provider.api_key);
             provider.timeout_sec = std::clamp(provider.timeout_sec, 3, 30);
             res.status = 200;
-            res.set_content(toJsonString(probeProvider(provider, provider.timeout_sec)),
+            res.set_content(toJsonString(impl_->probeActiveProvider(provider)),
                             "application/json");
             return;
         }
@@ -4674,7 +5011,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             sendError(res, 422, parsed ? "expected a provider object" : parsed.error());
             return;
         }
-        const auto report = validate(*parsed);
+        const auto report = impl_->validateActiveConfig(*parsed);
         if (!report.ok()) {
             res.status = 422;
             res.set_content(dumpJson(validationJson(report)), "application/json");
@@ -4683,7 +5020,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         provider = std::move(parsed->providers.front());
         provider.timeout_sec = std::clamp(provider.timeout_sec, 3, 30);
         provider.connect_timeout_sec = std::clamp(provider.connect_timeout_sec, 1, 20);
-        const ProviderProbe probe = probeProvider(provider, provider.timeout_sec);
+        const ProviderProbe probe = impl_->probeActiveProvider(provider);
         res.status = 200;
         res.set_content(toJsonString(probe), "application/json");
     });
@@ -4750,6 +5087,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     }
 
     impl_->recordSystem("listening on " + snapshot().base_url);
+    impl_->startJsUsage();
     // Remember what the config file looks like now, so that a change is a change.
     impl_->rememberConfigStamp();
     // Started last: everything above can still fail and return, and a flusher
@@ -4803,10 +5141,17 @@ void ProxyServer::stop() {
     // Last, so the entry above is part of what gets written, and so no thread is
     // still holding the document when the object goes away.
     impl_->stopFlusher();
+    impl_->stopJsUsage();
     impl_->joinShutdownThread();
 }
 
 void ProxyServer::updateConfig(const AppConfig &config) {
+    ValidationReport plugin_report;
+    impl_->validatePluginProviders(config, plugin_report);
+    if (!plugin_report.ok()) {
+        impl_->recordSystem(plugin_report.issues.front().message, "warn");
+        return;
+    }
     impl_->applyConfig(config);
 }
 

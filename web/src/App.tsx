@@ -7,6 +7,7 @@ import { useTheme } from '@/lib/theme'
 import { useStore } from '@/store'
 import { Logs } from '@/views/Logs'
 import { Overview } from '@/views/Overview'
+import { Plugins } from '@/views/Plugins'
 import { Providers } from '@/views/Providers'
 import { Routes } from '@/views/Routes'
 import { Settings, type SettingsSection } from '@/views/Settings'
@@ -39,6 +40,7 @@ export function App() {
         {tab === 'overview' ? <Overview onNavigate={switchTab} onInspectRelay={inspectRelay} /> : null}
         {tab === 'providers' ? <Providers /> : null}
         {tab === 'routes' ? <Routes /> : null}
+        {tab === 'plugins' ? <Plugins /> : null}
         {tab === 'logs' ? <Logs initialQuery={logQuery} onConfigureLogging={() => { switchTab('settings'); setSettingsSection('telemetry') }} /> : null}
         {tab === 'settings' ? <Settings initialSection={settingsSection} /> : null}
       </AppShell>

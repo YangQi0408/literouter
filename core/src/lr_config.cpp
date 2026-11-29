@@ -377,6 +377,11 @@ bool looksLikeUrl(const std::string &text) {
 }
 
 bool isKnownPolicy(std::string_view policy) {
+    const auto slash = policy.find('/');
+    if (slash != std::string_view::npos && slash > 0 && slash + 1 < policy.size() && policy.size() <= 94 &&
+        policy.find('/', slash + 1) == std::string_view::npos &&
+        std::ranges::all_of(policy, [](char c) { return (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '/'; })) return true;
     return policy == "priority" || policy == "fastest" || policy == "cheapest" ||
            policy == "round_robin";
 }
@@ -684,7 +689,18 @@ ValidationReport validate(const AppConfig &config) {
         }
         if (!entry.protocol.empty()) {
             const std::string proto = toLower(entry.protocol);
-            if (proto != "openai" && proto != "openai_compatible" && proto != "openai_chat" &&
+            if (proto.starts_with("plugin:")) {
+                constexpr std::string_view prefix = "plugin:js-";
+                const auto name = entry.protocol.starts_with(prefix)
+                    ? std::string_view{entry.protocol}.substr(prefix.size()) : std::string_view{};
+                if (name.empty() || name.size() > 45 ||
+                    !std::ranges::all_of(name, [](char c) {
+                        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                    })) {
+                    addIssue(report, ValidationIssue::Level::Error, where + ".protocol",
+                             "invalid plugin protocol name; expected plugin:js-<plugin-id>");
+                }
+            } else if (proto != "openai" && proto != "openai_compatible" && proto != "openai_chat" &&
                 proto != "anthropic" && proto != "gemini" && proto != "openai_responses" &&
                 proto != "azure" && proto != "vertex" && proto != "bedrock" &&
                 proto != "ollama") {

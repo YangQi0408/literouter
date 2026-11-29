@@ -79,6 +79,7 @@ export function ProviderDialog({
   const { loaded, working, probe } = useStore()
   const sectionId = useId()
   const [provider, setProvider] = useState<ProviderConfig>(draft)
+  const protocols = [...new Set([...PROTOCOLS, ...(loaded?.plugin_protocols ?? []), provider.protocol])]
   const [section, setSection] = useState<Section>('connection')
   const [priceRows, setPriceRows] = useState(() => priceRowsOf(draft.model_prices))
   const nextPriceId = useRef(priceRows.length)
@@ -208,7 +209,7 @@ export function ProviderDialog({
               <Field label={t('managementProtocol')}>
                 <Select value={provider.protocol} onValueChange={(value) => patch({ protocol: value as Protocol })}>
                   <SelectTrigger aria-label={t('managementProtocol')} className="h-10 w-full font-mono text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>{PROTOCOLS.map((protocol) => <SelectItem key={protocol} value={protocol} className="font-mono text-sm">{protocol}</SelectItem>)}</SelectContent>
+                  <SelectContent>{protocols.map((protocol) => <SelectItem key={protocol} value={protocol} className="font-mono text-sm">{protocol}</SelectItem>)}</SelectContent>
                 </Select>
               </Field>
               <Field label={t('managementAvailability')}>

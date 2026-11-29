@@ -197,6 +197,7 @@ export function Settings({ initialSection = 'connection' }: { initialSection?: S
                     <SelectItem value="fastest">{t('policyFastest')}</SelectItem>
                     <SelectItem value="cheapest">{t('policyCheapest')}</SelectItem>
                     <SelectItem value="round_robin">{t('policyRoundRobin')}</SelectItem>
+                    {[...new Set([...(loaded?.plugin_strategies ?? []), ...(server.routing_policy.includes('/') ? [server.routing_policy] : [])])].map((policy) => <SelectItem key={policy} value={policy}>{policy}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </Field>

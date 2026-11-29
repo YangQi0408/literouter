@@ -395,7 +395,7 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
 
 - **Request**: `GET /__literouter/explain?model=<logical-model-name>`
 - **Response**: The matched rule (`matched_route`, literal or wildcard), the candidate chain after active per-route/per-tier policies, source group (`group`), forwarding source (`via_route`), upstream model names, weights, breaker state and ordering reasons.
-- **Notes**: Uses the running instance's config and health state. It sends no upstream request and does not advance weighted round-robin state. Session affinity for a particular conversation is not included.
+- **Notes**: Uses the running instance's config and health state. It sends no upstream request and does not advance weighted round-robin state. The preview does not include session affinity or plugin ordering. When a plugin strategy is loaded, `plugin_order_applied` is `false`.
 
 ### 3. Hot Reload Configuration
 
@@ -454,9 +454,11 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
     "path": "/home/me/.config/literouter/config.json",
     "exists": true,
     "config": { "server": { "...": "..." }, "providers": [ "..." ], "routes": [ "..." ] },
+    "plugin_protocols": ["plugin:js-example-provider"],
     "validation": { "ok": false, "summary": "0 errors, 1 warning", "issues": [ "..." ] }
   }
   ```
+- `plugin_protocols`, `plugin_strategies`, and `plugin_providers` list loaded plugin protocols, JS routing strategies, and provider presets. Each preset has a `key` (`plugin-id/preset-id`) and supplies `id`, `name`, `base_url`, `protocol`, `models`, and `supports_stream`. These fields are response metadata and are never persisted.
 - **Redaction**: server/provider `api_key` and provider `aws_access_key`, `aws_secret_key`, `aws_session_token` are blanked when literal or carrying a fallback credential. Each carries a `<field>_source: "literal"` marker; pure `$VAR` / `${VAR}` references remain visible with source `"env"`. Authentication headers (authorization, API-key, auth/token/secret/password names, Basic/Bearer values) receive the same treatment, with markers in `headers_source`. Ordinary business headers and `credentials_file` paths remain editable. Unknown custom headers cannot be identified as credentials reliably: keep secrets in the dedicated credential fields. API-only markers are never persisted.
 
 ### 10. Update & Persist Running Config
@@ -472,6 +474,12 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
   - Environment references in provider header values are resolved only when sending upstream, on buffered, streaming and probe paths; saves preserve the reference text.
 - **Persistence**: When started with a config path, saves atomically using temporary-file-and-rename and calls `updateConfig()`; when running without a config path, updates memory only and returns `"saved": false`.
 - **Response**: `{"ok": true, "saved": true, "path": "...", "summary": "...", "issues": [...]}`
+
+### 11. Manage JavaScript plugins
+
+- `GET /__literouter/plugins` returns `{ "supported": true, "plugins": [...] }`; each entry includes `id`, `enabled`, `provider`, `error`, `failures`, `options`, `strategies`, and the loaded `providers` presets.
+- `POST /__literouter/plugins` updates an installed plugin by `id` with `enabled` or `options`. Disabling a protocol plugin still used by an enabled provider returns 409. Plugin options are visible to the admin UI and must not contain secrets.
+- `POST /__literouter/plugins/reload` rescans installed local plugins. It accepts neither code uploads nor remote addresses. See [Plugins](plugins.md).
 
 ---
 

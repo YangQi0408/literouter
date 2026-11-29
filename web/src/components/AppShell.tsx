@@ -1,6 +1,6 @@
 import {
   Activity, ArrowUpRight, Check, ChevronRight, CircleDot, Globe, KeyRound,
-  LayoutDashboard, Loader2, Moon, MoreHorizontal, Power, RefreshCw,
+  LayoutDashboard, Loader2, Moon, MoreHorizontal, Power, Puzzle, RefreshCw,
   Route as RouteIcon, Save, Server, Settings2, SquareTerminal, Sun,
   TriangleAlert, WifiOff, X, Zap,
 } from 'lucide-react'
@@ -17,12 +17,13 @@ import { countChanges } from '@/lib/diff'
 import { isConfigReadOnly } from '@/lib/api'
 import { useStore } from '@/store'
 
-export type Tab = 'overview' | 'providers' | 'routes' | 'logs' | 'settings'
+export type Tab = 'overview' | 'providers' | 'routes' | 'plugins' | 'logs' | 'settings'
 
 const NAV: { tab: Tab; icon: typeof Activity; label: string }[] = [
   { tab: 'overview', icon: LayoutDashboard, label: 'tabOverview' },
   { tab: 'providers', icon: Server, label: 'tabProviders' },
   { tab: 'routes', icon: RouteIcon, label: 'tabRoutes' },
+  { tab: 'plugins', icon: Puzzle, label: 'tabPlugins' },
   { tab: 'logs', icon: SquareTerminal, label: 'tabLogs' },
   { tab: 'settings', icon: Settings2, label: 'tabSettings' },
 ]
@@ -150,7 +151,7 @@ export function AppShell({ tab, onTab, children }: { tab: Tab; onTab: (tab: Tab)
         </footer>
       </main>
 
-      <nav className="mobile-nav glass fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t px-2 pt-2 lg:hidden" aria-label={t('navigationLabel')}>
+      <nav className="mobile-nav glass fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t px-2 pt-2 lg:hidden" aria-label={t('navigationLabel')}>
         {NAV.map(({ tab: page, icon: Icon, label }) => <button key={page} type="button" aria-current={page === tab ? 'page' : undefined} onClick={() => navigate(page)} className={cn('flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] transition-colors', page === tab ? 'bg-primary/9 font-semibold text-primary' : 'text-muted-foreground')}><Icon className="size-[18px]" strokeWidth={page === tab ? 2 : 1.7} /><span className="max-w-full truncate">{t(label)}</span></button>)}
       </nav>
 

@@ -56,7 +56,7 @@ export function RouteDialog({
   onApply: (route: RouteConfig) => void
 }) {
   const { t } = useI18n()
-  const { working } = useStore()
+  const { working, loaded } = useStore()
   const [route, setRoute] = useState<RouteConfig>(draft)
   const fieldId = useId()
 
@@ -101,7 +101,9 @@ export function RouteDialog({
     : policy === 'round_robin' ? t('managementPolicyRoundRobin')
     : policy === 'fastest' ? t('managementPolicyFastest')
     : policy === 'cheapest' ? t('managementPolicyCheapest')
-    : t(inheritKey)
+    : policy || t(inheritKey)
+
+  const policies = (selected?: string) => [...new Set([...POLICIES, ...(loaded?.plugin_strategies ?? []), ...(selected ? [selected] : [])])]
 
   const move = (index: number, delta: number) =>
     setRoute((prev) => {
@@ -137,7 +139,7 @@ export function RouteDialog({
                 <SelectTrigger aria-label={t('managementRoutePolicy')} className="h-10 w-full font-mono text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={INHERIT_POLICY}>{t('managementPolicyInheritServer')} ({working?.server.routing_policy ?? 'priority'})</SelectItem>
-                  {POLICIES.map((policy) => <SelectItem key={policy} value={policy} className="font-mono text-sm">{policyLabel(policy, 'managementPolicyInheritServer')}</SelectItem>)}
+                  {policies(route.policy).map((policy) => <SelectItem key={policy} value={policy} className="font-mono text-sm">{policyLabel(policy, 'managementPolicyInheritServer')}</SelectItem>)}
                 </SelectContent>
               </Select>
             </Field>
@@ -233,7 +235,7 @@ export function RouteDialog({
                         <SelectTrigger aria-label={t('managementTargetPolicyLabel', { n: index + 1 })} className="h-10 w-full font-mono text-sm"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value={INHERIT_POLICY}>{t('managementPolicyInheritRoute')} ({route.policy || working?.server.routing_policy || 'priority'})</SelectItem>
-                          {POLICIES.map((policy) => <SelectItem key={policy} value={policy} className="font-mono text-sm">{policyLabel(policy, 'managementPolicyInheritRoute')}</SelectItem>)}
+                          {policies(target.policy).map((policy) => <SelectItem key={policy} value={policy} className="font-mono text-sm">{policyLabel(policy, 'managementPolicyInheritRoute')}</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </Field>

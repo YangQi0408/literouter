@@ -259,6 +259,8 @@ Writes match the config file: a temp file in the same directory followed by an a
 
 ### Provider Configuration (`providers`)
 
+The `protocol` field also accepts `plugin:js-<plugin-id>`. Enable the corresponding [JavaScript plugin](plugins.md) before enabling the provider.
+
 `providers` is an array specifying upstream relays. Each object contains:
 
 | Field | Type | Default | Description |
