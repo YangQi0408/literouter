@@ -17,12 +17,80 @@ using json = nlohmann::json;
 struct AddOptions {
     std::string model;
     std::vector<std::string> targets;
+    std::string policy;
     bool noEnable = false;
 };
 
 struct ToggleOptions {
     std::string model;
 };
+
+bool isKnownPolicy(std::string_view policy) {
+    return policy == "priority" || policy == "fastest" || policy == "cheapest" ||
+           policy == "round_robin";
+}
+
+bool hasGroupMember(const literouter::AppConfig &config, std::string_view group,
+                    bool *anyEnabled = nullptr) {
+    bool found = false;
+    bool enabled = false;
+    for (const auto &provider : config.providers) {
+        if (std::ranges::find(provider.groups, group) != provider.groups.end()) {
+            found = true;
+            if (provider.enabled) {
+                enabled = true;
+            }
+        }
+    }
+    if (anyEnabled != nullptr) {
+        *anyEnabled = enabled;
+    }
+    return found;
+}
+
+std::expected<literouter::RouteTarget, std::string> parseTargetSpec(std::string_view spec) {
+    literouter::RouteTarget target;
+    std::string_view body = spec;
+    if (const auto pipe = spec.rfind('|'); pipe != std::string_view::npos) {
+        target.policy = literouter::trim(spec.substr(pipe + 1));
+        if (!target.policy.empty() && !isKnownPolicy(target.policy)) {
+            return std::unexpected(std::format(
+                "unknown target policy `{}` (expected priority, fastest, cheapest, or round_robin)",
+                target.policy));
+        }
+        body = spec.substr(0, pipe);
+    }
+    if (body.starts_with("@")) {
+        const std::string_view rest = body.substr(1);
+        const auto sep = rest.find(':');
+        target.group = std::string{sep == std::string_view::npos ? rest : rest.substr(0, sep)};
+        target.model =
+            sep == std::string_view::npos ? std::string{} : std::string{rest.substr(sep + 1)};
+        if (target.group.empty()) {
+            return std::unexpected("group target `@...` has an empty group name");
+        }
+        return target;
+    }
+    if (body.starts_with("route:")) {
+        const std::string_view rest = body.substr(6);
+        const auto sep = rest.find(':');
+        target.route = std::string{sep == std::string_view::npos ? rest : rest.substr(0, sep)};
+        target.model =
+            sep == std::string_view::npos ? std::string{} : std::string{rest.substr(sep + 1)};
+        if (target.route.empty()) {
+            return std::unexpected("route target `route:...` has an empty route name");
+        }
+        return target;
+    }
+    const auto sep = body.find(':');
+    target.provider = std::string{sep == std::string_view::npos ? body : body.substr(0, sep)};
+    target.model =
+        sep == std::string_view::npos ? std::string{} : std::string{body.substr(sep + 1)};
+    if (target.provider.empty()) {
+        return std::unexpected("target has no relay id");
+    }
+    return target;
+}
 
 std::string renderTargets(const literouter::RouteConfig &route,
                           const literouter::AppConfig &config) {
@@ -31,12 +99,33 @@ std::string renderTargets(const literouter::RouteConfig &route,
         if (i > 0) {
             out += " → ";
         }
-        std::string hop = route.targets[i].provider;
-        if (!route.targets[i].model.empty()) {
-            hop += ":" + route.targets[i].model;
+        const auto &target = route.targets[i];
+        std::string hop;
+        bool disabled = false;
+        if (!target.group.empty()) {
+            hop = "@" + target.group;
+            bool anyEnabled = false;
+            const bool exists = hasGroupMember(config, target.group, &anyEnabled);
+            disabled = !exists || !anyEnabled;
+        } else if (!target.route.empty()) {
+            hop = "route:" + target.route;
+            const literouter::RouteConfig *ref = config.route(target.route);
+            if (ref == nullptr) {
+                ref = config.matchRoute(target.route);
+            }
+            disabled = ref == nullptr || !ref->enabled;
+        } else {
+            hop = target.provider;
+            const literouter::ProviderConfig *provider = config.provider(target.provider);
+            disabled = provider == nullptr || !provider->enabled;
         }
-        const literouter::ProviderConfig *provider = config.provider(route.targets[i].provider);
-        if (provider == nullptr || !provider->enabled) {
+        if (!target.model.empty()) {
+            hop += ":" + target.model;
+        }
+        if (!target.policy.empty()) {
+            hop += " [" + target.policy + "]";
+        }
+        if (disabled) {
             out += dim(hop) + dim(" (disabled)");
         } else {
             out += hop;
@@ -70,16 +159,34 @@ void runList(Context &ctx) {
         for (const auto &route : config.routes) {
             json targets = json::array();
             for (const auto &target : route.targets) {
-                const literouter::ProviderConfig *provider = config.provider(target.provider);
                 json node = json::object();
-                node["provider"] = target.provider;
+                if (!target.provider.empty()) {
+                    const literouter::ProviderConfig *provider = config.provider(target.provider);
+                    node["provider"] = target.provider;
+                    node["disabled"] = provider == nullptr || !provider->enabled;
+                } else if (!target.group.empty()) {
+                    bool anyEnabled = false;
+                    const bool exists = hasGroupMember(config, target.group, &anyEnabled);
+                    node["group"] = target.group;
+                    node["disabled"] = !exists || !anyEnabled;
+                } else if (!target.route.empty()) {
+                    const literouter::RouteConfig *ref = config.route(target.route);
+                    if (ref == nullptr) ref = config.matchRoute(target.route);
+                    node["route"] = target.route;
+                    node["disabled"] = ref == nullptr || !ref->enabled;
+                }
                 node["model"] = target.model;
-                node["disabled"] = provider == nullptr || !provider->enabled;
+                if (!target.policy.empty()) {
+                    node["policy"] = target.policy;
+                }
                 targets.push_back(std::move(node));
             }
             json node = json::object();
             node["model"] = route.model;
             node["enabled"] = route.enabled;
+            if (!route.policy.empty()) {
+                node["policy"] = route.policy;
+            }
             node["targets"] = std::move(targets);
             array.push_back(std::move(node));
         }
@@ -100,10 +207,12 @@ void runList(Context &ctx) {
     Table table;
     table.column("MODEL");
     table.column("STATE");
+    table.column("POLICY");
     table.column("FAILOVER CHAIN");
     for (const auto &route : config.routes) {
         table.row({route.model,
                    colorEnabled(route.enabled, route.enabled ? "enabled" : "disabled"),
+                   route.policy.empty() ? dim("(default)") : route.policy,
                    renderTargets(route, config)});
     }
     table.print();
@@ -118,6 +227,14 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     }
     literouter::AppConfig &config = storeOpt->config();
 
+    if (!opts.policy.empty() && !isKnownPolicy(opts.policy)) {
+        printError(std::format(
+            "unknown routing policy `{}` (expected priority, fastest, cheapest, or round_robin)",
+            opts.policy));
+        ctx.exitCode = kExitConfig;
+        return;
+    }
+
     // `add` is additive: a model that already has a route gets the new hops
     // appended to its failover chain, a model without one gets a fresh route.
     literouter::RouteConfig *route = nullptr;
@@ -128,37 +245,65 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         }
     }
     const bool created = route == nullptr;
+    if (created && opts.targets.empty()) {
+        printError(std::format("at least one --target is required when adding route `{}`",
+                               opts.model));
+        ctx.exitCode = kExitConfig;
+        return;
+    }
     literouter::RouteConfig fresh;
     if (created) {
         fresh.model = opts.model;
         fresh.enabled = !opts.noEnable;
         route = &fresh;
     }
+    if (!opts.policy.empty()) {
+        route->policy = opts.policy;
+    }
 
     std::size_t added = 0;
     std::size_t skipped = 0;
     for (const auto &spec : opts.targets) {
-        const auto sep = spec.find(':');
-        literouter::RouteTarget target;
-        target.provider = sep == std::string::npos ? spec : spec.substr(0, sep);
-        target.model = sep == std::string::npos ? std::string{} : spec.substr(sep + 1);
-        if (target.provider.empty()) {
-            printError(std::format("--target `{}` has no relay id for route `{}`", spec,
-                                   opts.model));
+        auto parsed = parseTargetSpec(spec);
+        if (!parsed) {
+            printError(std::format("--target `{}` for route `{}`: {}", spec, opts.model,
+                                   parsed.error()));
             ctx.exitCode = kExitConfig;
             return;
         }
-        if (config.provider(target.provider) == nullptr) {
-            printError(std::format("--target `{}` names relay `{}`, which is not in {}", spec,
-                                   target.provider, literouter::pathToUtf8(storeOpt->path())));
-            printHint(std::format("add it first with `literouter providers add {} --base-url …`",
-                                  target.provider));
-            ctx.exitCode = kExitConfig;
-            return;
+        literouter::RouteTarget target = std::move(*parsed);
+        if (!target.provider.empty()) {
+            if (config.provider(target.provider) == nullptr) {
+                printError(std::format("--target `{}` names relay `{}`, which is not in {}", spec,
+                                       target.provider, literouter::pathToUtf8(storeOpt->path())));
+                printHint(std::format("add it first with `literouter providers add {} --base-url …`",
+                                      target.provider));
+                ctx.exitCode = kExitConfig;
+                return;
+            }
+        } else if (!target.group.empty()) {
+            if (!hasGroupMember(config, target.group)) {
+                printError(std::format("--target `{}` names group `{}`, which has no relays in {}",
+                                       spec, target.group, literouter::pathToUtf8(storeOpt->path())));
+                printHint(std::format("tag a relay first with `literouter providers groups <id> --add {}`",
+                                      target.group));
+                ctx.exitCode = kExitConfig;
+                return;
+            }
+        } else if (!target.route.empty()) {
+            if (config.route(target.route) == nullptr &&
+                config.matchRoute(target.route) == nullptr) {
+                printError(std::format("--target `{}` forwards to route `{}`, which is not in {}",
+                                       spec, target.route, literouter::pathToUtf8(storeOpt->path())));
+                ctx.exitCode = kExitConfig;
+                return;
+            }
         }
         const bool duplicate = std::ranges::any_of(
             route->targets, [&](const literouter::RouteTarget &existing) {
-                return existing.provider == target.provider && existing.model == target.model;
+                return existing.provider == target.provider && existing.group == target.group &&
+                       existing.route == target.route && existing.model == target.model &&
+                       existing.policy == target.policy;
             });
         if (duplicate) {
             ++skipped;
@@ -179,13 +324,20 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     if (ctx.json) {
         json targets = json::array();
         for (const auto &target : saved.targets) {
-            targets.push_back(json{{"provider", target.provider}, {"model", target.model}});
+            json node = json::object();
+            if (!target.provider.empty()) node["provider"] = target.provider;
+            if (!target.group.empty()) node["group"] = target.group;
+            if (!target.route.empty()) node["route"] = target.route;
+            node["model"] = target.model;
+            if (!target.policy.empty()) node["policy"] = target.policy;
+            targets.push_back(std::move(node));
         }
         json root = json::object();
         root["changed"] = created ? "route-added" : "route-extended";
         root["path"] = literouter::pathToUtf8(storeOpt->path());
         root["model"] = saved.model;
         root["enabled"] = saved.enabled;
+        if (!saved.policy.empty()) root["policy"] = saved.policy;
         root["hops_added"] = added;
         root["hops_skipped"] = skipped;
         root["targets"] = std::move(targets);
@@ -200,6 +352,9 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         info.add("hops already present", std::format("{}", skipped));
     }
     info.add("state", colorEnabled(saved.enabled, saved.enabled ? "enabled" : "disabled"));
+    if (!saved.policy.empty()) {
+        info.add("policy", saved.policy);
+    }
     info.add("chain", renderTargets(saved, config));
     info.add("saved to", literouter::pathToUtf8(storeOpt->path()));
     info.print();
@@ -287,11 +442,16 @@ void registerAdd(CLI::App &parent, Context &ctx) {
     auto opts = std::make_shared<AddOptions>();
     CLI::App *sub = parent.add_subcommand(
         "add", lrcli::tr("Add a route, or append hops to an existing one"));
-    sub->add_option("model", opts->model, lrcli::tr("The model name a client sends"))->required();
+    sub->add_option("model", opts->model,
+                    lrcli::tr("The model name or wildcard pattern (e.g. claude-*) a client sends"))
+        ->required();
     sub->add_option("--target", opts->targets,
-                    lrcli::tr("provider[:upstream-model] (repeatable, order = failover order)"))
-        ->required()
+                    lrcli::tr("provider[:model], @group[:model], or route:<name>[:model] "
+                              "(repeatable, optional |policy)"))
         ->expected(-1);
+    sub->add_option("--policy", opts->policy,
+                    lrcli::tr("Override routing policy for this route (priority, fastest, "
+                              "cheapest, round_robin)"));
     sub->add_flag("--no-enable", opts->noEnable, lrcli::tr("Add the route disabled"));
     sub->fallthrough();
     sub->callback([&ctx, opts] { runAdd(ctx, *opts); });

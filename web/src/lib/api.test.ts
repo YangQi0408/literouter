@@ -61,6 +61,8 @@ describe('normalizeConfig', () => {
     expect(provider.aws_session_token).toBe('')
     expect(provider.max_concurrent).toBe(0)
     expect(provider.requests_per_minute).toBe(0)
+    expect(provider.groups).toEqual([])
+    expect(config.routes[0]!.policy).toBe('')
     // A workaround the writer omits while it is off; the form has to render a
     // real `false` rather than `undefined`.
     expect(provider.strip_responses_state).toBe(false)
@@ -121,6 +123,8 @@ describe('normalizeConfig', () => {
 
     expect(normalizeConfig(null).providers).toEqual([])
     expect(normalizeRoute({ targets: null } as never).targets).toEqual([])
+    expect(normalizeRoute({ model: 'claude-*', targets: [{ group: 'official', policy: 'round_robin' }] }).targets)
+      .toEqual([{ group: 'official', policy: 'round_robin' }])
   })
 
   it('does not mutate its input', () => {

@@ -34,12 +34,56 @@ export function providerIssue(provider: ProviderConfig, otherIds: string[], rows
   return null
 }
 
-export function routeIssue(route: RouteConfig, otherModels: string[], providerIds: string[]): EditorIssue | null {
+export const allGroupNames = (providers: ProviderConfig[]): string[] =>
+  [...new Set(providers.flatMap((provider) => provider.groups ?? []).map((group) => group.trim()).filter(Boolean))].sort()
+
+export function matchModelPattern(pattern: string, model: string): boolean {
+  if (!pattern.includes('*')) return pattern === model
+  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  return new RegExp(`^${escaped}$`).test(model)
+}
+
+function createsRouteCycle(startRoute: string, goalModel: string, allRoutes: RouteConfig[]): boolean {
+  const visited = new Set<string>()
+  const walk = (name: string): boolean => {
+    if (name === goalModel) return true
+    if (visited.has(name)) return false
+    visited.add(name)
+    const found = allRoutes.find((r) => r.model === name) ?? allRoutes.find((r) => r.enabled && matchModelPattern(r.model, name))
+    if (!found) return false
+    return (found.targets ?? []).some((target) => target.route?.trim() && walk(target.route.trim()))
+  }
+  return walk(startRoute)
+}
+
+export function routeIssue(
+  route: RouteConfig,
+  otherModels: string[],
+  providerIds: string[],
+  groupNames: string[] = [],
+  otherRoutes: RouteConfig[] = [],
+): EditorIssue | null {
   const model = route.model.trim()
-  if (!model || !route.targets.length || route.targets.some((target) => !target.provider)) return { key: 'managementRequiredRoute' }
+  if (!model || !route.targets.length) return { key: 'managementRequiredRoute' }
   if (otherModels.includes(model)) return { key: 'managementDuplicateRoute', values: { model } }
-  const unknown = route.targets.find((target) => !providerIds.includes(target.provider))
-  return unknown ? { key: 'managementUnknownTarget', values: { id: unknown.provider } } : null
+  for (const target of route.targets) {
+    const provider = target.provider?.trim() ?? ''
+    const group = target.group?.trim() ?? ''
+    const refRoute = target.route?.trim() ?? ''
+    const kinds = [provider, group, refRoute].filter(Boolean).length
+    if (kinds === 0) return { key: 'managementRequiredRoute' }
+    if (kinds > 1) return { key: 'managementAmbiguousTarget' }
+    if (provider && !providerIds.includes(provider)) return { key: 'managementUnknownTarget', values: { id: provider } }
+    if (group && !groupNames.includes(group)) return { key: 'managementUnknownGroup', values: { group } }
+    if (refRoute) {
+      if (refRoute === model) return { key: 'managementRouteCycle', values: { route: refRoute } }
+      const knownTarget = otherRoutes.some((item) => item.model === refRoute) ||
+        otherRoutes.some((item) => item.enabled && matchModelPattern(item.model, refRoute))
+      if (!knownTarget) return { key: 'managementUnknownRouteTarget', values: { route: refRoute } }
+      if (createsRouteCycle(refRoute, model, otherRoutes)) return { key: 'managementRouteCycle', values: { route: refRoute } }
+    }
+  }
+  return null
 }
 
 /** Probe endpoints read saved provider settings. Cosmetic/model edits may be

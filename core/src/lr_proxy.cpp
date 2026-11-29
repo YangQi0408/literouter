@@ -2567,11 +2567,14 @@ struct ProxyServer::Impl {
                               [](const Candidate &candidate) { return !candidate.skipped; });
     }
 
-    void applyRoutingPolicy(const std::string &model, const AppConfig &config,
-                            std::vector<Candidate> &candidates, bool advance_round_robin = true) {
-        if (config.server.routing_policy == "fastest" ||
-            config.server.routing_policy == "cheapest") {
-            const bool fastest = config.server.routing_policy == "fastest";
+    void applyPolicyToSlice(const std::string &rr_key, const std::string &model,
+                            const std::string &policy, const AppConfig &config,
+                            std::vector<Candidate> &candidates, bool advance_round_robin) {
+        if (candidates.size() < 2) {
+            return;
+        }
+        if (policy == "fastest" || policy == "cheapest") {
+            const bool fastest = policy == "fastest";
             const auto metric_of = [&](const Candidate &candidate) -> double {
                 if (!fastest) {
                     const ProviderConfig *provider = config.provider(candidate.provider);
@@ -2593,8 +2596,35 @@ struct ProxyServer::Impl {
                                  }
                                  return left < right;
                              });
-        } else if (config.server.routing_policy == "round_robin") {
-            rotateRoundRobin(model, config, candidates, advance_round_robin);
+        } else if (policy == "round_robin") {
+            rotateRoundRobin(rr_key, config, candidates, advance_round_robin);
+        }
+    }
+
+    void applyRoutingPolicy(const std::string &model, const AppConfig &config,
+                            std::vector<Candidate> &candidates, bool advance_round_robin = true) {
+        if (candidates.size() < 2) {
+            return;
+        }
+        std::vector<std::vector<Candidate>> tiers;
+        for (auto &candidate : candidates) {
+            if (tiers.empty() || tiers.back().front().tier != candidate.tier) {
+                tiers.emplace_back();
+            }
+            tiers.back().push_back(std::move(candidate));
+        }
+        const bool single_tier = tiers.size() == 1;
+        candidates.clear();
+        for (auto &slice : tiers) {
+            const std::string effective_policy =
+                slice.front().policy.empty() ? config.server.routing_policy : slice.front().policy;
+            const std::string rr_key =
+                single_tier ? model : std::format("{}#tier:{}", model, slice.front().tier);
+            applyPolicyToSlice(rr_key, model, effective_policy, config, slice,
+                               advance_round_robin);
+            for (auto &candidate : slice) {
+                candidates.push_back(std::move(candidate));
+            }
         }
     }
 
@@ -2602,20 +2632,36 @@ struct ProxyServer::Impl {
         const AppConfig config = snapshotConfig();
         std::vector<Candidate> candidates = order(router.candidatesFor(model));
         applyRoutingPolicy(model, config, candidates, false);
+        const RouteConfig *matched_route = config.matchRoute(model);
+        const std::string route_policy =
+            (matched_route != nullptr && !matched_route->policy.empty())
+                ? matched_route->policy
+                : config.server.routing_policy;
 
         json result = json::object();
         result["model"] = model;
-        result["policy"] = config.server.routing_policy;
+        if (matched_route != nullptr) {
+            result["matched_route"] = matched_route->model;
+        }
+        result["policy"] = route_policy;
         result["max_attempts"] = config.server.max_attempts;
         result["session_affinity_applied"] = false;
         json entries = json::array();
         for (std::size_t index = 0; index < candidates.size(); ++index) {
             const auto &candidate = candidates[index];
             const ProviderConfig *provider = config.provider(candidate.provider);
+            const std::string effective_policy =
+                candidate.policy.empty() ? config.server.routing_policy : candidate.policy;
             json item = json::object();
             item["rank"] = index + 1;
             item["provider"] = candidate.provider;
             item["model"] = candidate.model;
+            if (!candidate.group.empty()) {
+                item["group"] = candidate.group;
+            }
+            if (!candidate.via_route.empty()) {
+                item["via_route"] = candidate.via_route;
+            }
             item["priority"] = provider == nullptr ? 0 : provider->priority;
             item["weight"] = provider == nullptr ? 1 : provider->weight;
             item["skipped"] = candidate.skipped;
@@ -2630,9 +2676,9 @@ struct ProxyServer::Impl {
             }
             std::string reason = "configured_order";
             if (candidate.skipped) reason = "circuit_open";
-            else if (config.server.routing_policy == "fastest") reason = "measured_latency";
-            else if (config.server.routing_policy == "cheapest") reason = "configured_price";
-            else if (config.server.routing_policy == "round_robin") reason = "weighted_round_robin";
+            else if (effective_policy == "fastest") reason = "measured_latency";
+            else if (effective_policy == "cheapest") reason = "configured_price";
+            else if (effective_policy == "round_robin") reason = "weighted_round_robin";
             item["reason"] = reason;
             entries.push_back(std::move(item));
         }
@@ -4199,13 +4245,21 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             if (const RouteConfig *route = cfg.route(name); route != nullptr) {
                 json hops = json::array();
                 for (const auto &target : route->targets) {
-                    hops.push_back(target.model.empty()
-                                       ? target.provider
-                                       : std::format("{}:{}", target.provider, target.model));
+                    std::string label = !target.group.empty() ? ("@" + target.group)
+                                      : !target.route.empty() ? ("route:" + target.route)
+                                                              : target.provider;
+                    if (!target.model.empty()) {
+                        label += ":" + target.model;
+                    }
+                    hops.push_back(std::move(label));
                 }
-                item["literouter"] = {{"kind", "route"},
-                                      {"targets", std::move(hops)},
-                                      {"enabled", route->enabled}};
+                json meta = {{"kind", "route"},
+                             {"targets", std::move(hops)},
+                             {"enabled", route->enabled}};
+                if (!route->policy.empty()) {
+                    meta["policy"] = route->policy;
+                }
+                item["literouter"] = std::move(meta);
             }
             data.push_back(std::move(item));
         }
@@ -4220,7 +4274,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         const AppConfig cfg = impl_->snapshotConfig();
         const std::string name = req.matches[1];
         const auto known = cfg.logicalModels();
-        if (std::ranges::find(known, name) == known.end()) {
+        if (std::ranges::find(known, name) == known.end() && cfg.matchRoute(name) == nullptr) {
             sendError(res, 404, std::format("unknown model `{}`", name), "invalid_request_error",
                       "model_not_found");
             return;

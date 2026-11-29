@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import type { ProviderConfig } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
-import { canProbeProvider, providerRemovalImpact, removeProvider, replaceProvider } from '@/lib/provider-route-edit'
+import { allGroupNames, canProbeProvider, providerRemovalImpact, removeProvider, replaceProvider } from '@/lib/provider-route-edit'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 
@@ -25,16 +25,20 @@ export function Providers() {
   const [editing, setEditing] = useState<Editing | null>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
+  const [groupFilter, setGroupFilter] = useState<string>('all')
   const [probing, setProbing] = useState<Set<string>>(new Set())
 
   if (!working) return null
   const providers = working.providers ?? []
   const enabledCount = providers.filter((provider) => provider.enabled).length
+  const groupNames = allGroupNames(providers)
+  const activeGroupFilter = groupFilter !== 'all' && !groupNames.includes(groupFilter) ? 'all' : groupFilter
   const search = query.trim().toLowerCase()
   const visible = providers.map((provider, index) => ({ provider, index })).filter(({ provider }) => {
     const matchesFilter = filter === 'all' || provider.enabled === (filter === 'enabled')
-    const searchable = [provider.id, provider.name, provider.base_url, provider.protocol, ...(provider.models ?? [])]
-    return matchesFilter && searchable.some((value) => value?.toLowerCase().includes(search))
+    const matchesGroup = activeGroupFilter === 'all' || (provider.groups ?? []).includes(activeGroupFilter)
+    const searchable = [provider.id, provider.name, provider.base_url, provider.protocol, ...(provider.groups ?? []), ...(provider.models ?? [])]
+    return matchesFilter && matchesGroup && searchable.some((value) => value?.toLowerCase().includes(search))
   })
   const addProvider = () => setEditing({ index: providers.length, draft: blankProvider(), isNew: true })
 
@@ -89,12 +93,26 @@ export function Providers() {
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t('managementSearchProviders')} aria-label={t('managementSearchProviders')} className="h-10 bg-card pl-9" />
         </div>
-        <div className="flex w-fit items-center gap-1 rounded-xl border bg-muted/40 p-1" role="group" aria-label={t('managementFilterStatus')}>
-          {(['all', 'enabled', 'disabled'] as const).map((value) => (
-            <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring', filter === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
-              {t(`managementFilter${value}`)}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          {groupNames.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border bg-muted/40 p-1" role="group" aria-label={t('managementFilterGroup')}>
+              <button type="button" aria-pressed={activeGroupFilter === 'all'} onClick={() => setGroupFilter('all')} className={cn('rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring', activeGroupFilter === 'all' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                {t('managementAllGroups')}
+              </button>
+              {groupNames.map((group) => (
+                <button key={group} type="button" aria-pressed={activeGroupFilter === group} onClick={() => setGroupFilter(group)} className={cn('rounded-lg px-2.5 py-1.5 font-mono text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring', activeGroupFilter === group ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                  @{group}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="flex w-fit items-center gap-1 rounded-xl border bg-muted/40 p-1" role="group" aria-label={t('managementFilterStatus')}>
+            {(['all', 'enabled', 'disabled'] as const).map((value) => (
+              <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)} className={cn('rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring', filter === value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                {t(`managementFilter${value}`)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -128,6 +146,9 @@ export function Providers() {
                 <div className="flex flex-1 flex-col gap-4 px-5 pb-5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="rounded-md font-mono text-[11px]">{provider.protocol}</Badge>
+                    {(provider.groups ?? []).map((group) => (
+                      <Badge key={group} variant="secondary" className="rounded-md font-mono text-[11px]">@{group}</Badge>
+                    ))}
                     <span className={cn('inline-flex items-center gap-1.5 text-xs', provider.enabled ? 'text-ok' : 'text-muted-foreground')}><span className="size-1.5 rounded-full bg-current" />{t(provider.enabled ? 'managementEnabled' : 'managementDisabled')}</span>
                     <span className="ml-auto text-xs text-muted-foreground">{t('managementPriority')} <span className="font-medium text-foreground tabular-nums">{provider.priority}</span></span>
                   </div>
@@ -171,7 +192,7 @@ export function Providers() {
           <div className="mb-5 rounded-2xl bg-primary/8 p-4 text-primary"><Server className="size-7" /></div>
           <h2 className="text-lg font-semibold">{t(providers.length ? 'managementNoMatches' : 'managementEmptyProviders')}</h2>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">{t(providers.length ? 'managementNoMatchesHint' : 'managementEmptyProvidersHint')}</p>
-          <Button className="mt-6" variant={providers.length ? 'outline' : 'default'} onClick={() => { if (providers.length) { setQuery(''); setFilter('all') } else addProvider() }}>
+          <Button className="mt-6" variant={providers.length ? 'outline' : 'default'} onClick={() => { if (providers.length) { setQuery(''); setFilter('all'); setGroupFilter('all') } else addProvider() }}>
             {providers.length ? t('managementResetFilters') : <><Plus className="size-4" />{t('newProvider')}</>}
           </Button>
         </div>

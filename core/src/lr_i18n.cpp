@@ -354,6 +354,27 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
      "请求使用的 max_tokens（默认 16）"},
     {"provider[:upstream-model] (repeatable, order = failover order)",
      "provider[:upstream-model]（可重复，顺序即故障转移顺序）"},
+    // ── Groups, wildcard routes & route forwarding ─────────────────────────
+    {"GROUPS", "分组"},
+    {"POLICY", "策略"},
+    {"SOURCE", "来源"},
+    {"matched route", "匹配路由"},
+    {"Relay pool group tag (repeatable)", "中转站分组标签（可重复）"},
+    {"Update a relay's group tags", "更新中转站的分组标签"},
+    {"Group tag to add (repeatable)", "要添加的分组标签（可重复）"},
+    {"Group tag to remove (repeatable)", "要移除的分组标签（可重复）"},
+    {"Clear all group tags on this relay", "清空该中转站的所有分组标签"},
+    {"The model name or wildcard pattern (e.g. claude-*) a client sends",
+     "客户端发送的模型名称或通配符模式（如 claude-*）"},
+    {"provider[:model], @group[:model], or route:<name>[:model] (repeatable, optional |policy)",
+     "provider[:model]、@group[:model] 或 route:<name>[:model]（可重复，可选 |policy）"},
+    {"Override routing policy for this route (priority, fastest, cheapest, round_robin)",
+     "覆盖此路由的调度策略（priority、fastest、cheapest、round_robin）"},
+    {"target has no provider id, group, or route", "候选目标缺少 provider、group 或 route"},
+    {"target must specify only one of provider, group, or route",
+     "每个候选目标只能指定 provider、group 或 route 中的一项"},
+    {"group name must not be empty", "分组名称不能为空"},
+    {"direct", "直连"},
 };
 
 std::atomic<Lang> g_current_lang{Lang::Auto};

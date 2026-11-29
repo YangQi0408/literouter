@@ -53,6 +53,7 @@ export const PROVIDER_DEFAULTS: ProviderConfig = {
   connect_timeout_sec: 15,
   supports_stream: true,
   models: [],
+  groups: [],
   headers: {},
   headers_source: {},
   headers_clear: [],
@@ -79,7 +80,7 @@ export const PROVIDER_DEFAULTS: ProviderConfig = {
   note: '',
 }
 
-export const ROUTE_DEFAULTS: RouteConfig = { model: '', targets: [], enabled: true }
+export const ROUTE_DEFAULTS: RouteConfig = { model: '', targets: [], enabled: true, policy: '' }
 
 /** The server's writer omits a field that sits at its default, which is right for
  *  the file on disk and wrong for the console: `headers` on a relay with no
@@ -96,6 +97,7 @@ export const normalizeProvider = (raw: Partial<ProviderConfig> | null | undefine
     // wrong *type* would still reach the editors, so pin the shapes they
     // iterate over.
     models: Array.isArray(merged.models) ? [...merged.models] : [],
+    groups: Array.isArray(merged.groups) ? merged.groups.filter((value) => typeof value === 'string') : [],
     headers:
       merged.headers && typeof merged.headers === 'object' && !Array.isArray(merged.headers)
         ? { ...merged.headers }
@@ -123,7 +125,13 @@ export const normalizeRoute = (raw: Partial<RouteConfig> | null | undefined): Ro
   return {
     ...merged,
     targets: Array.isArray(merged.targets)
-      ? merged.targets.map((target) => ({ ...target, provider: target?.provider ?? '' }))
+      ? merged.targets.map((target) => {
+          const out = { ...target }
+          if (out.provider === undefined && !out.group && !out.route) {
+            out.provider = ''
+          }
+          return out
+        })
       : [],
   }
 }

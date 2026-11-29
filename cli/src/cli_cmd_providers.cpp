@@ -32,6 +32,7 @@ struct AddOptions {
     double priceOut = 0.0;
     std::vector<std::string> modelPrices;
     std::vector<std::string> models;
+    std::vector<std::string> groups;
     std::vector<std::string> headers;
     bool enabled = true;
     std::string chatPath = "/chat/completions";
@@ -69,6 +70,22 @@ struct TestOptions {
     std::vector<std::string> ids;
 };
 
+struct GroupsOptions {
+    std::string id;
+    std::vector<std::string> add;
+    std::vector<std::string> remove;
+    bool clear = false;
+};
+
+std::string joinGroups(const std::vector<std::string> &groups) {
+    std::string out;
+    for (std::size_t i = 0; i < groups.size(); ++i) {
+        if (i > 0) out += ", ";
+        out += groups[i];
+    }
+    return out;
+}
+
 json providerJson(const literouter::ProviderConfig &provider) {
     json node = json::object();
     node["id"] = provider.id;
@@ -80,6 +97,7 @@ json providerJson(const literouter::ProviderConfig &provider) {
     node["weight"] = provider.weight;
     node["timeout_sec"] = provider.timeout_sec;
     node["models"] = provider.models;
+    node["groups"] = provider.groups;
     node["api_key"] = describeApiKey(provider.api_key);
     node["chat_path"] = provider.chat_path;
     node["embeddings_path"] = provider.embeddings_path;
@@ -151,6 +169,7 @@ void runList(Context &ctx) {
     table.column("STATE");
     table.column("PROTOCOL");
     table.column("PRI", Align::Right);
+    table.column("GROUPS");
     table.column("MODELS", Align::Right);
     table.column("BASE URL");
     table.column("KEY");
@@ -160,6 +179,7 @@ void runList(Context &ctx) {
                    colorEnabled(provider.enabled, provider.enabled ? "enabled" : "disabled"),
                    provider.protocol.empty() ? "openai" : provider.protocol,
                    std::to_string(provider.priority),
+                   provider.groups.empty() ? dim("—") : joinGroups(provider.groups),
                    std::to_string(provider.models.size()),
                    provider.base_url,
                    describeApiKey(provider.api_key)});
@@ -215,6 +235,13 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         }
     }
     provider.models = opts.models;
+    for (const auto &rawGroup : opts.groups) {
+        const std::string tag = literouter::trim(rawGroup);
+        if (!tag.empty() &&
+            std::ranges::find(provider.groups, tag) == provider.groups.end()) {
+            provider.groups.push_back(tag);
+        }
+    }
     provider.chat_path = opts.chatPath;
     provider.embeddings_path = opts.embeddingsPath;
     provider.note = opts.note;
@@ -290,6 +317,9 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     info.add("state", colorEnabled(provider.enabled, provider.enabled ? "enabled" : "disabled"));
     info.add("priority", std::format("{} (weight {})", provider.priority, provider.weight));
     info.add("key", describeApiKey(provider.api_key));
+    if (!provider.groups.empty()) {
+        info.add("groups", joinGroups(provider.groups));
+    }
     info.add("models", provider.models.empty() ? "(none advertised)"
                                                : std::format("{}", provider.models.size()));
     info.add("saved to", literouter::pathToUtf8(storeOpt->path()));
@@ -518,6 +548,8 @@ void registerAdd(CLI::App &parent, Context &ctx) {
                     lrcli::tr("Model price override, `model=in:out` or `model=price` (repeatable)"));
     sub->add_option("--model", opts->models,
                     lrcli::tr("A model id this relay advertises (repeatable)"));
+    sub->add_option("--group", opts->groups,
+                    lrcli::tr("Relay pool group tag (repeatable)"));
     sub->add_option("--header", opts->headers,
                     lrcli::tr("Extra upstream header, `Name: value` (repeatable)"));
     sub->add_flag("--enable,!--no-enable", opts->enabled, lrcli::tr("Enable the relay (default)"))
@@ -578,6 +610,66 @@ void registerToggle(CLI::App &parent, Context &ctx, bool enable) {
     sub->callback([&ctx, opts, enable] { runToggle(ctx, *opts, enable); });
 }
 
+void runGroups(Context &ctx, const GroupsOptions &opts) {
+    configureColor(ctx.noColor);
+    auto storeOpt = loadStore(ctx);
+    if (!storeOpt) {
+        ctx.exitCode = kExitConfig;
+        return;
+    }
+    literouter::AppConfig &config = storeOpt->config();
+    literouter::ProviderConfig *provider = config.provider(opts.id);
+    if (provider == nullptr) {
+        printError(std::format("no relay `{}` in {}", opts.id,
+                               literouter::pathToUtf8(storeOpt->path())));
+        ctx.exitCode = kExitConfig;
+        return;
+    }
+    const bool mutated = opts.clear || !opts.add.empty() || !opts.remove.empty();
+    if (opts.clear) {
+        provider->groups.clear();
+    }
+    for (const auto &raw : opts.remove) {
+        const std::string tag = literouter::trim(raw);
+        std::erase(provider->groups, tag);
+    }
+    for (const auto &raw : opts.add) {
+        const std::string tag = literouter::trim(raw);
+        if (tag.empty()) {
+            printError(std::string{literouter::i18n::tr("group name must not be empty")});
+            ctx.exitCode = kExitConfig;
+            return;
+        }
+        if (std::ranges::find(provider->groups, tag) == provider->groups.end()) {
+            provider->groups.push_back(tag);
+        }
+    }
+    if (mutated && !saveOrFail(ctx, *storeOpt)) {
+        return;
+    }
+    if (ctx.json) {
+        json root = json::object();
+        root["id"] = provider->id;
+        root["groups"] = provider->groups;
+        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        std::println("{}", dumpJson(root, 2));
+        return;
+    }
+    printInfo(std::format("relay `{}` groups: {}", provider->id,
+                          provider->groups.empty() ? "(none)" : joinGroups(provider->groups)));
+}
+
+void registerGroups(CLI::App &parent, Context &ctx) {
+    auto opts = std::make_shared<GroupsOptions>();
+    CLI::App *sub = parent.add_subcommand("groups", lrcli::tr("Update a relay's group tags"));
+    sub->add_option("id", opts->id, lrcli::tr("Relay id"))->required();
+    sub->add_option("--add", opts->add, lrcli::tr("Group tag to add (repeatable)"));
+    sub->add_option("--remove", opts->remove, lrcli::tr("Group tag to remove (repeatable)"));
+    sub->add_flag("--clear", opts->clear, lrcli::tr("Clear all group tags on this relay"));
+    sub->fallthrough();
+    sub->callback([&ctx, opts] { runGroups(ctx, *opts); });
+}
+
 void registerTest(CLI::App &parent, Context &ctx) {
     auto opts = std::make_shared<TestOptions>();
     CLI::App *sub = parent.add_subcommand("test",
@@ -601,6 +693,7 @@ void register_providers(CLI::App &root, Context &ctx) {
     registerRemove(*providers, ctx);
     registerToggle(*providers, ctx, true);
     registerToggle(*providers, ctx, false);
+    registerGroups(*providers, ctx);
     registerTest(*providers, ctx);
 }
 

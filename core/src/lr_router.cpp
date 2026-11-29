@@ -14,6 +14,160 @@ import std;
 
 namespace literouter {
 
+namespace {
+
+bool matchPatternRecursive(std::string_view pattern, std::string_view text,
+                           std::vector<std::string> *captures) {
+    if (pattern.empty()) {
+        return text.empty();
+    }
+    const std::size_t star = pattern.find('*');
+    if (star == std::string_view::npos) {
+        return pattern == text;
+    }
+    const std::string_view prefix = pattern.substr(0, star);
+    if (!text.starts_with(prefix)) {
+        return false;
+    }
+    const std::string_view rest_pattern = pattern.substr(star + 1);
+    const std::string_view rest_text = text.substr(prefix.size());
+    // Collapse consecutive '*' so pathological inputs like "***" stay linear.
+    if (rest_pattern.starts_with('*')) {
+        if (!matchPatternRecursive(rest_pattern, rest_text, captures)) {
+            return false;
+        }
+        if (captures != nullptr) {
+            captures->insert(captures->begin(), std::string{});
+        }
+        return true;
+    }
+    if (rest_pattern.empty()) {
+        if (captures != nullptr) {
+            captures->push_back(std::string{rest_text});
+        }
+        return true;
+    }
+    // Single remaining segment after '*' can be checked directly in O(1).
+    if (rest_pattern.find('*') == std::string_view::npos) {
+        if (rest_text.size() < rest_pattern.size() || !rest_text.ends_with(rest_pattern)) {
+            return false;
+        }
+        if (captures != nullptr) {
+            captures->push_back(
+                std::string{rest_text.substr(0, rest_text.size() - rest_pattern.size())});
+        }
+        return true;
+    }
+    for (std::size_t len = rest_text.size() + 1; len > 0; --len) {
+        const std::size_t split = len - 1;
+        std::vector<std::string> tail_captures;
+        if (matchPatternRecursive(rest_pattern, rest_text.substr(split),
+                                  captures != nullptr ? &tail_captures : nullptr)) {
+            if (captures != nullptr) {
+                captures->push_back(std::string{rest_text.substr(0, split)});
+                captures->insert(captures->end(), tail_captures.begin(), tail_captures.end());
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+struct PatternScore {
+    bool exact = false;
+    std::size_t literal_count = 0;
+    std::size_t prefix_len = 0;
+    std::ptrdiff_t neg_star_count = 0;
+    std::ptrdiff_t neg_index = 0;
+
+    auto operator<=>(const PatternScore &) const = default;
+};
+
+PatternScore scorePattern(std::string_view pattern, std::size_t index) {
+    const std::size_t first_star = pattern.find('*');
+    const bool exact = first_star == std::string_view::npos;
+    const std::size_t stars = static_cast<std::size_t>(std::ranges::count(pattern, '*'));
+    return PatternScore{
+        .exact = exact,
+        .literal_count = pattern.size() - stars,
+        .prefix_len = exact ? pattern.size() : first_star,
+        .neg_star_count = -static_cast<std::ptrdiff_t>(stars),
+        .neg_index = -static_cast<std::ptrdiff_t>(index),
+    };
+}
+
+std::optional<std::size_t> matchEnabledRouteIndex(const AppConfig &config, std::string_view model) {
+    std::optional<std::size_t> best_index;
+    PatternScore best_score;
+    for (std::size_t i = 0; i < config.routes.size(); ++i) {
+        const auto &route = config.routes[i];
+        if (!route.enabled || route.model.empty()) {
+            continue;
+        }
+        if (!Router::matchModelPattern(route.model, model)) {
+            continue;
+        }
+        const PatternScore score = scorePattern(route.model, i);
+        if (!best_index.has_value() || best_score < score) {
+            best_index = i;
+            best_score = score;
+        }
+    }
+    return best_index;
+}
+
+std::optional<std::size_t> resolveTargetRouteIndex(const AppConfig &config,
+                                                   std::string_view target_route) {
+    for (std::size_t i = 0; i < config.routes.size(); ++i) {
+        if (config.routes[i].model == target_route) {
+            return config.routes[i].enabled ? std::optional<std::size_t>{i} : std::nullopt;
+        }
+    }
+    return matchEnabledRouteIndex(config, target_route);
+}
+
+} // namespace
+
+const RouteConfig *AppConfig::matchRoute(std::string_view model) const {
+    const auto idx = matchEnabledRouteIndex(*this, model);
+    return idx.has_value() ? &routes[*idx] : nullptr;
+}
+
+bool Router::matchModelPattern(std::string_view pattern, std::string_view model) {
+    return matchPatternRecursive(pattern, model, nullptr);
+}
+
+std::string Router::expandModelPattern(std::string_view pattern, std::string_view model,
+                                         std::string_view target_model) {
+    if (target_model.empty()) {
+        return std::string{model};
+    }
+    if (target_model.find('*') == std::string_view::npos) {
+        return std::string{target_model};
+    }
+    std::vector<std::string> captures;
+    if (!matchPatternRecursive(pattern, model, &captures)) {
+        return std::string{target_model};
+    }
+    std::string out;
+    out.reserve(target_model.size() + model.size());
+    std::size_t capture_idx = 0;
+    for (const char ch : target_model) {
+        if (ch == '*') {
+            if (captures.empty()) {
+                out.append(model);
+            } else {
+                const std::size_t idx = std::min(capture_idx, captures.size() - 1);
+                out.append(captures[idx]);
+                ++capture_idx;
+            }
+        } else {
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
 Router::Router() = default;
 
 const ProviderConfig *Router::find(std::string_view id) const {
@@ -54,6 +208,7 @@ std::vector<Candidate> Router::candidatesFor(std::string_view model) const {
 
     std::set<std::string> seen;
     const auto push = [&](const ProviderConfig &provider, std::string upstream_model,
+                          std::string group, std::string via_route, std::string policy, int tier,
                           std::size_t ordinal) {
         Candidate candidate;
         candidate.provider = provider.id;
@@ -73,19 +228,135 @@ std::vector<Candidate> Router::candidatesFor(std::string_view model) const {
         candidate.skipped = config_.server.skip_open_circuits &&
                             (circuitOpen(provider.id, candidate.model, now) ||
                              (!has_model_state && circuitOpen(provider.id, now)));
+        candidate.group = std::move(group);
+        candidate.via_route = std::move(via_route);
+        candidate.policy = std::move(policy);
+        candidate.tier = tier;
         out.push_back(std::move(candidate));
     };
 
-    if (const auto *route = config_.route(model); route != nullptr && route->enabled) {
-        for (const auto &target : route->targets) {
-            const auto *provider = config_.provider(target.provider);
-            if (provider == nullptr || !provider->enabled) {
+    const auto expandGroup = [&](std::string_view group_name, std::string upstream_model,
+                                 std::string_view via_route, std::string_view policy, int tier) {
+        struct Ranked {
+            const ProviderConfig *provider;
+            std::size_t ordinal;
+        };
+        std::vector<Ranked> members;
+        for (std::size_t i = 0; i < config_.providers.size(); ++i) {
+            const auto &provider = config_.providers[i];
+            if (!provider.enabled) {
                 continue;
             }
-            // `models` is discovery, not consent to substitute another model.
-            // Same-relay model fallbacks remain possible as explicit targets.
-            push(*provider, target.model, out.size());
+            if (std::ranges::find(provider.groups, group_name) != provider.groups.end()) {
+                members.push_back({&provider, i});
+            }
         }
+        if (members.empty()) {
+            return;
+        }
+        std::ranges::sort(members, [](const Ranked &a, const Ranked &b) {
+            if (a.provider->priority != b.provider->priority) {
+                return a.provider->priority < b.provider->priority;
+            }
+            if (a.provider->weight != b.provider->weight) {
+                return a.provider->weight > b.provider->weight;
+            }
+            return a.ordinal < b.ordinal;
+        });
+
+        std::vector<Ranked> matched;
+        bool any_declared_models = false;
+        for (const auto &entry : members) {
+            if (!entry.provider->models.empty()) {
+                any_declared_models = true;
+            }
+            if (std::ranges::find(entry.provider->models, upstream_model) !=
+                entry.provider->models.end()) {
+                matched.push_back(entry);
+            }
+        }
+        // Prefer group relays advertising the target model; fall back to all
+        // enabled members only when none of the group's relays declare a model
+        // directory.
+        const std::vector<Ranked> *selected = nullptr;
+        if (!matched.empty()) {
+            selected = &matched;
+        } else if (!any_declared_models) {
+            selected = &members;
+        } else {
+            return;
+        }
+        for (const auto &entry : *selected) {
+            push(*entry.provider, upstream_model, std::string{group_name}, std::string{via_route},
+                 std::string{policy}, tier, entry.ordinal);
+        }
+    };
+
+    static constexpr std::size_t kMaxRouteDepth = 16;
+    std::set<std::size_t> visiting;
+    int next_tier = 0;
+
+    const auto expandRoute = [&](auto &self, const RouteConfig &route, std::string_view active_model,
+                                 std::string_view inherited_policy, std::string_view via_route) -> void {
+        const std::string route_policy =
+            !route.policy.empty() ? route.policy : std::string{inherited_policy};
+        int direct_tier = -1;
+        std::string direct_policy;
+
+        for (const auto &target : route.targets) {
+            const std::string target_policy =
+                !target.policy.empty() ? target.policy : route_policy;
+
+            if (!target.provider.empty()) {
+                const auto *provider = config_.provider(target.provider);
+                if (provider == nullptr || !provider->enabled) {
+                    continue;
+                }
+                if (direct_tier < 0 || target_policy != direct_policy) {
+                    direct_tier = next_tier++;
+                    direct_policy = target_policy;
+                }
+                std::string upstream =
+                    expandModelPattern(route.model, active_model, target.model);
+                push(*provider, std::move(upstream), {}, std::string{via_route}, target_policy,
+                     direct_tier, out.size());
+            } else if (!target.group.empty()) {
+                direct_tier = -1;
+                const int group_tier = next_tier++;
+                std::string upstream =
+                    expandModelPattern(route.model, active_model, target.model);
+                expandGroup(target.group, std::move(upstream), via_route, target_policy,
+                            group_tier);
+            } else if (!target.route.empty()) {
+                direct_tier = -1;
+                const auto target_idx = resolveTargetRouteIndex(config_, target.route);
+                if (!target_idx.has_value() || visiting.contains(*target_idx) ||
+                    visiting.size() >= kMaxRouteDepth) {
+                    continue;
+                }
+                const auto &target_route = config_.routes[*target_idx];
+                std::string delegated_model;
+                if (!target.model.empty()) {
+                    delegated_model = expandModelPattern(route.model, active_model, target.model);
+                } else if (target_route.model.find('*') == std::string_view::npos) {
+                    delegated_model = target_route.model;
+                } else {
+                    delegated_model = std::string{active_model};
+                }
+                const std::string next_via =
+                    via_route.empty() ? target_route.model
+                                      : std::format("{} → {}", via_route, target_route.model);
+                visiting.insert(*target_idx);
+                self(self, target_route, delegated_model, target_policy, next_via);
+                visiting.erase(*target_idx);
+            }
+        }
+    };
+
+    if (const auto route_idx = matchEnabledRouteIndex(config_, model); route_idx.has_value()) {
+        visiting.insert(*route_idx);
+        expandRoute(expandRoute, config_.routes[*route_idx], model, {}, {});
+        visiting.erase(*route_idx);
     }
 
     if (out.empty() && config_.server.pass_through_unknown) {
@@ -116,7 +387,7 @@ std::vector<Candidate> Router::candidatesFor(std::string_view model) const {
             return a.ordinal < b.ordinal;
         });
         for (const auto &entry : ranked) {
-            push(*entry.provider, {}, entry.ordinal);
+            push(*entry.provider, {}, {}, {}, {}, 0, entry.ordinal);
         }
     }
 

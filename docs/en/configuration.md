@@ -287,7 +287,8 @@ Writes match the config file: a temp file in the same directory followed by an a
 | `timeout_sec` | `uint32` | `120` | Upstream response timeout in seconds. |
 | `connect_timeout_sec` | `uint32` | `15` | TCP / TLS connection establishment timeout in seconds. |
 | `supports_stream` | `bool` | `true` | Whether this provider supports Server-Sent Events (SSE) streaming. |
-| `models` | `string[]`| `[]` | Advertised model directory, used in pass-through mode; never an implicit model fallback chain. Author replacements explicitly in route targets. |
+| `models` | `string[]`| `[]` | Advertised model directory, used in pass-through mode and group matching; never an implicit model fallback chain. Author replacements explicitly in route targets. |
+| `groups` | `string[]`| `[]` | Logical relay pool tags (many-to-many, e.g. `["openai-pool", "backup"]`) referenced by `routes[].targets[].group` for group selection and failover. |
 | `headers` | `object` | `{}` | Key-value pairs of extra HTTP headers attached to every request. |
 | `chat_path` | `string` | By protocol (`openai`, `anthropic`, `gemini`, `openai_responses`, `azure`, `vertex`, `bedrock`, `ollama`) | Custom chat endpoint path; automatically inferred from `protocol` if empty (e.g. `anthropic` → `/v1/messages`, `vertex` → `/v1/projects/…/publishers/google/models/{model}:generateContent`, `bedrock` → `/model/{model}/converse`). |
 | `embeddings_path`| `string` | `"/embeddings"`| Custom embeddings endpoint path. |
@@ -298,11 +299,15 @@ Writes match the config file: a temp file in the same directory followed by an a
 `routes` explicitly defines how logical client model requests map to upstream provider candidate chains.
 
 Each route contains:
-- `model` (`string`, required): The logical model name requested by clients (e.g. `gpt-4o`).
+- `model` (`string`, required): The logical model name requested by clients (e.g. `gpt-4o`), supporting `*` wildcard patterns (such as `claude-*`, `*-fast`, `*`) ranked by specificity.
 - `enabled` (`bool`, default `true`): Whether this route rule is active.
-- `targets` (`Target[]`, required): Ordered list of candidate providers.
-  - `provider` (`string`, required): The provider `id`.
-  - `model` (`string`, optional): The physical model name sent to upstream. If omitted, the client's logical model name is used.
+- `policy` (`string`, default `""`): Per-route routing policy override (`priority` / `round_robin` / `fastest` / `cheapest`; empty inherits `server.routing_policy`).
+- `targets` (`Target[]`, required): Ordered list of candidate hops (each target sets exactly one of `provider`, `group`, or `route`; distinct targets keep cross-group/cross-hop failover ordering).
+  - `provider` (`string`, optional): Direct provider `id`.
+  - `group` (`string`, optional): Relay group tag (from `providers[].groups`; selects enabled members advertising the target model in `models`, or falls back to all enabled members in the group only if none declare `models`).
+  - `route` (`string`, optional): Forward to another enabled `route.model` rule (recursively expanded with cycle detection).
+  - `model` (`string`, optional): The physical model name sent to upstream (`*` expands to the wildcard capture when the matched route uses `*`). If omitted, the client's logical model name is used.
+  - `policy` (`string`, default `""`): Per-target / intra-group routing policy override (`priority` / `round_robin` / `fastest` / `cheapest`; empty inherits `route.policy` or `server.routing_policy`).
 
 ---
 
@@ -340,13 +345,16 @@ known patterns only; arbitrary text and unknown custom credential headers need c
 Before loading or saving, the validation engine checks the configuration for issues:
 
 - 🔴 **Error** (Prevents server startup):
-  - Duplicate or empty provider `id`;
+  - Duplicate or empty provider `id` or group tag;
   - Invalid `base_url` format (must start with `http://` or `https://`);
-  - Route refers to a non-existent provider;
+  - Route target sets none or more than one of `provider`, `group`, or `route`;
+  - Route refers to a non-existent `provider` or forwarded `route`, or forms a cycle;
+  - Unknown `policy` override on a route or target;
   - Multiple routes defined for the same model;
   - Port out of valid range (`> 65535`).
 - 🟡 **Warning** (Server can run, but attention recommended):
   - Referenced environment variable is not defined in the current system;
+  - Route target `group` has no member providers, only disabled members, or declares `models` that none match the requested model;
   - Route candidate chain includes a disabled provider;
   - Server listens on non-loopback (`0.0.0.0`) without `server.api_key`;
   - The web console is served on a non-loopback address without `server.api_key`, so anyone

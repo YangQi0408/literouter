@@ -187,7 +187,7 @@ export interface ModelInfo {
   id: string
   object: string
   owned_by?: string
-  literouter?: { enabled?: boolean; kind?: string; targets?: string[] }
+  literouter?: { enabled?: boolean; kind?: string; policy?: string; targets?: string[] }
 }
 
 /** A provider's secret as it is held in the config file: a literal, a ${VAR}
@@ -212,6 +212,7 @@ export interface ProviderConfig {
   connect_timeout_sec: number
   supports_stream: boolean
   models: string[]
+  groups: string[]
   headers: Record<string, string>
   /** API-only markers for redacted authentication headers. */
   headers_source: Record<string, 'literal' | 'env'>
@@ -253,14 +254,18 @@ export interface ProviderConfig {
 }
 
 export interface RouteTarget {
-  provider: string
+  provider?: string
+  group?: string
+  route?: string
   model?: string
+  policy?: string
 }
 
 export interface RouteConfig {
   model: string
   targets: RouteTarget[]
   enabled: boolean
+  policy: string
 }
 
 export interface ServerConfig extends SecretConfig {

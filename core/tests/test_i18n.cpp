@@ -266,6 +266,14 @@ void testCliTranslations() {
         "Write the seed config",
         "max_tokens to ask for (default 16)",
         "provider[:upstream-model] (repeatable, order = failover order)",
+        "Relay pool group tag (repeatable)",
+        "Update a relay's group tags",
+        "Group tag to add (repeatable)",
+        "Group tag to remove (repeatable)",
+        "Clear all group tags on this relay",
+        "The model name or wildcard pattern (e.g. claude-*) a client sends",
+        "provider[:model], @group[:model], or route:<name>[:model] (repeatable, optional |policy)",
+        "Override routing policy for this route (priority, fastest, cheapest, round_robin)",
     };
     for (const char* text : kCliStrings) {
         LR_CHECK_MSG(std::string_view(tr(text, Lang::Zh)) != std::string_view(text),
@@ -287,6 +295,7 @@ void testCliTranslations() {
         "requests", "tokens", "avg latency", "bytes out", "breakers",
         "REQUESTS", "STATE", "SUCCESS", "AVG", "FAILOVER",
         "RELAY", "STATUS", "LATENCY", "TOKENS", "COST", "BYTES", "BEST",
+        "GROUPS", "POLICY", "SOURCE",
     };
     for (const char* text : kTableLabels) {
         LR_CHECK_MSG(std::string_view(tr(text, Lang::Zh)) != std::string_view(text),

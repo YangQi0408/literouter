@@ -165,6 +165,7 @@ ProviderConfig providerFromJson(const json &node) {
     out.connect_timeout_sec = readInt(node, "connect_timeout_sec", 15);
     out.supports_stream = readBool(node, "supports_stream", true);
     out.models = readStringArray(node, "models");
+    out.groups = readStringArray(node, "groups");
     out.headers = readStringMap(node, "headers");
     out.chat_path = readString(node, "chat_path", "/chat/completions");
     out.embeddings_path = readString(node, "embeddings_path", "/embeddings");
@@ -214,6 +215,9 @@ json providerToJson(const ProviderConfig &value) {
     node["connect_timeout_sec"] = value.connect_timeout_sec;
     node["supports_stream"] = value.supports_stream;
     node["models"] = value.models;
+    if (!value.groups.empty()) {
+        node["groups"] = value.groups;
+    }
     if (!value.headers.empty()) {
         node["headers"] = value.headers;
     }
@@ -293,17 +297,28 @@ RouteConfig routeFromJson(const json &node) {
     RouteConfig out;
     out.model = readString(node, "model");
     out.enabled = readBool(node, "enabled", true);
+    out.policy = readString(node, "policy");
     if (const auto it = node.find("targets"); it != node.end() && it->is_array()) {
         for (const auto &item : *it) {
             RouteTarget target;
             if (item.is_string()) {
-                // Shorthand: "provider" means "same model name upstream".
-                target.provider = item.get<std::string>();
+                // Shorthand: "provider", "@group", or "route:<name>" means "same model name upstream".
+                const std::string spec = item.get<std::string>();
+                if (startsWith(spec, "@")) {
+                    target.group = spec.substr(1);
+                } else if (startsWith(spec, "route:")) {
+                    target.route = spec.substr(6);
+                } else {
+                    target.provider = spec;
+                }
             } else if (item.is_object()) {
                 target.provider = readString(item, "provider");
+                target.group = readString(item, "group");
+                target.route = readString(item, "route");
                 target.model = readString(item, "model");
+                target.policy = readString(item, "policy");
             }
-            if (!target.provider.empty()) {
+            if (!target.provider.empty() || !target.group.empty() || !target.route.empty()) {
                 out.targets.push_back(std::move(target));
             }
         }
@@ -315,15 +330,29 @@ json routeToJson(const RouteConfig &value) {
     json targets = json::array();
     for (const auto &target : value.targets) {
         json node = json::object();
-        node["provider"] = target.provider;
+        if (!target.provider.empty()) {
+            node["provider"] = target.provider;
+        }
+        if (!target.group.empty()) {
+            node["group"] = target.group;
+        }
+        if (!target.route.empty()) {
+            node["route"] = target.route;
+        }
         if (!target.model.empty()) {
             node["model"] = target.model;
+        }
+        if (!target.policy.empty()) {
+            node["policy"] = target.policy;
         }
         targets.push_back(std::move(node));
     }
     json node = json::object();
     node["model"] = value.model;
     node["enabled"] = value.enabled;
+    if (!value.policy.empty()) {
+        node["policy"] = value.policy;
+    }
     node["targets"] = std::move(targets);
     return node;
 }
@@ -800,6 +829,9 @@ std::expected<ConfigMigration, std::string> migrateConfigJson(std::string_view t
                 if (entry.is_object() && entry.contains("groups"))
                     drop(std::format("providers[{}].groups", entry.value("id", std::string{})));
             }
+        }
+        for (auto &provider : parsed->providers) {
+            provider.groups.clear();
         }
         migration.notes.push_back(std::format("schema {} -> {}", migration.from_schema,
                                               migration.to_schema));

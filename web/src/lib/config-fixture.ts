@@ -50,6 +50,7 @@ export function makeProvider(overrides: Partial<ProviderConfig> = {}): ProviderC
     connect_timeout_sec: 15,
     supports_stream: true,
     models: ['gpt-4o'],
+    groups: [],
     headers: {},
     headers_source: {},
     headers_clear: [],
@@ -79,6 +80,7 @@ export function makeRoute(overrides: Partial<RouteConfig> = {}): RouteConfig {
     model: 'gpt-4o',
     targets: [{ provider: 'relay' }],
     enabled: true,
+    policy: '',
     ...overrides,
   }
 }

@@ -394,7 +394,7 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
 ### Route Explanation Preview
 
 - **Request**: `GET /__literouter/explain?model=<logical-model-name>`
-- **Response**: The candidate chain after the active policy, including upstream model names, weights, breaker state and ordering reasons.
+- **Response**: The matched rule (`matched_route`, literal or wildcard), the candidate chain after active per-route/per-tier policies, source group (`group`), forwarding source (`via_route`), upstream model names, weights, breaker state and ordering reasons.
 - **Notes**: Uses the running instance's config and health state. It sends no upstream request and does not advance weighted round-robin state. Session affinity for a particular conversation is not included.
 
 ### 3. Hot Reload Configuration

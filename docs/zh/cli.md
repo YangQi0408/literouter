@@ -212,17 +212,25 @@ literouter providers add <id> \
 - `--aws-access-key <k>` / `--aws-secret-key <k>` / `--aws-session-token <t>`：Bedrock 的 SigV4 凭据（前两项**必填**），支持 `${VAR}` 引用且只在签名瞬间解析；
 - `--max-concurrent <n>` / `--rpm <n>`：**中转站侧**保护上限，约束的是 literouter 自己往这个站发多少（0 表示不限）。满站会被跳过并尝试下一个候选，而不是判定为故障；
 - `--price-in <n>` / `--price-out <n>`：该中转站默认的输入 / 输出每百万 token 单价（美元，0 表示不填/不计入）；
-- `--model-price <model=in:out|model=price>`：为特定模型单独设置差异化单价（可重复指定），例如 `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`。未单独配置的模型回退到默认单价。
+- `--model-price <model=in:out|model=price>`：为特定模型单独设置差异化单价（可重复指定），例如 `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`。未单独配置的模型回退到默认单价；
+- `--group <name>`：为中转站打上逻辑分组标签（可重复指定，多对多标签），供路由规则中的 `@group` 按组选站与故障转移。
 
 > 协议专属字段不是"填了也无所谓"：校验器会检查 Vertex 的 `project`/`credentials_file` 与 Bedrock 的 `region`/AWS 凭据，缺失时直接报错——一个签不出名的请求到上游只会变成 401，而那时的报错信息指向错误的方向。
 
-### 4. 启用 / 禁用中转站
+### 4. 管理中转站分组
+```bash
+literouter providers groups <provider-id> --add primary --add fast
+literouter providers groups <provider-id> --remove fast
+literouter providers groups <provider-id> --clear
+```
+
+### 5. 启用 / 禁用中转站
 ```bash
 literouter providers enable <provider-id>
 literouter providers disable <provider-id>
 ```
 
-### 5. 删除中转站
+### 6. 删除中转站
 ```bash
 literouter providers remove <provider-id>
 ```
@@ -244,6 +252,13 @@ literouter routes list
 literouter routes add gpt-4o \
   --target openai-official:gpt-4o-2024-08-06 \
   --target backup-relay
+
+# 支持通配符、* 模型捕获映射、按分组（@group）、转发到另一条路由（route:<name>）及局部策略覆盖
+literouter routes add "claude-*" \
+  --policy round_robin \
+  --target "@anthropic-pool:claude-*|fastest" \
+  --target "azure-ai:claude-*-azure" \
+  --target "route:claude-fallback"
 ```
 
 ### 3. 启用 / 禁用路由

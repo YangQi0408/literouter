@@ -376,6 +376,53 @@ bool looksLikeUrl(const std::string &text) {
     return startsWith(text, "http://") || startsWith(text, "https://");
 }
 
+bool isKnownPolicy(std::string_view policy) {
+    return policy == "priority" || policy == "fastest" || policy == "cheapest" ||
+           policy == "round_robin";
+}
+
+std::optional<std::size_t> findTargetRouteForValidation(const AppConfig &config,
+                                                        std::string_view target_route) {
+    for (std::size_t i = 0; i < config.routes.size(); ++i) {
+        if (config.routes[i].model == target_route) {
+            return i;
+        }
+    }
+    if (const RouteConfig *matched = config.matchRoute(target_route); matched != nullptr) {
+        for (std::size_t i = 0; i < config.routes.size(); ++i) {
+            if (&config.routes[i] == matched) {
+                return i;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+bool reachesRoute(const AppConfig &config, std::size_t current, std::size_t goal,
+                  std::set<std::size_t> &visited, std::vector<std::string> &trail) {
+    if (current == goal) {
+        return true;
+    }
+    if (!visited.insert(current).second) {
+        return false;
+    }
+    for (const auto &target : config.routes[current].targets) {
+        if (target.route.empty()) {
+            continue;
+        }
+        const auto next = findTargetRouteForValidation(config, target.route);
+        if (!next.has_value()) {
+            continue;
+        }
+        trail.push_back(config.routes[*next].model);
+        if (reachesRoute(config, *next, goal, visited, trail)) {
+            return true;
+        }
+        trail.pop_back();
+    }
+    return false;
+}
+
 } // namespace
 
 std::string ValidationReport::summary() const {
@@ -489,9 +536,7 @@ ValidationReport validate(const AppConfig &config) {
                              "will either succeed on the first candidate or time out",
                              config.server.request_deadline_sec));
     }
-    if (config.server.routing_policy != "priority" && config.server.routing_policy != "fastest" &&
-        config.server.routing_policy != "cheapest" &&
-        config.server.routing_policy != "round_robin") {
+    if (!isKnownPolicy(config.server.routing_policy)) {
         addIssue(report, ValidationIssue::Level::Warning, "server.routing_policy",
                  std::format("`{}` is not a routing policy; falling back to `priority` "
                              "(known: priority, fastest, cheapest, round_robin)",
@@ -680,7 +725,19 @@ ValidationReport validate(const AppConfig &config) {
                 }
             }
         }
-        if (entry.enabled && entry.models.empty()) {
+        std::set<std::string, std::less<>> seenGroups;
+        for (const auto &group : entry.groups) {
+            if (trim(group).empty()) {
+                addIssue(report, ValidationIssue::Level::Error, where + ".groups",
+                         "group name must not be empty");
+                break;
+            }
+            if (!seenGroups.insert(group).second) {
+                addIssue(report, ValidationIssue::Level::Warning, where + ".groups",
+                         std::format("duplicate group `{}` on relay `{}`", group, label));
+            }
+        }
+        if (entry.enabled && entry.models.empty() && entry.groups.empty()) {
             addIssue(report, ValidationIssue::Level::Info, where + ".models",
                      std::format("relay `{}` lists no models; it is only reachable through a "
                                  "route that names it explicitly",
@@ -712,6 +769,12 @@ ValidationReport validate(const AppConfig &config) {
                      std::format("two routes both claim `{}`; only the first is used",
                                  route.model));
         }
+        if (!route.policy.empty() && !isKnownPolicy(route.policy)) {
+            addIssue(report, ValidationIssue::Level::Warning, where + ".policy",
+                     std::format("`{}` is not a routing policy; falling back to `server.routing_policy` "
+                                 "(known: priority, fastest, cheapest, round_robin)",
+                                 route.policy));
+        }
         if (route.targets.empty()) {
             addIssue(report, ValidationIssue::Level::Error, where + ".targets",
                      std::format("route `{}` has no targets", route.model));
@@ -719,19 +782,100 @@ ValidationReport validate(const AppConfig &config) {
         for (std::size_t t = 0; t < route.targets.size(); ++t) {
             const auto &target = route.targets[t];
             const std::string twhere = std::format("{}.targets[{}]", where, t);
-            if (target.provider.empty()) {
+            if (!target.policy.empty() && !isKnownPolicy(target.policy)) {
+                addIssue(report, ValidationIssue::Level::Warning, twhere + ".policy",
+                         std::format("`{}` is not a routing policy; falling back to route/server policy "
+                                     "(known: priority, fastest, cheapest, round_robin)",
+                                     target.policy));
+            }
+            const int target_kinds = (!target.provider.empty() ? 1 : 0) +
+                                     (!target.group.empty() ? 1 : 0) +
+                                     (!target.route.empty() ? 1 : 0);
+            if (target_kinds == 0) {
                 addIssue(report, ValidationIssue::Level::Error, twhere + ".provider",
-                         "target has no provider id");
+                         "target has no provider id, group, or route");
                 continue;
             }
-            const auto *provider = config.provider(target.provider);
-            if (provider == nullptr) {
-                addIssue(report, ValidationIssue::Level::Error, twhere + ".provider",
-                         std::format("no relay with id `{}`", target.provider));
-            } else if (!provider->enabled) {
-                addIssue(report, ValidationIssue::Level::Warning, twhere + ".provider",
-                         std::format("relay `{}` is disabled, so this hop is skipped",
-                                     target.provider));
+            if (target_kinds > 1) {
+                addIssue(report, ValidationIssue::Level::Error, twhere,
+                         "target must specify only one of provider, group, or route");
+                continue;
+            }
+            if (!target.provider.empty()) {
+                const auto *provider = config.provider(target.provider);
+                if (provider == nullptr) {
+                    addIssue(report, ValidationIssue::Level::Error, twhere + ".provider",
+                             std::format("no relay with id `{}`", target.provider));
+                } else if (!provider->enabled) {
+                    addIssue(report, ValidationIssue::Level::Warning, twhere + ".provider",
+                             std::format("relay `{}` is disabled, so this hop is skipped",
+                                         target.provider));
+                }
+            } else if (!target.group.empty()) {
+                std::vector<const ProviderConfig *> members;
+                std::vector<const ProviderConfig *> enabled_members;
+                for (const auto &provider : config.providers) {
+                    if (std::ranges::find(provider.groups, target.group) != provider.groups.end()) {
+                        members.push_back(&provider);
+                        if (provider.enabled) {
+                            enabled_members.push_back(&provider);
+                        }
+                    }
+                }
+                if (members.empty()) {
+                    addIssue(report, ValidationIssue::Level::Error, twhere + ".group",
+                             std::format("no relay belongs to group `{}`", target.group));
+                } else if (enabled_members.empty()) {
+                    addIssue(report, ValidationIssue::Level::Warning, twhere + ".group",
+                             std::format("every relay in group `{}` is disabled, so this hop is skipped",
+                                         target.group));
+                } else {
+                    const std::string &check_model =
+                        !target.model.empty() ? target.model : route.model;
+                    if (!check_model.empty() && check_model.find('*') == std::string::npos) {
+                        bool any_declared = false;
+                        bool any_matched = false;
+                        for (const auto *member : enabled_members) {
+                            if (!member->models.empty()) {
+                                any_declared = true;
+                            }
+                            if (std::ranges::find(member->models, check_model) !=
+                                member->models.end()) {
+                                any_matched = true;
+                            }
+                        }
+                        if (any_declared && !any_matched) {
+                            addIssue(report, ValidationIssue::Level::Warning,
+                                     twhere + (target.model.empty() ? ".group" : ".model"),
+                                     std::format("no enabled relay in group `{}` advertises model `{}`",
+                                                 target.group, check_model));
+                        }
+                    }
+                }
+            } else if (!target.route.empty()) {
+                const auto target_idx = findTargetRouteForValidation(config, target.route);
+                if (!target_idx.has_value()) {
+                    addIssue(report, ValidationIssue::Level::Error, twhere + ".route",
+                             std::format("no route matching `{}`", target.route));
+                } else {
+                    const auto &referenced = config.routes[*target_idx];
+                    if (!referenced.enabled) {
+                        addIssue(report, ValidationIssue::Level::Warning, twhere + ".route",
+                                 std::format("route `{}` is disabled, so this hop is skipped",
+                                             referenced.model));
+                    }
+                    std::set<std::size_t> visited;
+                    std::vector<std::string> trail{route.model, referenced.model};
+                    if (reachesRoute(config, *target_idx, i, visited, trail)) {
+                        std::string cycle_desc;
+                        for (std::size_t k = 0; k < trail.size(); ++k) {
+                            if (k > 0) cycle_desc += " -> ";
+                            cycle_desc += trail[k];
+                        }
+                        addIssue(report, ValidationIssue::Level::Error, twhere + ".route",
+                                 std::format("route forwarding cycle detected: {}", cycle_desc));
+                    }
+                }
             }
         }
     }

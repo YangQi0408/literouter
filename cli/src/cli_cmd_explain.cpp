@@ -101,6 +101,10 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
 
     KeyValues summary;
     summary.add(std::string{literouter::i18n::tr("model")}, opts.model);
+    if (const std::string matched = explanation.value("matched_route", std::string{});
+        !matched.empty() && matched != opts.model) {
+        summary.add(std::string{literouter::i18n::tr("matched route")}, matched);
+    }
     summary.add(std::string{literouter::i18n::tr("routing policy")},
                 explanation.value("policy", std::string{"priority"}));
     summary.add(std::string{literouter::i18n::tr("attempt limit")},
@@ -118,6 +122,7 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
     table.column(std::string{literouter::i18n::tr("ORDER")}, Align::Right);
     table.column(std::string{literouter::i18n::tr("RELAY")});
     table.column(std::string{literouter::i18n::tr("UPSTREAM MODEL")});
+    table.column(std::string{literouter::i18n::tr("SOURCE")});
     table.column(std::string{literouter::i18n::tr("WEIGHT")}, Align::Right);
     table.column(std::string{literouter::i18n::tr("STATE")});
     table.column(std::string{literouter::i18n::tr("REASON")});
@@ -128,9 +133,16 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
             ? std::string{literouter::i18n::tr("deferred")}
             : selected ? std::string{literouter::i18n::tr("first choice")}
                        : std::string{literouter::i18n::tr("failover")};
+        const std::string group = candidate.value("group", std::string{});
+        const std::string via = candidate.value("via_route", std::string{});
+        std::string source = group.empty() ? std::string{literouter::i18n::tr("direct")} : ("@" + group);
+        if (!via.empty()) {
+            source += " (" + via + ")";
+        }
         table.row({std::to_string(candidate.value("rank", 0)),
                    candidate.value("provider", std::string{}),
                    candidate.value("model", std::string{}),
+                   source,
                    std::to_string(candidate.value("weight", 1)),
                    state,
                    reasonText(candidate)});

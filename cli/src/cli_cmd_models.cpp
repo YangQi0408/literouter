@@ -16,16 +16,30 @@ using json = nlohmann::json;
 
 struct Hop {
     std::string provider;
+    std::string group;
+    std::string route;
     std::string model; // empty means pass the logical name through
+    std::string policy;
     bool enabled = true;
 };
 
 struct ModelRow {
     std::string model;
     std::string source; // "route" | "pass-through"
+    std::string policy;
     bool enabled = true;
     std::vector<Hop> hops;
 };
+
+bool hasEnabledGroupMember(const literouter::AppConfig &config, std::string_view group) {
+    for (const auto &provider : config.providers) {
+        if (provider.enabled &&
+            std::ranges::find(provider.groups, group) != provider.groups.end()) {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::vector<Hop> passThroughProviders(const literouter::AppConfig &config,
                                       const std::string &model) {
@@ -54,12 +68,26 @@ std::vector<ModelRow> buildRows(const literouter::AppConfig &config, bool showAl
         row.model = model;
         if (const literouter::RouteConfig *route = config.route(model); route != nullptr) {
             row.source = route->enabled ? "route" : "route (disabled)";
+            row.policy = route->policy;
             row.enabled = route->enabled;
             for (const auto &target : route->targets) {
-                const literouter::ProviderConfig *provider = config.provider(target.provider);
+                bool hop_enabled = false;
+                if (!target.group.empty()) {
+                    hop_enabled = hasEnabledGroupMember(config, target.group);
+                } else if (!target.route.empty()) {
+                    const literouter::RouteConfig *ref = config.route(target.route);
+                    if (ref == nullptr) ref = config.matchRoute(target.route);
+                    hop_enabled = ref != nullptr && ref->enabled;
+                } else {
+                    const literouter::ProviderConfig *provider = config.provider(target.provider);
+                    hop_enabled = provider != nullptr && provider->enabled;
+                }
                 row.hops.push_back(Hop{.provider = target.provider,
+                                       .group = target.group,
+                                       .route = target.route,
                                        .model = target.model,
-                                       .enabled = provider != nullptr && provider->enabled});
+                                       .policy = target.policy,
+                                       .enabled = hop_enabled});
             }
         } else {
             row.source = "pass-through";
@@ -79,9 +107,14 @@ std::string renderChain(const std::vector<Hop> &hops) {
         if (i > 0) {
             out += " → ";
         }
-        std::string hop = hops[i].provider;
+        std::string hop = !hops[i].group.empty() ? ("@" + hops[i].group)
+                        : !hops[i].route.empty() ? ("route:" + hops[i].route)
+                                                 : hops[i].provider;
         if (!hops[i].model.empty()) {
             hop += ":" + hops[i].model;
+        }
+        if (!hops[i].policy.empty()) {
+            hop += " [" + hops[i].policy + "]";
         }
         if (!hops[i].enabled) {
             out += dim(hop) + dim(" (disabled)");
@@ -108,14 +141,18 @@ void runModels(Context &ctx, bool showAll = false) {
             json hops = json::array();
             for (const auto &hop : row.hops) {
                 json node = json::object();
-                node["provider"] = hop.provider;
+                if (!hop.provider.empty()) node["provider"] = hop.provider;
+                if (!hop.group.empty()) node["group"] = hop.group;
+                if (!hop.route.empty()) node["route"] = hop.route;
                 node["model"] = hop.model;
+                if (!hop.policy.empty()) node["policy"] = hop.policy;
                 node["disabled"] = !hop.enabled;
                 hops.push_back(std::move(node));
             }
             json node = json::object();
             node["model"] = row.model;
             node["source"] = row.source;
+            if (!row.policy.empty()) node["policy"] = row.policy;
             node["enabled"] = row.enabled;
             node["chain"] = std::move(hops);
             array.push_back(std::move(node));

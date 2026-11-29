@@ -150,6 +150,9 @@ struct ProviderConfig {
     std::map<std::string, ModelPricing> model_prices;
     // Free-form note shown in the console.
     std::string note;
+    // Relay pool tags referenced by group-based route targets (many-to-many).
+    // Empty means the relay belongs to no group.
+    std::vector<std::string> groups;
 
     // Resolves the effective {input, output} prices in $/1M tokens for the given
     // model, falling back to the provider's default prices if no override is set.
@@ -169,19 +172,34 @@ struct ProviderConfig {
     }
 };
 
-// One hop of a failover chain: "ask this relay for this upstream model id".
+// One hop of a failover chain: ask a specific relay, a relay group, or another
+// route for this upstream model id. Exactly one of `provider`, `group`, or
+// `route` should be set.
 struct RouteTarget {
     std::string provider;
     // Empty means "ask the upstream for the logical name unchanged".
+    // When the enclosing route matched via a wildcard `*`, `*` in `model`
+    // expands to the captured wildcard substring.
     std::string model;
+    // Relay group tag (alternative to `provider` / `route`).
+    std::string group;
+    // Another route model name/pattern to forward into (alternative to `provider` / `group`).
+    std::string route;
+    // Optional per-hop scheduling policy override ("priority" | "fastest" |
+    // "cheapest" | "round_robin"); empty inherits the route/server policy.
+    std::string policy;
 };
 
 struct RouteConfig {
-    // The name a client sends. Also what /v1/models advertises.
+    // The name (or wildcard pattern with `*`, e.g. `claude-*`) a client sends.
+    // Also what /v1/models advertises.
     std::string model;
     // Ordered: index 0 is tried first, each later entry is a failover.
     std::vector<RouteTarget> targets;
     bool enabled = true;
+    // Optional per-route scheduling policy override ("priority" | "fastest" |
+    // "cheapest" | "round_robin"); empty inherits `server.routing_policy`.
+    std::string policy;
 };
 
 struct ServerConfig {
@@ -305,6 +323,11 @@ struct AppConfig {
     const ProviderConfig *provider(std::string_view id) const;
     ProviderConfig *provider(std::string_view id);
     const RouteConfig *route(std::string_view model) const;
+    // Best enabled route matching `model`: exact match first, then most specific
+    // wildcard `*` match. Returns nullptr when no enabled route matches.
+    const RouteConfig *matchRoute(std::string_view model) const;
+    // Sorted, deduplicated group tags across all configured providers.
+    std::vector<std::string> groupNames() const;
     // Every configured route's model name, sorted and de-duplicated.
     std::vector<std::string> logicalModels() const;
     std::vector<std::string> routedModels() const;
@@ -842,7 +865,15 @@ struct Candidate {
     std::string model;      // the upstream id to request
     int priority = 0;
     bool skipped = false;   // breaker open at selection time
-    // The relay that shares this candidate's priority, if any, was preferred.
+    // Group tag when expanded from a group target; empty for direct relay targets.
+    std::string group;
+    // Delegated route name when expanded through a route-forwarding target.
+    std::string via_route;
+    // Effective scheduling policy for this candidate's tier; empty inherits server.routing_policy.
+    std::string policy;
+    // Failover tier index assigned during route expansion; distinct tiers keep
+    // their configured failover order even when a policy reorders within a tier.
+    int tier = 0;
 };
 
 class Router {
@@ -858,6 +889,14 @@ public:
     // it; the caller distinguishes "no candidates" (404) from "all open"
     // (503) by inspecting the candidates it did get.
     std::vector<Candidate> candidatesFor(std::string_view model) const;
+
+    // Glob-style `*` pattern matching for route models (`claude-*`, `*-fast`, `*`).
+    static bool matchModelPattern(std::string_view pattern, std::string_view model);
+    // Resolves a target's upstream model against the matched route pattern and
+    // requested model (`target_model` empty -> `model`; `*` in `target_model`
+    // expands wildcard captures from `pattern`).
+    static std::string expandModelPattern(std::string_view pattern, std::string_view model,
+                                          std::string_view target_model);
 
     bool circuitOpen(std::string_view provider, double now_unix) const;
     // Model-scoped breaker state used by request routing. Provider-level

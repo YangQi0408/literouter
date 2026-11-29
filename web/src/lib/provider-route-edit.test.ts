@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeConfig, makeProvider, makeRoute } from '@/lib/config-fixture'
-import { canProbeProvider, mergeModels, priceRowsOf, pricesOfRows, providerIssue, providerRemovalImpact, removeProvider, replaceProvider, routeIssue } from '@/lib/provider-route-edit'
+import { allGroupNames, canProbeProvider, matchModelPattern, mergeModels, priceRowsOf, pricesOfRows, providerIssue, providerRemovalImpact, removeProvider, replaceProvider, routeIssue } from '@/lib/provider-route-edit'
 
 describe('provider and route editing stays valid as a whole', () => {
   it('removes references and only removes routes left with no target', () => {
@@ -44,5 +44,22 @@ describe('provider and route editing stays valid as a whole', () => {
   })
   it('only adds explicitly selected models and preserves existing order', () => {
     expect(mergeModels(['old', 'shared'], [' new ', 'shared', 'new'])).toEqual(['old', 'shared', 'new'])
+  })
+  it('validates group targets, route forwarding, cycles, and wildcard matching', () => {
+    const providers = [makeProvider({ id: 'a', groups: ['official', 'tier1'] }), makeProvider({ id: 'b', groups: ['backup'] })]
+    expect(allGroupNames(providers)).toEqual(['backup', 'official', 'tier1'])
+    expect(matchModelPattern('claude-*', 'claude-sonnet-4')).toBe(true)
+    expect(matchModelPattern('claude-*', 'gpt-4o')).toBe(false)
+
+    const existing = [
+      makeRoute({ model: 'base-model', targets: [{ group: 'official' }] }),
+      makeRoute({ model: 'hop-a', targets: [{ route: 'hop-b' }] }),
+      makeRoute({ model: 'hop-b', targets: [{ route: 'hop-a' }] }),
+    ]
+    expect(routeIssue(makeRoute({ model: 'alias', targets: [{ group: 'official', model: 'gpt-4o', policy: 'round_robin' }] }), ['base-model'], ['a', 'b'], ['official', 'backup'], existing)).toBeNull()
+    expect(routeIssue(makeRoute({ model: 'alias', targets: [{ group: 'missing-group' }] }), ['base-model'], ['a', 'b'], ['official'], existing)?.key).toBe('managementUnknownGroup')
+    expect(routeIssue(makeRoute({ model: 'alias', targets: [{ route: 'no-such-route' }] }), ['base-model'], ['a', 'b'], ['official'], existing)?.key).toBe('managementUnknownRouteTarget')
+    expect(routeIssue(makeRoute({ model: 'hop-a', targets: [{ route: 'hop-b' }] }), ['hop-b'], ['a', 'b'], ['official'], existing)?.key).toBe('managementRouteCycle')
+    expect(routeIssue(makeRoute({ model: 'alias', targets: [{ provider: 'a', group: 'official' }] }), ['base-model'], ['a', 'b'], ['official'], existing)?.key).toBe('managementAmbiguousTarget')
   })
 })

@@ -288,6 +288,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 | `connect_timeout_sec` | `uint32` | `15` | TCP / TLS 握手连接超时（秒）。 |
 | `supports_stream` | `bool` | `true` | 该中转站是否支持 Server-Sent Events (SSE) 流式传输。 |
 | `models` | `string[]`| `[]` | 模型目录，供自动透传与探测使用；不会隐式追加为模型回退链。需要换模型时明确写入 `routes[].targets`。 |
+| `groups` | `string[]`| `[]` | 所属逻辑分组标签列表（支持多对多标签，例如 `["openai-pool", "backup"]`），供 `routes[].targets[].group` 按组调度与故障转移。 |
 | `headers` | `object` | `{}` | 自定义请求头字典（键值对），每个发往该站点的请求都会自动附带。 |
 | `chat_path` | `string` | 依协议（`openai`, `anthropic`, `gemini`, `openai_responses`, `azure`, `vertex`, `bedrock`, `ollama`） | 自定义对话补全端点路径。留空时依据 `protocol` 自动推导为标准路径（例如 `anthropic` → `/v1/messages`，`vertex` → `/v1/projects/…/publishers/google/models/{model}:generateContent`，`bedrock` → `/model/{model}/converse`）。 |
 | `embeddings_path`| `string` | `"/embeddings"`| 自定义向量嵌入端点路径。 |
@@ -298,11 +299,15 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 `routes` 显式定义客户端逻辑模型名称到上游中转站物理链路的映射规则。
 
 每个路由包含：
-- `model` (`string`, 必填)：客户端请求的逻辑模型名称（如 `gpt-4o`, `claude-3-5-sonnet`）。
+- `model` (`string`, 必填)：客户端请求的逻辑模型名称（如 `gpt-4o`, `claude-3-5-sonnet`），支持 `*` 通配符模式（如 `claude-*`、`*-fast`、`*`），按匹配特异度优先命中。
 - `enabled` (`bool`, 默认 `true`)：是否启用此规则。
-- `targets` (`Target[]`, 必填)：有序候选链路列表。
-  - `provider` (`string`, 必填)：引用的中转站 `id`。
-  - `model` (`string`, 可选)：向上游中转站发送的实际物理模型名称。若留空，则透传客户端请求的逻辑模型名称。
+- `policy` (`string`, 默认 `""`)：路由级排序策略覆盖（`priority` / `round_robin` / `fastest` / `cheapest`；留空继承 `server.routing_policy`）。
+- `targets` (`Target[]`, 必填)：有序候选链路列表（每项在 `provider`、`group`、`route` 中三选一；不同 `target` 项各自成为独立的层级，严格保留跨组/跨跳故障转移顺序）。
+  - `provider` (`string`, 可选)：直接引用的中转站 `id`。
+  - `group` (`string`, 可选)：引用的中转站分组名（来自 `providers[].groups`；命中时优先筛选组内 `models` 包含目标模型的已启用中转站，仅当组内所有已启用中转站均未声明 `models` 时回退至组内全部已启用中转站）。
+  - `route` (`string`, 可选)：转发到另一条已启用的 `route.model` 规则（展开为候选链，自动拦截循环引用）。
+  - `model` (`string`, 可选)：向上游中转站发送的实际物理模型名称（若路由 `model` 含有 `*` 通配符，目标中的 `*` 会展开为匹配捕获到的片段）。若留空，则透传客户端请求的模型名称。
+  - `policy` (`string`, 默认 `""`)：单跳 / 该分组内部成员的排序策略覆盖（`priority` / `round_robin` / `fastest` / `cheapest`；留空继承 `route.policy` 或 `server.routing_policy`）。
 
 ---
 
@@ -337,13 +342,16 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 配置载入或保存前，系统规则引擎会对配置结构执行多维度体检：
 
 - 🔴 **Error 严重错误**（导致配置不可用）：
-  - 中转站 `id` 为空或重复；
+  - 中转站 `id` 或分组标签为空/重复；
   - 中转站 `base_url` 格式非法（非 `http://` 或 `https://`）；
-  - `routes` 中引用的 `provider` 不存在；
+  - `routes` 中目标项未设置 `provider`/`group`/`route`，或同时设置多个字段；
+  - `routes` 中引用的 `provider` 或转发 `route` 不存在，或存在循环转发链；
+  - 路由或目标项中的 `policy` 非法；
   - 存在多条相同 `model` 名的重复路由；
   - 端口号超出合法范围 (`> 65535`)。
 - 🟡 **Warning 警告**（配置可运行，但存在潜在隐患）：
   - 引用的环境变量在当前系统环境中未被定义；
+  - 路由目标引用的 `group` 当前没有任何中转站成员、全部已禁用，或均声明了 `models` 却无人包含目标模型；
   - 路由规则的目标链路中包含了已禁用的中转站；
   - 服务监听在非回环地址（如 `0.0.0.0`）却未配置访问密钥 `server.api_key`；
   - Web 控制台开在非回环地址上却未配置 `server.api_key`，能访问该端口的人就能读到请求日志。

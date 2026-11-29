@@ -40,9 +40,13 @@ When a client sends a chat completion, embedding, or text completion request, `R
 Client requests model: "gpt-4o"
        │
        ▼
-[Phase 1: Explicit Route Match]
- Does config.routes have model == "gpt-4o" && enabled == true ?
-       ├── YES ──▶ Assemble candidate chain strictly matching targets order
+[Phase 1: Explicit Route Match (Exact first, * wildcard fallback)]
+ Match enabled rules in config.routes (exact match wins; otherwise highest-specificity * wildcard pattern)
+       ├── YES ──▶ Expand targets[] in order (preserving cross-target failover tiers):
+       │            - provider: resolve specific relay (supports target.model mapping & * capture expansion)
+       │            - group: filter enabled group members (prefer members advertising target model in models[];
+       │                     fall back to all enabled members only if no enabled member declares models[])
+       │            - route: recursively expand another enabled route (cycle-checked)
        │
        └── NO  ──▶ [Phase 2: Global Pass-through]
                    Is server.pass_through_unknown == true ?
@@ -56,22 +60,26 @@ Client requests model: "gpt-4o"
 
 ### Phase 1: Explicit Route Matching
 
-If a route is defined in the configuration, e.g.:
+When a `route` matches the requested model (either literally or via `*` wildcard), e.g.:
 
 ```json
 {
-  "model": "gpt-4o",
+  "model": "claude-*",
   "enabled": true,
+  "policy": "round_robin",
   "targets": [
-    { "provider": "openai-direct", "model": "gpt-4o-2024-08-06" },
-    { "provider": "azure-openai", "model": "gpt-4o-eastus" },
-    { "provider": "backup-relay" }
+    { "group": "anthropic-pool", "model": "claude-*" },
+    { "provider": "azure-ai", "model": "claude-*-azure" },
+    { "route": "claude-fallback", "policy": "priority" }
   ]
 }
 ```
 
-1. Candidates are tried **strictly in the order declared in `targets`**. This is authoritative human configuration and will not be reordered.
-2. **Physical Model Mapping**: If `model` is specified on a target (e.g. `gpt-4o-2024-08-06`), the request payload model name is rewritten before dispatch. If omitted, the client's logical model name (`gpt-4o`) is forwarded.
+1. **Wildcard & Specificity**: Exact route names always take precedence over `*` patterns (`claude-3-5-*` outranks `claude-*`, which outranks `*`). Any `*` in `target.model` expands to the matched wildcard capture text.
+2. **Physical Model Mapping**: If `model` is specified on a target (e.g. `gpt-4o-2024-08-06` or `claude-*-azure`), the request payload model name (or Gemini URL path) is rewritten before dispatch. If omitted, the client's logical model name (`gpt-4o`) is forwarded.
+3. **Group Selection (`group`)**: Targets a `providers[].groups` pool. Enabled members whose `models` array contains the target physical model are selected; only if *none* of the group's enabled members declare `models` does LiteRouter fall back to all enabled members in the group.
+4. **Route Forwarding (`route`)**: Reuses another enabled route's candidate chain (keeping any outer target `model` override, guarded against cycles and excessive depth).
+5. **Cross-Group Failover Tiers & Policy Overrides (`policy`)**: Each top-level target forms a distinct failover tier. Ordering policies (`priority`, `round_robin`, `fastest`, `cheapest`) reorder candidates **within each tier only**, preserving your declared cross-group/cross-target fallback sequence (`target.policy` overrides `route.policy`, which overrides `server.routing_policy`).
 
 `providers[].models` is only an advertised directory, never an implicit fallback
 chain. Author two consecutive targets for the same provider with different models
@@ -226,11 +234,12 @@ The chain is ordered by `priority` (then `weight`) by default, which is the answ
 | `cheapest` | input price + output price (unpriced last) | several relays serve the model and their price differs |
 | `round_robin` | smoothly rotate first attempts in proportion to provider `weight` | several relays should share traffic by ratio; weights `3:1` produce roughly a three-to-one split |
 
-Three rules keep it from becoming "random order":
+Four rules keep it from becoming "random order":
 
-1. **ties keep the priority order** (the sort is stable), so a policy only moves a relay when it has a reason to;
-2. **a relay with no measurement sorts after the measured ones** — it has not earned the front, and it is not disqualified either;
-3. **session affinity outranks both**: a relay that has already answered this conversation still moves to the front, because a prompt-cache hit is the more specific and more certain benefit (see above).
+1. **cross-tier failover boundary**: each `targets` entry forms its own tier, with effective policy precedence `target.policy` > `route.policy` > `server.routing_policy`; a policy reorders members within a tier (such as one `group`) and never skips ahead of later fallback tiers;
+2. **ties keep the priority order** (the sort is stable), so a policy only moves a relay when it has a reason to;
+3. **a relay with no measurement sorts after the measured ones** — it has not earned the front, and it is not disqualified either;
+4. **session affinity outranks both**: a relay that has already answered this conversation still moves to the front, because a prompt-cache hit is the more specific and more certain benefit (see above).
 
 `literouter bench --model <m>` shows what each relay's latency and price actually are before you pick a policy.
 

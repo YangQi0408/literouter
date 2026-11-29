@@ -17,6 +17,7 @@ describe('configuration imports', () => {
   it('reports invalid field paths before malformed values reach form controls', () => {
     expect(() => readConfigImport({ server: { api_key: 123 } })).toThrow('server.api_key')
     expect(() => readConfigImport({ providers: [{ models: [null] }] })).toThrow('providers[0].models')
+    expect(() => readConfigImport({ providers: [{ groups: [123] }] })).toThrow('providers[0].groups')
     expect(() => readConfigImport({ providers: [{ headers: { Authorization: 123 } }] })).toThrow('providers[0].headers')
     expect(() => readConfigImport({ routes: [{ targets: [null] }] })).toThrow('routes[0].targets[0]')
     expect(() => readConfigImport({ providers: {} })).toThrow('providers')

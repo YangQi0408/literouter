@@ -144,6 +144,7 @@ AppConfig fullyPopulated() {
     primary.connect_timeout_sec = 6;
     primary.supports_stream = true;
     primary.models = {"gpt-4o", "gpt-4o-mini"};
+    primary.groups = {"official", "tier-1"};
     primary.headers = {{"X-Org", "org-42"}, {"Referer", "https://console.local"}};
     primary.chat_path = "/v1/alternate/chat";
     primary.embeddings_path = "/v1/alternate/embeddings";
@@ -202,7 +203,16 @@ AppConfig fullyPopulated() {
     disabledRoute.targets = {RouteTarget{.provider = "primary", .model = {}}};
     disabledRoute.enabled = false;
 
-    config.routes = {route, disabledRoute};
+    RouteConfig groupRoute;
+    groupRoute.model = "claude-*";
+    groupRoute.policy = "round_robin";
+    groupRoute.targets = {
+        RouteTarget{.model = "claude-sonnet-4", .group = "official", .policy = "cheapest"},
+        RouteTarget{.route = "fast"},
+    };
+    groupRoute.enabled = true;
+
+    config.routes = {route, disabledRoute, groupRoute};
 
     return config;
 }
@@ -254,6 +264,7 @@ void checkProviderEqual(const ProviderConfig &actual, const ProviderConfig &expe
     LR_CHECK_MSG(actual.strip_responses_state == expected.strip_responses_state,
                  where("strip_responses_state"));
     LR_CHECK_MSG(actual.models == expected.models, where("models"));
+    LR_CHECK_MSG(actual.groups == expected.groups, where("groups"));
     LR_CHECK_MSG(actual.headers == expected.headers, where("headers"));
     LR_CHECK_MSG(actual.chat_path == expected.chat_path, where("chat_path"));
     LR_CHECK_MSG(actual.embeddings_path == expected.embeddings_path, where("embeddings_path"));
@@ -322,7 +333,7 @@ void testJsonRoundTrip() {
         checkProviderEqual(back.providers[0], original.providers[0], "providers[0]");
         checkProviderEqual(back.providers[1], original.providers[1], "providers[1]");
     }
-    if (back.routes.size() == 2) {
+    if (back.routes.size() == 3) {
         LR_CHECK_EQ(back.routes[0].model, original.routes[0].model);
         LR_CHECK_EQ(back.routes[0].enabled, original.routes[0].enabled);
         LR_CHECK_EQ(static_cast<long long>(back.routes[0].targets.size()), 2);
@@ -334,6 +345,15 @@ void testJsonRoundTrip() {
         }
         LR_CHECK_EQ(back.routes[1].model, "legacy");
         LR_CHECK_EQ(back.routes[1].enabled, false);
+        LR_CHECK_EQ(back.routes[2].model, "claude-*");
+        LR_CHECK_EQ(back.routes[2].policy, "round_robin");
+        LR_CHECK_EQ(static_cast<long long>(back.routes[2].targets.size()), 2);
+        if (back.routes[2].targets.size() == 2) {
+            LR_CHECK_EQ(back.routes[2].targets[0].group, "official");
+            LR_CHECK_EQ(back.routes[2].targets[0].model, "claude-sonnet-4");
+            LR_CHECK_EQ(back.routes[2].targets[0].policy, "cheapest");
+            LR_CHECK_EQ(back.routes[2].targets[1].route, "fast");
+        }
     }
 
     // A second round trip through the codec is stable, which catches a codec
@@ -1019,6 +1039,39 @@ void testValidateRoutes() {
         LR_CHECK(findIssueContaining(report, "is disabled", kWarning) != nullptr);
         LR_CHECK_EQ(report.summary(), "1 warning");
     }
+    {
+        // Group targets, route forwarding, policy validation, and cycle detection.
+        AppConfig config;
+        config.providers = {
+            ProviderConfig{.id = "p1", .base_url = "https://p1.example/v1",
+                           .models = {"gpt-4o"}, .groups = {"vip"}},
+            ProviderConfig{.id = "p2", .base_url = "https://p2.example/v1",
+                           .enabled = false, .groups = {"disabled-only"}},
+        };
+        config.routes = {
+            RouteConfig{.model = "ok-alias",
+                        .targets = {RouteTarget{.model = "gpt-4o", .group = "vip",
+                                                .policy = "round_robin"}},
+                        .policy = "priority"},
+            RouteConfig{.model = "bad-group",
+                        .targets = {RouteTarget{.group = "ghost-group"}}},
+            RouteConfig{.model = "disabled-group",
+                        .targets = {RouteTarget{.group = "disabled-only"}}},
+            RouteConfig{.model = "cycle-a", .targets = {RouteTarget{.route = "cycle-b"}}},
+            RouteConfig{.model = "cycle-b", .targets = {RouteTarget{.route = "cycle-a"}}},
+            RouteConfig{.model = "bad-policy",
+                        .targets = {RouteTarget{.provider = "p1", .policy = "magic"}},
+                        .policy = "bogus"},
+        };
+        const ValidationReport report = literouter::validate(config);
+        LR_CHECK(!report.ok());
+        LR_CHECK(findIssue(report, "routes[1].targets[0].group", kError) != nullptr);
+        LR_CHECK(findIssue(report, "routes[2].targets[0].group", kWarning) != nullptr);
+        LR_CHECK(findIssue(report, "routes[3].targets[0].route", kError) != nullptr);
+        LR_CHECK(findIssue(report, "routes[4].targets[0].route", kError) != nullptr);
+        LR_CHECK(findIssue(report, "routes[5].policy", kWarning) != nullptr);
+        LR_CHECK(findIssue(report, "routes[5].targets[0].policy", kWarning) != nullptr);
+    }
 }
 
 void testModelHelpers() {
@@ -1145,6 +1198,7 @@ void testProviderReaderDefaults() {
                  std::format("requests_per_minute: reader={} contract={}",
                              actual.requests_per_minute, fallback.requests_per_minute));
     LR_CHECK(actual.models.empty());
+    LR_CHECK(actual.groups.empty());
     LR_CHECK(actual.headers.empty());
     LR_CHECK(actual.model_prices.empty());
     // The one field the reader is allowed to fill in: a nameless relay is shown
@@ -1188,6 +1242,24 @@ void testConfigSchema() {
             }
             // The migrated document is an ordinary one: it round-trips.
             LR_CHECK(literouter::appConfigFromJson(literouter::toJsonString(*parsed)).has_value());
+        }
+    }
+
+    // Legacy schema-2 permission groups are still dropped on migration, while
+    // schema-3 relay pool groups are preserved.
+    {
+        const std::string legacy2 = R"({
+            "schema": 2,
+            "providers": [{"id": "a", "base_url": "https://a.example/v1", "groups": ["legacy-acl"]}]
+        })";
+        std::string rewritten;
+        auto migration = literouter::migrateConfigJson(legacy2, rewritten);
+        LR_CHECK(migration.has_value());
+        auto parsed = literouter::appConfigFromJson(rewritten);
+        LR_CHECK(parsed.has_value());
+        if (parsed && parsed->providers.size() == 1) {
+            LR_CHECK_MSG(parsed->providers[0].groups.empty(),
+                         "schema-2 permission groups must not become schema-3 relay groups");
         }
     }
 

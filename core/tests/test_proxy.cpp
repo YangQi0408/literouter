@@ -5400,6 +5400,166 @@ void group43AdminAndCompletions(StubRelay &relay) {
     relay.setMode(StubRelay::Mode::Normal);
 }
 
+void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b) {
+    LR_GROUP("44. flexible group selection, wildcard mapping, route forwarding, and per-tier policy");
+    StubRelay relay_c{
+        "/gamma/v1",
+        R"({"id":"stub-gamma","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello from gamma"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}})"};
+    LR_CHECK(relay_c.start());
+    if (!relay_c.baseUrl().empty()) {
+        literouter::AppConfig cfg;
+        cfg.server.host = "127.0.0.1";
+        cfg.server.port = 0;
+        cfg.server.pass_through_unknown = false;
+        cfg.server.persist_telemetry = false;
+        cfg.server.routing_policy = "priority";
+
+        literouter::ProviderConfig a;
+        a.id = "alpha";
+        a.base_url = relay_a.baseUrl();
+        a.priority = 10;
+        a.weight = 2;
+        a.groups = {"primary", "all"};
+        a.models = {"gpt-4o", "upstream-sonnet-4"};
+        a.price_in_per_million = 10.0;
+        a.price_out_per_million = 10.0;
+
+        literouter::ProviderConfig b;
+        b.id = "beta";
+        b.base_url = relay_b.baseUrl();
+        b.priority = 20;
+        b.weight = 1;
+        b.groups = {"primary", "all"};
+        b.models = {"gpt-4o", "upstream-sonnet-4"};
+        b.price_in_per_million = 1.0;
+        b.price_out_per_million = 1.0;
+
+        literouter::ProviderConfig c;
+        c.id = "gamma";
+        c.base_url = relay_c.baseUrl();
+        c.priority = 5; // best priority overall, but placed in backup group!
+        c.weight = 1;
+        c.groups = {"backup", "all"};
+        c.models = {}; // no directory declared, falls back inside backup group
+
+        cfg.providers = {a, b, c};
+
+        literouter::RouteConfig base_route;
+        base_route.model = "smart-base";
+        base_route.targets = {
+            literouter::RouteTarget{.model = "gpt-4o", .group = "primary", .policy = "round_robin"},
+            literouter::RouteTarget{.model = "gpt-4o-mini", .group = "backup"},
+        };
+
+        literouter::RouteConfig alias_route;
+        alias_route.model = "smart-alias";
+        alias_route.targets = {literouter::RouteTarget{.route = "smart-base"}};
+
+        literouter::RouteConfig wildcard_route;
+        wildcard_route.model = "claude-*";
+        wildcard_route.policy = "cheapest";
+        wildcard_route.targets = {
+            literouter::RouteTarget{.model = "upstream-*", .group = "primary"},
+        };
+
+        cfg.routes = {base_route, alias_route, wildcard_route};
+        LR_CHECK_MSG(literouter::validate(cfg).ok(), literouter::validate(cfg).summary());
+
+        literouter::ProxyServer proxy;
+        const auto started = proxy.start(cfg);
+        LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
+        if (started) {
+            const int port = proxy.boundPort();
+            relay_a.resetCounters();
+            relay_b.resetCounters();
+            relay_c.resetCounters();
+            relay_a.setDelayMs(0);
+            relay_b.setDelayMs(0);
+            relay_a.setMode(StubRelay::Mode::RequestEcho);
+            relay_b.setMode(StubRelay::Mode::RequestEcho);
+            relay_c.setMode(StubRelay::Mode::RequestEcho);
+
+            // 1. Primary group rotates weighted round-robin (2:1) and never touches backup group.
+            for (int i = 0; i < 6; ++i) {
+                const auto hit = postJson(port, "/v1/chat/completions", chatRequest("smart-base"));
+                LR_CHECK_EQ(hit.status, 200);
+            }
+            LR_CHECK_EQ(relay_a.chatRequests(), 4);
+            LR_CHECK_EQ(relay_b.chatRequests(), 2);
+            LR_CHECK_EQ(relay_c.chatRequests(), 0);
+            LR_CHECK_EQ(json::parse(relay_a.lastChatBody()).at("model").get<std::string>(), "gpt-4o");
+
+            // 2. When primary group relays fail, failover moves to backup group with mapped model.
+            relay_a.setMode(StubRelay::Mode::RateLimit);
+            relay_b.setMode(StubRelay::Mode::RateLimit);
+            const auto failover_hit = postJson(port, "/v1/chat/completions", chatRequest("smart-alias"));
+            LR_CHECK_EQ(failover_hit.status, 200);
+            LR_CHECK_EQ(relay_c.chatRequests(), 1);
+            LR_CHECK_EQ(json::parse(relay_c.lastChatBody()).at("model").get<std::string>(), "gpt-4o-mini");
+
+            // 3. Wildcard route matches claude-sonnet-4, captures "sonnet-4" -> "upstream-sonnet-4",
+            // and applies route-level "cheapest" policy (beta wins over alpha despite higher priority number).
+            relay_a.setMode(StubRelay::Mode::RequestEcho);
+            relay_b.setMode(StubRelay::Mode::RequestEcho);
+            relay_a.resetCounters();
+            relay_b.resetCounters();
+            const auto wc_hit = postJson(port, "/v1/chat/completions", chatRequest("claude-sonnet-4"));
+            LR_CHECK_EQ(wc_hit.status, 200);
+            LR_CHECK_EQ(relay_a.chatRequests(), 0);
+            LR_CHECK_EQ(relay_b.chatRequests(), 1);
+            LR_CHECK_EQ(json::parse(relay_b.lastChatBody()).at("model").get<std::string>(),
+                        "upstream-sonnet-4");
+            LR_CHECK_EQ(getPath(port, "/v1/models/claude-sonnet-4").status, 200);
+
+            // 4. Explain exposes matched_route, group, via_route, and per-tier policy reason.
+            const auto explain_alias = getPath(port, "/__literouter/explain?model=smart-alias");
+            LR_CHECK_EQ(explain_alias.status, 200);
+            const json exp = json::parse(explain_alias.body, nullptr, false);
+            LR_CHECK(!exp.is_discarded());
+            if (!exp.is_discarded()) {
+                LR_CHECK_EQ(exp.at("matched_route").get<std::string>(), "smart-alias");
+                const auto &cands = exp.at("candidates");
+                LR_CHECK_EQ(cands.size(), std::size_t{3});
+                if (cands.size() == 3) {
+                    LR_CHECK_EQ(cands.at(0).at("group").get<std::string>(), "primary");
+                    LR_CHECK_EQ(cands.at(0).at("via_route").get<std::string>(), "smart-base");
+                    LR_CHECK_EQ(cands.at(0).at("reason").get<std::string>(), "weighted_round_robin");
+                    LR_CHECK_EQ(cands.at(2).at("group").get<std::string>(), "backup");
+                    LR_CHECK_EQ(cands.at(2).at("reason").get<std::string>(), "configured_order");
+                }
+            }
+            const auto explain_wc = getPath(port, "/__literouter/explain?model=claude-sonnet-4");
+            LR_CHECK_EQ(explain_wc.status, 200);
+            const json exp_wc = json::parse(explain_wc.body, nullptr, false);
+            LR_CHECK(!exp_wc.is_discarded() &&
+                     exp_wc.at("matched_route").get<std::string>() == "claude-*" &&
+                     exp_wc.at("policy").get<std::string>() == "cheapest");
+
+            // 5. GET /__literouter/config and PUT /__literouter/config round-trip groups and route fields.
+            const auto got_cfg = getPath(port, "/__literouter/config");
+            LR_CHECK_EQ(got_cfg.status, 200);
+            const json got_json = json::parse(got_cfg.body, nullptr, false);
+            LR_CHECK(!got_json.is_discarded());
+            if (!got_json.is_discarded()) {
+                const json &cfg_doc = got_json.at("config");
+                LR_CHECK(cfg_doc.at("providers").at(0).at("groups") == json::array({"primary", "all"}));
+                LR_CHECK_EQ(cfg_doc.at("routes").at(2).at("policy").get<std::string>(), "cheapest");
+                const auto put_res = putJson(port, "/__literouter/config",
+                                             json{{"config", cfg_doc}}.dump());
+                LR_CHECK_EQ(put_res.status, 200);
+                LR_CHECK(proxy.config().providers.at(0).groups ==
+                         (std::vector<std::string>{"primary", "all"}));
+                LR_CHECK_EQ(proxy.config().routes.at(2).policy, "cheapest");
+            }
+
+            proxy.stop();
+        }
+        relay_a.setMode(StubRelay::Mode::Normal);
+        relay_b.setMode(StubRelay::Mode::Normal);
+        relay_c.stop();
+    }
+}
+
 int main() {
     // A real server writes its telemetry where LITEROUTER_STATE_DIR points; the
     // guard is what keeps a test run out of the developer's own state dir.
@@ -5504,6 +5664,7 @@ int main() {
         group41ResponsesStateStrip(relay_a);
         group42SecurityRegressions(relay_a);
         group43AdminAndCompletions(relay_a);
+        group44FlexibleGroupAndModelMapping(relay_a, relay_b);
         // Before the shared fixture is stopped: this group starts its own
         // servers, but it reads relay_a's answer through a forward proxy.
         group40UpstreamProxy(relay_a);

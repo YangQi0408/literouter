@@ -1,8 +1,9 @@
-import { Braces, Layers, LoaderCircle, Network, Plus, Radio, Settings2, ShieldCheck, Trash2 } from 'lucide-react'
+import { Braces, Layers, LoaderCircle, Network, Plus, Radio, Settings2, ShieldCheck, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { Field, HeadersField, LinesField, NumberField, SwitchField, TextField } from '@/components/fields'
 import { SecretInput } from '@/components/SecretInput'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -24,7 +25,7 @@ import type { ProviderConfig, Protocol } from '@/lib/api'
 import { PROVIDER_DEFAULTS } from '@/lib/normalize'
 import { useI18n } from '@/lib/i18n'
 import { probeSucceeded } from '@/lib/live-state'
-import { canProbeProvider, mergeModels, priceRowsOf, pricesOfRows, providerConnectionKey, providerIssue, type PriceRow } from '@/lib/provider-route-edit'
+import { canProbeProvider, mergeModels, priceRowsOf, pricesOfRows, providerConnectionKey, providerIssue, allGroupNames, type PriceRow } from '@/lib/provider-route-edit'
 import { cn } from '@/lib/utils'
 import { providerSecret, providerSecretChanges } from '@/lib/secrets'
 import { useStore } from '@/store'
@@ -85,6 +86,7 @@ export function ProviderDialog({
   const [discovered, setDiscovered] = useState<{ key: string; models: string[] } | null>(null)
   const [selectedModels, setSelectedModels] = useState<string[]>([])
   const [discoveryError, setDiscoveryError] = useState('')
+  const [groupDraft, setGroupDraft] = useState('')
 
   useEffect(() => {
     if (open) {
@@ -95,6 +97,7 @@ export function ProviderDialog({
       setDiscovered(null)
       setSelectedModels([])
       setDiscoveryError('')
+      setGroupDraft('')
       setSection('connection')
     }
   }, [open, draft])
@@ -133,6 +136,16 @@ export function ProviderDialog({
   }
   const discoveredModels = discovered?.key === currentKey ? discovered.models : null
   const patch = (changes: Partial<ProviderConfig>) => setProvider((prev) => ({ ...prev, ...changes }))
+  const currentGroups = provider.groups ?? []
+  const knownGroups = allGroupNames(working?.providers ?? [])
+  const addGroupTag = (raw: string) => {
+    const tag = raw.trim()
+    if (!tag) return
+    if (!currentGroups.includes(tag)) patch({ groups: [...currentGroups, tag] })
+    setGroupDraft('')
+  }
+  const toggleGroupTag = (tag: string) =>
+    patch({ groups: currentGroups.includes(tag) ? currentGroups.filter((item) => item !== tag) : [...currentGroups, tag] })
   const panelProps = (id: Section) => ({
     id: `${sectionId}-${id}-panel`,
     role: 'tabpanel',
@@ -200,6 +213,55 @@ export function ProviderDialog({
               </Field>
               <Field label={t('managementAvailability')}>
                 <SwitchField checked={provider.enabled} onChange={(enabled) => patch({ enabled })} label={t('managementProviderEnabled')} />
+              </Field>
+              <Field label={t('managementGroups')} hint={t('managementGroupsHint')} wide>
+                <div className="space-y-2.5">
+                  <div className="flex gap-2">
+                    <Input
+                      value={groupDraft}
+                      placeholder={t('managementGroupPlaceholder')}
+                      aria-label={t('managementGroups')}
+                      onChange={(event) => setGroupDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ',') {
+                          event.preventDefault()
+                          addGroupTag(groupDraft)
+                        }
+                      }}
+                      className="h-10 font-mono text-sm"
+                    />
+                    <Button type="button" variant="outline" className="h-10 shrink-0" disabled={!groupDraft.trim()} onClick={() => addGroupTag(groupDraft)}>
+                      <Plus className="size-4" />{t('managementAddGroup')}
+                    </Button>
+                  </div>
+                  {currentGroups.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {currentGroups.map((group) => (
+                        <Badge key={group} variant="secondary" className="gap-1.5 py-1 pr-1.5 pl-2.5 font-mono text-xs">
+                          <span>@{group}</span>
+                          <button type="button" aria-label={`${t('remove')} ${group}`} onClick={() => toggleGroupTag(group)} className="rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground">
+                            <X className="size-3" />
+                          </button>
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {knownGroups.some((group) => !currentGroups.includes(group)) ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] text-muted-foreground">{t('managementQuickGroups')}:</span>
+                      {knownGroups.filter((group) => !currentGroups.includes(group)).map((group) => (
+                        <button
+                          key={group}
+                          type="button"
+                          onClick={() => addGroupTag(group)}
+                          className="rounded-md border border-dashed px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                        >
+                          + @{group}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
               </Field>
               {needsApiVersion(provider.protocol) ? <Field label={t('managementApiVersion')} hint={t('hintApiVersion')}><TextField value={provider.api_version} placeholder={provider.protocol === 'azure' ? '2024-10-21' : 'v1'} onChange={(api_version) => patch({ api_version })} /></Field> : null}
               {needsRegion(provider.protocol) ? <Field label={t('managementRegion')} hint={t('hintRegion')}><TextField value={provider.region} placeholder={provider.protocol === 'bedrock' ? 'us-east-1' : 'us-central1'} onChange={(region) => patch({ region })} /></Field> : null}
@@ -372,7 +434,7 @@ export function ProviderDialog({
         <DialogFooter className="border-t bg-muted/20 p-4 sm:items-center sm:px-6">
           <p className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex"><ShieldCheck className="size-3.5" />{t('managementDraftHint')}</p>
           <Button variant="outline" onClick={cancel}>{t('cancel')}</Button>
-          <Button disabled={!!issue} onClick={() => onApply({ ...provider, id: idLocked ? provider.id : provider.id.trim(), base_url: provider.base_url.trim(), model_prices: pricesOfRows(priceRows) })}>{t('apply')}</Button>
+          <Button disabled={!!issue} onClick={() => onApply({ ...provider, id: idLocked ? provider.id : provider.id.trim(), base_url: provider.base_url.trim(), groups: [...new Set([...(provider.groups ?? []), ...(groupDraft.trim() ? [groupDraft.trim()] : [])].map((g) => g.trim()).filter(Boolean))], model_prices: pricesOfRows(priceRows) })}>{t('apply')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

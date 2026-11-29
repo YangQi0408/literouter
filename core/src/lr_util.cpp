@@ -988,6 +988,19 @@ const RouteConfig *AppConfig::route(std::string_view model) const {
     return nullptr;
 }
 
+std::vector<std::string> AppConfig::groupNames() const {
+    std::vector<std::string> out;
+    for (const auto &entry : providers) {
+        for (const auto &group : entry.groups) {
+            if (!group.empty() && std::ranges::find(out, group) == out.end()) {
+                out.push_back(group);
+            }
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
 std::vector<std::string> AppConfig::routedModels() const {
     std::vector<std::string> out;
     out.reserve(routes.size());

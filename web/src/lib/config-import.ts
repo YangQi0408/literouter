@@ -50,6 +50,9 @@ export function readConfigImport(raw: unknown): AppConfig {
         if (Array.isArray(item.models) && item.models.some((model: unknown) => typeof model !== 'string')) {
           throw new ConfigImportError(`${path}.models`)
         }
+        if (Array.isArray(item.groups) && item.groups.some((group: unknown) => typeof group !== 'string')) {
+          throw new ConfigImportError(`${path}.groups`)
+        }
         if (isRecord(item.headers) && Object.values(item.headers).some((value) => typeof value !== 'string')) {
           throw new ConfigImportError(`${path}.headers`)
         }
@@ -60,7 +63,7 @@ export function readConfigImport(raw: unknown): AppConfig {
         }
       } else if (Array.isArray(item.targets)) {
         item.targets.forEach((target: unknown, targetIndex: number) => {
-          checkObject(target, { provider: '', model: '' }, `${path}.targets[${targetIndex}]`)
+          checkObject(target, { provider: '', group: '', route: '', model: '', policy: '' }, `${path}.targets[${targetIndex}]`)
         })
       }
     })

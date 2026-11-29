@@ -568,6 +568,108 @@ void testBreakerRegressions() {
     LR_CHECK_MSG(router.circuitOpen("a", "m", now), "explicit Retry-After was ignored");
 }
 
+void testGroupSelectionAndModelMapping() {
+    LR_GROUP("candidatesFor: group selection, wildcard matching, and route forwarding");
+    {
+        // A3: prefer group relays advertising the target model; fall back to all
+        // enabled members when none declare a model directory.
+        AppConfig config;
+        ProviderConfig p1 = relay("p1", 20, 1);
+        p1.groups = {"mixed"};
+        p1.models = {"claude-sonnet-4"};
+        ProviderConfig p2 = relay("p2", 10, 1);
+        p2.groups = {"mixed"};
+        p2.models = {"gpt-4o"}; // declares models, does NOT advertise claude-sonnet-4
+        ProviderConfig p3 = relay("p3", 5, 1);
+        p3.groups = {"mixed"};
+        p3.models = {}; // no directory
+        ProviderConfig p4 = relay("p4", 1, 1);
+        p4.groups = {"unlisted-pool"}; // whole group has empty models
+        ProviderConfig p5 = relay("p5", 2, 1);
+        p5.groups = {"unlisted-pool"};
+
+        config.providers = {p1, p2, p3, p4, p5};
+        config.routes = {
+            RouteConfig{.model = "smart-claude",
+                        .targets = {RouteTarget{.model = "claude-sonnet-4", .group = "mixed",
+                                                .policy = "round_robin"},
+                                    RouteTarget{.model = "gpt-4o-mini", .group = "unlisted-pool",
+                                                .policy = "cheapest"}}},
+            RouteConfig{.model = "missing-in-mixed",
+                        .targets = {RouteTarget{.model = "gemini-pro", .group = "mixed"},
+                                    RouteTarget{.model = "gemini-pro", .group = "unlisted-pool"}}},
+        };
+
+        Router router;
+        router.setConfig(config);
+
+        const auto smart = router.candidatesFor("smart-claude");
+        LR_CHECK_MSG(idsOf(smart) == (std::vector<std::string>{"p1", "p4", "p5"}),
+                     "only p1 in mixed advertises claude-sonnet-4, followed by unlisted-pool");
+        LR_CHECK_EQ(smart[0].group, "mixed");
+        LR_CHECK_EQ(smart[0].policy, "round_robin");
+        LR_CHECK_EQ(smart[0].tier, 0);
+        LR_CHECK_EQ(smart[1].group, "unlisted-pool");
+        LR_CHECK_EQ(smart[1].policy, "cheapest");
+        LR_CHECK_EQ(smart[1].tier, 1);
+        LR_CHECK_EQ(smart[2].tier, 1);
+        LR_CHECK(modelsOf(smart) ==
+                 (std::vector<std::string>{"claude-sonnet-4", "gpt-4o-mini", "gpt-4o-mini"}));
+
+        const auto missing = router.candidatesFor("missing-in-mixed");
+        LR_CHECK_MSG(idsOf(missing) == (std::vector<std::string>{"p4", "p5"}),
+                     "mixed declares models but none match gemini-pro, so unlisted-pool handles it");
+    }
+
+    {
+        // Wildcard specificity + capture substitution + route forwarding + cycle guard.
+        AppConfig config;
+        config.server.pass_through_unknown = false;
+        ProviderConfig a = relay("a", 10, 1);
+        a.groups = {"g1"};
+        ProviderConfig b = relay("b", 20, 1);
+        b.groups = {"g2"};
+        config.providers = {a, b};
+        config.routes = {
+            RouteConfig{.model = "*", .targets = {RouteTarget{.group = "g2"}}},
+            RouteConfig{.model = "claude-*",
+                        .targets = {RouteTarget{.model = "anthropic/*", .group = "g1"}}},
+            RouteConfig{.model = "claude-3-5-*",
+                        .targets = {RouteTarget{.model = "exact-35-*", .group = "g1"}}},
+            RouteConfig{.model = "claude-vip",
+                        .targets = {RouteTarget{.provider = "b", .model = "pinned-vip"}}},
+            RouteConfig{.model = "alias-to-vip",
+                        .targets = {RouteTarget{.route = "claude-vip"},
+                                    RouteTarget{.group = "g1", .model = "fallback"}}},
+            RouteConfig{.model = "cyc-a", .targets = {RouteTarget{.route = "cyc-b"}}},
+            RouteConfig{.model = "cyc-b", .targets = {RouteTarget{.route = "cyc-a"}}},
+        };
+
+        Router router;
+        router.setConfig(config);
+
+        LR_CHECK(modelsOf(router.candidatesFor("claude-vip")) ==
+                 (std::vector<std::string>{"pinned-vip"}));
+        LR_CHECK(modelsOf(router.candidatesFor("claude-3-5-sonnet")) ==
+                 (std::vector<std::string>{"exact-35-sonnet"}));
+        LR_CHECK(modelsOf(router.candidatesFor("claude-sonnet-4")) ==
+                 (std::vector<std::string>{"anthropic/sonnet-4"}));
+        LR_CHECK(idsOf(router.candidatesFor("other-model")) == (std::vector<std::string>{"b"}));
+        LR_CHECK(modelsOf(router.candidatesFor("other-model")) ==
+                 (std::vector<std::string>{"other-model"}));
+
+        const auto aliased = router.candidatesFor("alias-to-vip");
+        LR_CHECK(idsOf(aliased) == (std::vector<std::string>{"b", "a"}));
+        LR_CHECK(modelsOf(aliased) == (std::vector<std::string>{"pinned-vip", "fallback"}));
+        LR_CHECK_EQ(aliased[0].via_route, "claude-vip");
+        LR_CHECK(aliased[1].via_route.empty());
+        LR_CHECK(aliased[0].tier < aliased[1].tier);
+
+        // Runtime cycle guard terminates safely without infinite recursion.
+        LR_CHECK(router.candidatesFor("cyc-a").empty());
+    }
+}
+
 int main() {
     testBreakerRegressions();
     testRouteOrderIsAuthorOrder();
@@ -576,6 +678,7 @@ int main() {
     testPassThroughDisabled();
     testRouteWinsOverPassThrough();
     testSameProviderModelFallbacks();
+    testGroupSelectionAndModelMapping();
     testCircuitBreaker();
     testHealthStates();
     testRetryableStatus();

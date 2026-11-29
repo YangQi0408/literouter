@@ -206,17 +206,25 @@ literouter providers add <id> \
 - `--aws-access-key <k>` / `--aws-secret-key <k>` / `--aws-session-token <t>`: Bedrock's SigV4 credentials (the first two are **required**). `${VAR}` references work and are resolved only at signing time;
 - `--max-concurrent <n>` / `--rpm <n>`: **relay-side** protection, bounding what literouter itself sends to this relay (0 is unlimited). A full relay is skipped for this request and the next candidate tried, rather than being judged as failing;
 - `--price-in <n>` / `--price-out <n>`: Default input and output price in USD per million tokens (0 = unpriced / excluded);
-- `--model-price <model=in:out|model=price>`: Per-model price override (repeatable), e.g. `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`. Unspecified models fall back to default prices.
+- `--model-price <model=in:out|model=price>`: Per-model price override (repeatable), e.g. `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`. Unspecified models fall back to default prices;
+- `--group <name>`: Logical group tag(s) for group-based routing and failover (repeatable).
 
 > The protocol-specific fields are not optional decoration: the validator checks Vertex's `project`/`credentials_file` and Bedrock's `region`/AWS credentials and refuses the config without them. A request that cannot be signed reaches the relay as a 401, and that message points the operator in the wrong direction.
 
-### 4. Enable / Disable a Provider
+### 4. Manage Provider Groups
+```bash
+literouter providers groups <provider-id> --add primary --add fast
+literouter providers groups <provider-id> --remove fast
+literouter providers groups <provider-id> --clear
+```
+
+### 5. Enable / Disable a Provider
 ```bash
 literouter providers enable <provider-id>
 literouter providers disable <provider-id>
 ```
 
-### 5. Remove a Provider
+### 6. Remove a Provider
 ```bash
 literouter providers remove <provider-id>
 ```
@@ -238,6 +246,13 @@ literouter routes list
 literouter routes add gpt-4o \
   --target openai-official:gpt-4o-2024-08-06 \
   --target backup-relay
+
+# Wildcard model pattern, group target (@group), route forwarding (route:<name>), and policy overrides
+literouter routes add "claude-*" \
+  --policy round_robin \
+  --target "@anthropic-pool:claude-*|fastest" \
+  --target "azure-ai:claude-*-azure" \
+  --target "route:claude-fallback"
 ```
 
 ### 3. Enable / Disable a Route
