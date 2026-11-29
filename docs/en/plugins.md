@@ -2,7 +2,9 @@
 
 ## JavaScript plugins
 
-Linux, macOS, and Windows use the same Magpie-style ES module API and bundle QuickJS-ng; no additional Node.js, Bun, or QuickJS installation is needed. Installation accepts local `.js`/`.mjs` files and package directories, does not run npm scripts, and leaves plugins disabled until you enable them after reviewing the source.
+Linux, macOS, and Windows use the same Magpie-style ES module API and bundle QuickJS-ng; no additional Node.js, Bun, or QuickJS installation is needed. Both the Web console and CLI accept local UTF-8 `.js`/`.mjs` files and package directories. Installation does not run scripts or overwrite existing plugin IDs. Review the source before enabling a plugin.
+
+In the Web console, choose **Plugins → Install plugin** and select a script or an unpacked plugin directory. The installed plugin appears in the list immediately, disabled. Only JavaScript files and root plugin manifests are uploaded. Limits are 512 KiB per file, 128 files, and 4 MiB total. Archives, npm package names, and remote URLs are not accepted.
 
 ```bash
 literouter plugin add ./examples/plugins/alias.middleware.js

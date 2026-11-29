@@ -2,7 +2,9 @@
 
 ## JavaScript 插件
 
-Linux、macOS 和 Windows 使用同一套 Magpie 风格的 ES 模块接口。QuickJS-ng 随程序构建，不需要额外安装 Node.js、Bun 或 QuickJS。安装只接受本地 `.js` / `.mjs` 文件或插件目录，不执行 npm 安装脚本。插件默认禁用，请审查源码再启用。
+Linux、macOS 和 Windows 使用同一套 Magpie 风格的 ES 模块接口。QuickJS-ng 随程序构建，不需要额外安装 Node.js、Bun 或 QuickJS。Web 控制台和 CLI 都可安装 UTF-8 编码的本地 `.js` / `.mjs` 文件或插件目录。安装不会执行脚本，也不会覆盖同 ID 的插件，请审查源码后手动启用。
+
+在 Web 控制台选择 **插件 → 安装插件**，选取单个脚本或解压后的插件目录。安装后插件会立即出现在列表中，无需重新加载。只上传 JavaScript 和根目录的插件清单；每个文件最多 512 KiB，整个插件最多 128 个文件及 4 MiB。不支持直接安装压缩包、npm 包名或远程地址。
 
 ```bash
 literouter plugin add ./examples/plugins/alias.middleware.js

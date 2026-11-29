@@ -480,7 +480,8 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 - `GET /__literouter/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设。
 - `POST /__literouter/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
-- `POST /__literouter/plugins/reload`：重新读取本机插件目录，不接受上传或远程地址。详见 [插件文档](plugins.md)。
+- `POST /__literouter/plugins/install`：上传 JSON `{ "id": "可选", "folder": "可选目录名", "files": [{ "path": "index.mjs", "source": "…" }] }`。文件名为包内相对路径。成功返回 201、插件列表及 `installed` ID，插件默认禁用。同名返回 409。不带 API 密钥时仅允许回环监听和本地 Host；不接受远程地址。
+- `POST /__literouter/plugins/reload`：重新读取本机插件目录。详见 [插件文档](plugins.md)。
 
 ---
 

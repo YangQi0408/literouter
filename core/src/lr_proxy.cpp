@@ -4689,6 +4689,45 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     server.Get(admin + "/plugins", [this](const h::Request &, h::Response &res) {
         res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
     });
+    server.Post(admin + "/plugins/install", [this](const h::Request &req, h::Response &res) {
+        const auto config = impl_->snapshotConfig();
+        const auto localHost = [](std::string_view host) {
+            return host == "127.0.0.1" || host == "localhost" || host == "[::1]" ||
+                   startsWith(host, "127.0.0.1:") || startsWith(host, "localhost:") || startsWith(host, "[::1]:");
+        };
+        if (!Impl::authorized(config, req) ||
+            (config.server.api_key.empty() && boundAddress() != "127.0.0.1" &&
+             boundAddress() != "::1" && boundAddress() != "localhost") ||
+            (config.server.api_key.empty() && !localHost(req.get_header_value("Host")))) {
+            sendError(res, 403, "Plugin installation requires a loopback listener or an API key",
+                      "authentication_error", "plugin_install_forbidden");
+            return;
+        }
+        const auto content_type = req.get_header_value("Content-Type");
+        if (!ciEqual(trim(std::string_view{content_type}.substr(0, content_type.find(';'))), "application/json")) {
+            sendError(res, 415, "Expected a JSON plugin upload", "invalid_request", "plugin_install_failed");
+            return;
+        }
+        if (req.body.size() > detail::kMaxPluginUpload) {
+            sendError(res, 413, "Invalid plugin package files or size", "invalid_request", "plugin_install_failed");
+            return;
+        }
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object()) {
+            sendError(res, 400, "Invalid plugin package files or size", "invalid_request", "plugin_install_failed");
+            return;
+        }
+        const auto installed = impl_->js_plugins.install(body);
+        if (!installed) {
+            sendError(res, installed.error() == "Plugin is already installed" ? 409 : 422,
+                      installed.error(), "invalid_request", "plugin_install_failed");
+            return;
+        }
+        res.status = 201;
+        auto result = impl_->js_plugins.describe();
+        result["installed"] = *installed;
+        res.set_content(dumpJson(result), "application/json");
+    });
     server.Post(admin + "/plugins", [this](const h::Request &req, h::Response &res) {
         auto body = req.body.size() <= 512 * 1024 ? json::parse(req.body, nullptr, false) : json{};
         if (!body.is_object() || !body.contains("id") || !body["id"].is_string()) {

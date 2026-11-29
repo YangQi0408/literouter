@@ -196,6 +196,50 @@ export function stream(ctx) {
             const auto rejected = post("/__literouter/plugins/reload", json::object());
             LR_CHECK_MSG(rejected && rejected->status == 200 && rejected->body.contains("Invalid plugin provider presets") &&
                          !rejected->body.contains("not-public"), desc(rejected));
+
+            LR_GROUP("local upload is authorized, validated and installed disabled");
+            const std::string install_path = "/__literouter/plugins/install";
+            const json upload{{"folder", "upload-demo"}, {"files", json::array({
+                {{"path", "literouter.json"}, {"source", R"({"entry":"index.mjs","enabled":true,"providers":[{"id":"demo","base_url":"http://127.0.0.1:9"}]})"}},
+                {{"path", "index.mjs"}, {"source", "export {encode, decode} from './parts/hooks.mjs';"}},
+                {{"path", "parts/hooks.mjs"}, {"source", "export function encode() { return {path:'/chat',body:{}} } export function decode() { return {} }"}},
+            })}};
+            const auto uploaded_dir = temp.dir / "plugins" / "upload-demo";
+            const auto anonymous = client.Post(install_path, upload.dump(), "application/json");
+            LR_CHECK_MSG(anonymous && anonymous->status == 401, desc(anonymous));
+            auto foreign = key;
+            foreign.emplace("Origin", "http://example.invalid");
+            const auto cross = client.Post(install_path, foreign, upload.dump(), "application/json");
+            LR_CHECK_MSG(cross && cross->status == 403 && !cross->has_header("Access-Control-Allow-Origin"), desc(cross));
+            const auto plain = client.Post(install_path, key, upload.dump(), "text/plain");
+            LR_CHECK_MSG(plain && plain->status == 415 && !std::filesystem::exists(uploaded_dir), desc(plain));
+            auto invalid = upload;
+            invalid["files"][2]["path"] = "../escape.mjs";
+            const auto bad_path = post(install_path, invalid);
+            LR_CHECK_MSG(bad_path && bad_path->status == 422 && !std::filesystem::exists(uploaded_dir), desc(bad_path));
+            invalid["files"][2] = {{"path", "extra.js"}, {"source", std::string(512 * 1024 + 1, 'x')}};
+            const auto big = post(install_path, invalid);
+            LR_CHECK_MSG(big && big->status == 422 && !std::filesystem::exists(uploaded_dir), desc(big));
+            const auto installed = post(install_path, upload);
+            const auto installed_json = json::parse(desc(installed), nullptr, false);
+            LR_CHECK_MSG(installed && installed->status == 201 && installed_json.is_object() &&
+                         installed_json.value("installed", "") == "upload-demo" &&
+                         std::ranges::any_of(installed_json["plugins"], [](const auto &p) {
+                             return p.value("id", "") == "upload-demo" && !p.value("enabled", true) && p.value("provider", false);
+                         }), desc(installed));
+            std::ifstream input(uploaded_dir / "literouter.json");
+            const auto manifest = json::parse(input, nullptr, false);
+            LR_CHECK_MSG(manifest.is_object() && !manifest.value("enabled", true) &&
+                         std::filesystem::is_regular_file(uploaded_dir / "parts/hooks.mjs"), manifest.dump());
+            input.close();
+            const auto duplicate = post(install_path, upload);
+            LR_CHECK_MSG(duplicate && duplicate->status == 409, desc(duplicate));
+            const auto activated = post("/__literouter/plugins", {{"id", "upload-demo"}, {"enabled", true}});
+            LR_CHECK_MSG(activated && activated->status == 200 && activated->body.contains("upload-demo/demo"), desc(activated));
+            const auto single = post(install_path, {{"files", json::array({
+                {{"path", "single.middleware.js"}, {"source", "throw new Error('not run on install')"}},
+            })}});
+            LR_CHECK_MSG(single && single->status == 201 && single->body.contains("\"installed\":\"single\""), desc(single));
         }
     }
     proxy.stop();

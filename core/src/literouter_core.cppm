@@ -1352,6 +1352,12 @@ AdminReply adminPost(std::string_view base_url, std::string_view path,
 AdminReply adminGet(std::string_view base_url, std::string_view path,
                     std::string_view api_key = {});
 
+// Installs a local JavaScript file or package beside config_path without
+// executing or enabling it. Returns the installed plugin ID.
+std::expected<std::string, std::string> installLocalPlugin(const std::filesystem::path &config_path,
+                                                          const std::filesystem::path &source,
+                                                          std::string id = {});
+
 // ─────────────────────────────────────────────────────────────────────────────
 // JSON codecs — shared by the config store, the admin API and the console.
 // ─────────────────────────────────────────────────────────────────────────────

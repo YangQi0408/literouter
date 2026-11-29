@@ -479,7 +479,8 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
 
 - `GET /__literouter/plugins` returns `{ "supported": true, "plugins": [...] }`; each entry includes `id`, `enabled`, `provider`, `error`, `failures`, `options`, `strategies`, and the loaded `providers` presets.
 - `POST /__literouter/plugins` updates an installed plugin by `id` with `enabled` or `options`. Disabling a protocol plugin still used by an enabled provider returns 409. Plugin options are visible to the admin UI and must not contain secrets.
-- `POST /__literouter/plugins/reload` rescans installed local plugins. It accepts neither code uploads nor remote addresses. See [Plugins](plugins.md).
+- `POST /__literouter/plugins/install` accepts JSON `{ "id": "optional", "folder": "optional-folder-name", "files": [{ "path": "index.mjs", "source": "…" }] }`, with paths relative to the package. Success returns 201, the plugin list, and the `installed` ID. New plugins are disabled; duplicate IDs return 409. Without an API key, installation requires a loopback listener and a local Host. Remote addresses are not accepted.
+- `POST /__literouter/plugins/reload` rescans installed local plugins. See [Plugins](plugins.md).
 
 ---
 

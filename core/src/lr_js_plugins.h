@@ -17,6 +17,7 @@ inline bool isPluginProtocolName(std::string_view name) {
 }
 
 inline constexpr std::string_view kJsProtocolPrefix = "plugin:js-";
+inline constexpr std::size_t kMaxPluginUpload = 26 * 1024 * 1024; // JSON escaping can grow source by 6x.
 bool isPluginPath(std::string_view path);
 ProviderProbe probePluginProvider(const ProviderConfig &provider, int timeout_sec,
                                   std::string_view models_path);
@@ -58,6 +59,7 @@ public:
     std::shared_ptr<const JsPlugin> provider(std::string_view protocol) const;
     std::vector<std::shared_ptr<const JsPlugin>> snapshot() const;
     std::expected<void, std::string> edit(std::string_view id, const nlohmann::json &change);
+    std::expected<std::string, std::string> install(const nlohmann::json &upload);
 private:
     void reloadLocked();
     std::mutex reload_mutex_;

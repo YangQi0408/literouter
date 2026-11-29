@@ -360,6 +360,12 @@ export interface PluginList {
   plugins: { id: string; enabled: boolean; provider: boolean; error: string; failures: UInt64; options: Record<string, unknown>; strategies: string[]; providers?: PluginProviderPreset[] }[]
 }
 
+export interface PluginUpload {
+  id?: string
+  folder?: string
+  files: { path: string; source: string }[]
+}
+
 export interface SaveResponse extends ValidationReport {
   saved: boolean
   path: string
@@ -435,6 +441,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   plugins: () => request<PluginList>('/__literouter/plugins'),
+  installPlugin: (upload: PluginUpload) => request<PluginList & { installed: string }>('/__literouter/plugins/install', {
+    method: 'POST', body: JSON.stringify(upload),
+  }),
   reloadPlugins: () => request<PluginList>('/__literouter/plugins/reload', { method: 'POST' }),
   setPlugin: (id: string, change: { enabled: boolean } | { options: Record<string, unknown> }) =>
     request<PluginList>('/__literouter/plugins', { method: 'POST', body: JSON.stringify({ id, ...change }) }),

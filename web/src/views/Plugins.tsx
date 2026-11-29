@@ -1,12 +1,15 @@
-import { Braces, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Braces, FileCode, FolderOpen, Plus, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
+import { Input } from '@/components/ui/input'
 import { api, type PluginList } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { selectPluginFiles } from '@/lib/plugin-upload'
 import { useStore } from '@/store'
 
 export function Plugins() {
@@ -17,6 +20,44 @@ export function Plugins() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [draftError, setDraftError] = useState('')
+  const [installOpen, setInstallOpen] = useState(false)
+  const [selection, setSelection] = useState<ReturnType<typeof selectPluginFiles>>(null)
+  const [installId, setInstallId] = useState('')
+  const [installError, setInstallError] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
+
+  function select(files: FileList | null, directory: boolean) {
+    if (!files?.length) return
+    const value = selectPluginFiles(Array.from(files), directory)
+    setSelection(value)
+    setInstallError(value ? '' : t('pluginInstallInvalidFiles'))
+  }
+
+  async function install() {
+    if (!selection || busy) return
+    const id = installId.trim()
+    if (id && !/^[a-z0-9_-]{1,45}$/.test(id)) {
+      setInstallError(t('pluginInstallInvalidId'))
+      return
+    }
+    setBusy(true)
+    setInstallError('')
+    try {
+      const decoder = new TextDecoder('utf-8', { fatal: true })
+      const files = await Promise.all(selection.files.map(async ({ path, file }) => ({
+        path, source: decoder.decode(await file.arrayBuffer()),
+      }))).catch(() => { throw new Error(t('pluginInstallInvalidFiles')) })
+      const result = await api.installPlugin({ id: id || undefined, folder: selection.folder, files })
+      setList(result)
+      setInstallOpen(false)
+      toast.success(t('pluginInstalled', { id: result.installed }))
+    } catch (err) {
+      setInstallError(err instanceof Error ? t(err.message) : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     let current = true
@@ -57,9 +98,14 @@ export function Plugins() {
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">{t('tabPlugins')}</h1>
-        <Button variant="outline" size="sm" disabled={busy || list?.supported === false} onClick={() => void change(api.reloadPlugins)}>
-          <RefreshCw className="size-4" />{t('pluginReload')}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" disabled={busy || list?.supported === false} onClick={() => void change(api.reloadPlugins)}>
+            <RefreshCw className="size-4" />{t('pluginReload')}
+          </Button>
+          <Button size="sm" disabled={busy || !list?.supported} onClick={() => {
+            setSelection(null); setInstallId(''); setInstallError(''); setInstallOpen(true)
+          }}><Plus className="size-4" />{t('pluginInstall')}</Button>
+        </div>
       </div>
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
       {!list && !error && <p role="status" className="text-sm text-muted-foreground">{t('pluginLoading')}</p>}
@@ -90,6 +136,30 @@ export function Plugins() {
           ))}
         </ul>
       )}
+      <Dialog open={installOpen} onOpenChange={(open) => { if (!busy) setInstallOpen(open) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('pluginInstall')}</DialogTitle>
+            <DialogDescription>{t('pluginInstallDisabled')}</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => fileInput.current?.click()}><FileCode className="size-4" />{t('pluginChooseFile')}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => folderInput.current?.click()}><FolderOpen className="size-4" />{t('pluginChooseFolder')}</Button>
+          </div>
+          <input ref={fileInput} hidden type="file" accept=".js,.mjs" onChange={(event) => { select(event.target.files, false); event.target.value = '' }} />
+          <input ref={folderInput} hidden type="file" multiple {...{ webkitdirectory: '' }} onChange={(event) => { select(event.target.files, true); event.target.value = '' }} />
+          {selection && <p className="break-all text-sm text-muted-foreground" role="status">{selection.folder ?? selection.files[0]?.path} · {t('pluginFiles', { count: String(selection.files.length) })}</p>}
+          <label className="space-y-1.5 text-sm font-medium">
+            <span>{t('pluginInstallId')}</span>
+            <Input value={installId} maxLength={45} disabled={busy} onChange={(event) => setInstallId(event.target.value)} />
+          </label>
+          {installError && <p role="alert" className="break-words text-sm text-destructive">{installError}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setInstallOpen(false)}>{t('cancel')}</Button>
+            <Button disabled={!selection || busy} onClick={() => void install()}>{t(busy ? 'pluginInstalling' : 'pluginInstall')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!draft} onOpenChange={(open) => { if (!open && !busy) setDraft(null) }}>
         <DialogContent>
           <DialogHeader>
