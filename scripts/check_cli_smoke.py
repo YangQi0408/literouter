@@ -72,8 +72,14 @@ def main():
                 providers = json.loads(config.read_text(encoding='utf-8'))['providers']
                 assert next(item['api_key'] for item in providers if item['id'] == 'stdin-check') == 'fake-only-key'
                 example = Path(__file__).resolve().parents[1] / 'examples' / 'plugins' / 'example-provider'
-                run('plugin', 'add', str(example))
-                run('--json', 'plugin', 'reload')
+                market = json.loads(run('--json', 'plugin', 'market'))
+                assert any(item['id'] == 'model-map' for item in market['entries']), market
+                if any(item['id'] == 'example-provider' for item in market['entries']):
+                    installed = json.loads(run('--json', 'plugin', 'install', 'example-provider'))
+                    assert installed['installed'] == 'example-provider', installed
+                else:
+                    run('plugin', 'add', str(example))
+                    run('--json', 'plugin', 'reload')
                 installed = json.loads(run('--json', 'plugin', 'on', 'example-provider'))
                 assert installed['supported'], installed
                 plugin = next(item for item in installed['plugins'] if item['id'] == 'example-provider')
@@ -85,6 +91,9 @@ def main():
                 assert preset['protocol'] == 'plugin:js-example-provider' and preset['models'] == ['demo'], preset
                 assert preset['base_url'] == 'http://127.0.0.1:9' and preset['api_key'] == '${EXAMPLE_TEST_KEY}', preset
                 run('providers', 'add', 'missing-preset', '--from-plugin', 'example-provider/missing', code=3)
+                removed = json.loads(run('--json', 'plugin', 'remove', 'example-provider'))
+                assert not removed['cleanup_pending'] and not any(item['id'] == 'example-provider' for item in removed['plugins']), removed
+                assert not (config.parent / 'plugins' / 'example-provider').exists()
                 connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
                 connection.request('POST', '/__literouter/shutdown')
                 response = connection.getresponse()

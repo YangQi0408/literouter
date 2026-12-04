@@ -343,6 +343,32 @@ export interface ConfigResponse {
   plugin_protocols?: `plugin:${string}`[]
   plugin_strategies?: string[]
   plugin_providers?: PluginProviderPreset[]
+  plugin_panels?: PluginPanel[]
+}
+
+export type PluginLabel = string | { en: string; zh?: string }
+export interface PluginField {
+  key: string
+  type: 'text' | 'number' | 'boolean' | 'string-map'
+  label: PluginLabel
+}
+export interface PluginUi {
+  title: PluginLabel
+  page?: boolean
+  fields?: PluginField[]
+  actions?: PluginAction[]
+}
+export interface PluginAction {
+  key: string
+  label: PluginLabel
+  path: string
+  method: 'GET' | 'POST'
+  results?: { key: string; label: PluginLabel }[]
+}
+export interface PluginPanel {
+  id: string
+  slot: 'providers' | 'routes' | 'settings'
+  title: PluginLabel
 }
 
 export interface PluginProviderPreset {
@@ -357,13 +383,38 @@ export interface PluginProviderPreset {
 
 export interface PluginList {
   supported: boolean
-  plugins: { id: string; enabled: boolean; provider: boolean; error: string; failures: UInt64; options: Record<string, unknown>; strategies: string[]; providers?: PluginProviderPreset[] }[]
+  plugins: PluginInfo[]
 }
+
+export interface PluginInfo {
+  id: string
+  enabled: boolean
+  provider: boolean
+  error: string
+  failures: UInt64
+  options: Record<string, unknown>
+  strategies: string[]
+  providers?: PluginProviderPreset[]
+  login?: 'codex' | 'oauth2_pkce'
+  login_status?: 'signed_out' | 'pending' | 'connected' | 'refresh_due' | 'reauthorize' | 'busy'
+  login_endpoints?: { authorize: string; token: string; upstream: string }
+  ui?: PluginUi
+}
+
+export type PluginLoginStatus = 'pending' | 'connected' | 'failed' | 'cancelled' | 'expired'
 
 export interface PluginUpload {
   id?: string
   folder?: string
   files: { path: string; source: string }[]
+}
+
+export interface PluginMarketEntry {
+  id: string
+  kind: 'middleware' | 'provider'
+  version: string
+  source: 'magpie-community' | 'literouter'
+  url: string
 }
 
 export interface SaveResponse extends ValidationReport {
@@ -441,10 +492,29 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   plugins: () => request<PluginList>('/__literouter/plugins'),
+  startPluginLogin: (provider: string) => request<{ id: string; url: string; redirect_uri?: string; status: 'pending' }>('/__literouter/plugins/login/start', {
+    method: 'POST', body: JSON.stringify({ provider }),
+  }),
+  completePluginLogin: (id: string, callback: string) => request<{ status: PluginLoginStatus }>('/__literouter/plugins/login/complete', {
+    method: 'POST', body: JSON.stringify({ id, callback }),
+  }),
+  cancelPluginLogin: (id: string) => request<{ status: PluginLoginStatus }>('/__literouter/plugins/login/cancel', {
+    method: 'POST', body: JSON.stringify({ id }),
+  }),
+  runPluginAction: (id: string, action: string) => request<{ values: Record<string, number | boolean> }>('/__literouter/plugins/action', {
+    method: 'POST', body: JSON.stringify({ id, action }),
+  }),
+  pluginMarket: () => request<{ entries: PluginMarketEntry[] }>('/__literouter/plugins/market'),
+  installMarketPlugin: (id: string) => request<PluginList & { installed: string }>('/__literouter/plugins/market/install', {
+    method: 'POST', body: JSON.stringify({ id }),
+  }),
   installPlugin: (upload: PluginUpload) => request<PluginList & { installed: string }>('/__literouter/plugins/install', {
     method: 'POST', body: JSON.stringify(upload),
   }),
   reloadPlugins: () => request<PluginList>('/__literouter/plugins/reload', { method: 'POST' }),
+  removePlugin: (id: string) => request<PluginList & { cleanup_pending: boolean }>('/__literouter/plugins/remove', {
+    method: 'POST', body: JSON.stringify({ id }),
+  }),
   setPlugin: (id: string, change: { enabled: boolean } | { options: Record<string, unknown> }) =>
     request<PluginList>('/__literouter/plugins', { method: 'POST', body: JSON.stringify({ id, ...change }) }),
   status: () => request<Snapshot>('/__literouter/status'),

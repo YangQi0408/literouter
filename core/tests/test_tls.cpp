@@ -10,6 +10,7 @@
 #include "lr_test_check.h"
 
 import literouter.core;
+import nlohmann.json;
 
 namespace {
 
@@ -605,6 +606,145 @@ void testHttpsListener() {
     proxy.stop();
 }
 
+void testOAuthPlugin() {
+    using namespace literouter;
+    using json = nlohmann::json;
+    LR_GROUP("OAuth plugin: authenticated HTTPS model discovery, management actions and chat");
+    const TlsFixture tls;
+    LR_CHECK_MSG(tls.valid, "could not generate OAuth test certificate");
+    if (!tls.valid) return;
+    CaEnvironment ca;
+    ca.clearAll();
+    ca.literouter().assign(pathToUtf8(tls.ca_path));
+    lr_test::ProxyEnvironment no_proxy;
+    lr_test::EnvGuard state_dir{"LITEROUTER_STATE_DIR"};
+    state_dir.assign(pathToUtf8(tls.ca_path.parent_path() / "state"));
+    const auto read = [](const auto &p) {
+        std::ifstream f{p, std::ios::binary};
+        return std::string{std::istreambuf_iterator<char>{f}, std::istreambuf_iterator<char>{}};
+    };
+    const auto cert = read(tls.cert_path), secret = read(tls.key_path);
+    httplib::SSLServer vendor{httplib::SSLServer::PemMemory{cert.data(), cert.size(), secret.data(), secret.size(), nullptr, 0, nullptr}};
+    std::atomic<int> tokens{0}, actions{0}, chats{0};
+    vendor.Post("/oauth/token", [&](const auto &req, auto &res) {
+        const auto n = ++tokens;
+        const auto grant = n == 1 ? "grant_type=authorization_code" : "grant_type=refresh_token";
+        if (!req.body.contains(grant) || !req.body.contains("client_id=fixture") ||
+            (n == 1 ? !req.body.contains("code_verifier=") : !req.body.contains("refresh_token=fixture-refresh"))) {
+            res.status = 400;
+            return;
+        }
+        res.set_content(json{{"token_type", "Bearer"}, {"access_token", n == 1 ? "first-access" : "second-access"},
+            {"refresh_token", "fixture-refresh"}, {"expires_in", n == 1 ? 1 : 3600}}.dump(), "application/json");
+    });
+    const auto authenticated = [](const auto &req, auto &res) {
+        if (req.get_header_value("Authorization") == "Bearer second-access") return true;
+        res.status = 401;
+        return false;
+    };
+    vendor.Get("/v1/models", [&](const auto &req, auto &res) {
+        if (authenticated(req, res)) res.set_content(R"({"data":[{"id":"fixture-model"}]})", "application/json");
+    });
+    vendor.Get("/v1/balance", [&](const auto &req, auto &res) {
+        if (!authenticated(req, res)) return;
+        ++actions;
+        res.set_content(R"({"credits":12,"active":true,"access_token":"second-access","hidden":42})", "application/json");
+    });
+    vendor.Post("/v1/chat/completions", [&](const auto &req, auto &res) {
+        if (!authenticated(req, res)) return;
+        ++chats;
+        const auto body = json::parse(req.body, nullptr, false);
+        if (!body.is_object() || body.value("model", "") != "fixture-model") { res.status = 400; return; }
+        if (body.value("stream", false)) {
+            res.set_content("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fixture-stream\"}}]}\n\ndata: [DONE]\n\n", "text/event-stream");
+        } else res.set_content(R"({"choices":[{"index":0,"message":{"role":"assistant","content":"fixture-chat"},"finish_reason":"stop"}]})", "application/json");
+    });
+    const auto port = vendor.bind_to_any_port("127.0.0.1");
+    LR_CHECK_MSG(port > 0, "could not bind OAuth test vendor");
+    if (port <= 0) return;
+    std::thread thread([&] { vendor.listen_after_bind(); });
+    vendor.wait_until_ready();
+    const auto stop = std::shared_ptr<void>{nullptr, [&](void *) { vendor.stop(); thread.join(); }};
+    const auto origin = std::format("https://127.0.0.1:{}", port);
+    const std::string callback = "http://127.0.0.1:4890/callback";
+    const std::string id = "oauth-fixture";
+    const auto base = origin + "/v1";
+    json manifest{{"entry", "index.mjs"}, {"models_path", "/models"},
+        {"login", {{"type", "oauth2_pkce"}, {"authorize_url", origin + "/oauth/authorize"}, {"token_url", origin + "/oauth/token"},
+            {"client_id", "fixture"}, {"redirect_uri", callback}, {"base_url", base}, {"chat_path", "/chat/completions"}}},
+        {"providers", json::array({{{"id", id}, {"base_url", base}}})},
+        {"ui", {{"title", "Fixture management"}, {"page", true}, {"actions", json::array({{{"key", "balance"},
+            {"label", "Read balance"}, {"method", "GET"}, {"path", "/balance"}, {"results", json::array({
+                {{"key", "credits"}, {"label", "Credits"}}, {{"key", "active"}, {"label", "Active"}},
+                {{"key", "access_token"}, {"label", "Not a display metric"}}})}}})}}}};
+    AppConfig cfg;
+    cfg.server.port = 0;
+    cfg.server.persist_telemetry = false;
+    cfg.server.api_key = "fixture-admin";
+    ProxyServer proxy;
+    proxy.setConfigPath(pathToUtf8(tls.ca_path.parent_path() / "gateway.json"));
+    const auto started = proxy.start(cfg);
+    LR_CHECK_MSG(started, started ? "" : started.error());
+    if (!started) return;
+    httplib::Client local{"127.0.0.1", proxy.boundPort()};
+    const httplib::Headers auth{{"Authorization", "Bearer fixture-admin"}};
+    const auto post = [&](const std::string &path, const json &body) { return local.Post(path, auth, body.dump(), "application/json"); };
+    const auto text = [](const auto &r) { return r ? r->body : "no response"; };
+    const std::string plugins = "/__literouter/plugins";
+    const auto upload = [&](const json &doc) {
+        return post(plugins + "/install", {{"id", id}, {"files", json::array({
+            {{"path", "literouter.json"}, {"source", doc.dump()}}, {{"path", "index.mjs"}, {"source", R"js(
+                export function encode(ctx) {
+                    if (JSON.stringify(ctx).includes('second-access')) throw new Error('credential crossed the runtime');
+                    return { path: '/chat/completions', body: ctx.body };
+                }
+                export function decode(ctx) { return ctx.body; }
+                export function stream(ctx) { return ctx.eof || ctx.data === '[DONE]' ? null : {chunk: JSON.parse(ctx.data)}; }
+            )js"}}})}});
+    };
+    auto invalid = manifest;
+    invalid["ui"]["actions"][0]["path"] = "/%2e%2e/oauth/token";
+    const auto refused = upload(invalid);
+    LR_CHECK_MSG(refused && refused->status == 422, text(refused));
+    const auto installed = upload(manifest);
+    LR_CHECK_MSG(installed && installed->status == 201, text(installed));
+    const auto enabled = post(plugins, {{"id", id}, {"enabled", true}});
+    LR_CHECK_MSG(enabled && enabled->status == 200 && text(enabled).contains("oauth2_pkce"), text(enabled));
+    const json command{{"id", id}, {"action", "balance"}};
+    const auto unsigned_action = post(plugins + "/action", command);
+    LR_CHECK_MSG(unsigned_action && unsigned_action->status == 409 && actions == 0, text(unsigned_action));
+    const auto foreign_action = local.Post(plugins + "/action", httplib::Headers{{"Authorization", "Bearer fixture-admin"},
+        {"Origin", "https://elsewhere.test"}}, command.dump(), "application/json");
+    LR_CHECK_MSG(foreign_action && foreign_action->status == 403 && !foreign_action->has_header("Access-Control-Allow-Origin"), text(foreign_action));
+    const auto login = post(plugins + "/login/start", {{"provider", id}});
+    LR_CHECK_MSG(login && login->status == 200, text(login));
+    if (!login || login->status != 200) return;
+    const auto session = json::parse(login->body);
+    const std::string url = session.value("url", "");
+    const auto state = url.find("state=");
+    LR_CHECK_MSG(state != std::string::npos, url);
+    if (state == std::string::npos) return;
+    const auto done = post(plugins + "/login/complete", {{"id", session["id"]},
+        {"callback", callback + '?' + url.substr(state, url.find('&', state) - state) + "&code=fixture-code"}});
+    LR_CHECK_MSG(done && done->status == 200 && text(done) == R"({"status":"connected"})", text(done));
+    const auto injected = post(plugins + "/action", {{"id", id}, {"action", "balance"}, {"path", "/oauth/token"}});
+    LR_CHECK_MSG(injected && injected->status == 400 && actions == 0, text(injected));
+    const auto balance = post(plugins + "/action", command);
+    LR_CHECK_MSG(balance && balance->status == 200 && text(balance) == R"({"values":{"active":true,"credits":12}})" &&
+                 actions == 1 && tokens == 2, text(balance));
+    cfg.providers.push_back({.id = id, .base_url = base, .models = {"fixture-model"}, .protocol = "plugin:js-" + id});
+    const auto saved = local.Put("/__literouter/config", auth, toJsonString(cfg), "application/json");
+    LR_CHECK_MSG(saved && saved->status == 200, text(saved));
+    const auto models = post("/__literouter/probe", {{"provider", id}});
+    LR_CHECK_MSG(models && models->status == 200 && text(models).contains("fixture-model"), text(models));
+    const auto reply = post("/v1/chat/completions", {{"model", "fixture-model"}, {"messages", json::array()}});
+    LR_CHECK_MSG(reply && reply->status == 200 && text(reply).contains("fixture-chat"), text(reply));
+    const auto stream = post("/v1/chat/completions", {{"model", "fixture-model"}, {"stream", true}, {"messages", json::array()}});
+    LR_CHECK_MSG(stream && stream->status == 200 && text(stream).contains("fixture-stream") && text(stream).contains("[DONE]") && chats == 2, text(stream));
+    const auto stored = read(tls.ca_path.parent_path() / "gateway.json");
+    LR_CHECK_MSG(!stored.empty() && !stored.contains("second-access") && !stored.contains("fixture-refresh"), "credentials persisted");
+}
+
 void testInvalidListenerCredentials() {
     LR_GROUP("HTTPS listener: missing, malformed, expired, wrong key and hostname");
     const TlsFixture good;
@@ -685,6 +825,7 @@ int main() {
     testNoProxyList();
     testListenerUrls();
     testHttpsListener();
+    testOAuthPlugin();
     testInvalidListenerCredentials();
     return LR_SUMMARY("test_tls");
 }

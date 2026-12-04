@@ -1,0 +1,10 @@
+{
+  "entry": "index.mjs",
+  "login": "codex",
+  "providers": [{
+    "id": "codex-subscription",
+    "name": "Codex / ChatGPT Subscription",
+    "base_url": "https://chatgpt.com/backend-api/codex",
+    "supports_stream": true
+  }]
+}

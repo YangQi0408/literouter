@@ -16,3 +16,6 @@
 # Git's own format, not a text file to be normalized.
 *.patch text eol=lf
 *.diff  text eol=lf
+
+# Vite preserves whitespace inside generated JavaScript string literals.
+web/dist/app.js text eol=lf -whitespace

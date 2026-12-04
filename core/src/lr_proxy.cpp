@@ -26,6 +26,7 @@ import nlohmann.json;
 #include "lr_tls.h"
 #include "lr_http_tls.h"
 #include "lr_js_plugins.h"
+#include "lr_plugin_login.h"
 
 namespace literouter {
 
@@ -1239,6 +1240,7 @@ struct ProxyServer::Impl {
     // and constructing a fresh one per start is the whole fix.
     std::unique_ptr<h::Server> server;
     detail::JsPlugins js_plugins;
+    detail::PluginLogins plugin_logins;
     std::filesystem::path jsDirectory() const {
         const auto path = configPath();
         return path.empty() ? std::filesystem::path{} : pathFromUtf8(path).parent_path() / "plugins";
@@ -1294,6 +1296,8 @@ struct ProxyServer::Impl {
     std::map<std::string, RoundRobinState, std::less<>> round_robin_state;
 
     mutable std::mutex config_mutex;
+    // Serializes validation and publication of config changes with plugin removal.
+    std::mutex config_write_mutex;
     AppConfig config;
     // Actual transport is separate from the next-start settings in config.
     ServerConfig bound_server;
@@ -2012,8 +2016,15 @@ struct ProxyServer::Impl {
     void validatePluginProviders(const AppConfig &config, ValidationReport &report) const {
         for (std::size_t i = 0; i < config.providers.size(); ++i) {
             const auto &provider = config.providers[i];
-            if (provider.enabled && detail::isPluginProtocol(provider.protocol) &&
-                !js_plugins.provider(provider.protocol)) {
+            if (!provider.enabled || !detail::isPluginProtocol(provider.protocol)) continue;
+            const auto plugin = js_plugins.provider(provider.protocol);
+            if (plugin && plugin->codex_login && !detail::validCodexTransport(provider)) {
+                report.issues.push_back({ValidationIssue::Level::Error, std::format("providers[{}].protocol", i),
+                                         std::string{detail::kCodexTransportError}});
+            } else if (plugin && plugin->oauth && !detail::validPluginTransport(provider, *plugin->oauth)) {
+                report.issues.push_back({ValidationIssue::Level::Error, std::format("providers[{}].protocol", i),
+                                         detail::kPluginTransportError});
+            } else if (!plugin) {
                 auto path = std::format("providers[{}].protocol", i);
                 if (std::ranges::any_of(report.issues, [&](const auto &issue) {
                         return issue.level == ValidationIssue::Level::Error && issue.path == path;
@@ -2031,10 +2042,21 @@ struct ProxyServer::Impl {
         return report;
     }
 
-    ProviderProbe probeActiveProvider(const ProviderConfig &provider) const {
+    ProviderProbe probeActiveProvider(const ProviderConfig &provider) {
         if (!detail::isPluginProtocol(provider.protocol)) return probeProvider(provider, provider.timeout_sec);
         const auto plugin = js_plugins.provider(provider.protocol);
         if (!plugin) return {.detail = "Plugin protocol is not loaded"};
+        if (plugin->codex_login) {
+            const auto transport = plugin_logins.transport(provider);
+            if (!transport) return {.detail = transport.error()};
+            return detail::probeCodexModels(*transport, provider.timeout_sec);
+        }
+        std::optional<ProviderConfig> oauth_transport;
+        if (plugin->oauth) {
+            auto transport = plugin_logins.transport(provider, plugin->id, *plugin->oauth);
+            if (!transport) return {.detail = transport.error()};
+            oauth_transport = std::move(*transport);
+        }
         if (plugin->has("models")) {
             json state = json::object();
             auto result = plugin->call("models", json{{"provider", provider.id},
@@ -2045,7 +2067,7 @@ struct ProxyServer::Impl {
             }
             return {.detail = "Plugin model discovery failed"};
         }
-        return detail::probePluginProvider(provider, provider.timeout_sec, plugin->models_path);
+        return detail::probePluginProvider(oauth_transport ? *oauth_transport : provider, provider.timeout_sec, plugin->models_path);
     }
 
     // Swaps the routing model in one place, because two callers need it: the
@@ -2111,6 +2133,7 @@ struct ProxyServer::Impl {
     }
 
     void checkConfigFile() {
+        std::scoped_lock write{config_write_mutex};
         const std::string path = configPath();
         if (path.empty() || !snapshotConfig().server.reload_on_change) {
             return;
@@ -3117,6 +3140,7 @@ struct ProxyServer::Impl {
             const std::string egress_protocol = provider->protocol.empty() ? "openai" : provider->protocol;
             const auto plugin = ctx.js ? ctx.js->provider(egress_protocol) : nullptr;
             if (!plugin && detail::isPluginProtocol(egress_protocol)) continue;
+            const bool codex = plugin && plugin->codex_login;
             auto js_context = ctx.js ? ctx.jsContext() : json::object();
             std::string edited_attempt_body, edited_canonical_body;
             const std::string *attempt_source = &request_body;
@@ -3174,7 +3198,26 @@ struct ProxyServer::Impl {
             int stripped_state = 0;
             const std::string request_type = multipart ? multipart->contentType() : "application/json";
             json plugin_context;
-            if (plugin) {
+            if (codex) {
+                const ProviderConfig responses{.protocol = "openai_responses"};
+                auto body = json::parse(ingress_protocol == "openai_responses" ? attempt_body :
+                    adaptChatRequest(responses, upstream_model, canonical_request, true), nullptr, false);
+                if (!body.is_object()) continue;
+                body["model"] = upstream_model;
+                json state = json::object();
+                auto adapted = plugin->call("codexRequest", body, json::object(), state);
+                if (!adapted || !adapted->is_object()) {
+                    last_error = "Codex request conversion failed";
+                    last_status = 502;
+                    continue;
+                }
+                (*adapted)["model"] = upstream_model;
+                (*adapted)["stream"] = true;
+                (*adapted)["store"] = false;
+                adapted->erase("previous_response_id");
+                path = "/responses";
+                payload = dumpJson(*adapted);
+            } else if (plugin) {
                 plugin_context = ctx.pluginMetadata();
                 plugin_context["provider"] = provider->id;
                 plugin_context["upstream_model"] = upstream_model;
@@ -3188,6 +3231,7 @@ struct ProxyServer::Impl {
                 if (encoded && encoded->is_object() && encoded->contains("path") &&
                     (*encoded)["path"].is_string() &&
                     detail::isPluginPath((*encoded)["path"].get_ref<const std::string &>()) &&
+                    (!plugin->oauth || (*encoded)["path"] == plugin->oauth->chat_path) &&
                     encoded->contains("body") && (*encoded)["body"].is_object()) {
                     path = (*encoded)["path"].get<std::string>();
                     payload = dumpJson((*encoded)["body"]);
@@ -3237,12 +3281,28 @@ struct ProxyServer::Impl {
             ProviderConfig forwarded_provider = providerForRequest(*provider, req);
             // Plugins use the regular HTTP/JSON transport and bearer/configured
             // headers. The public raw transport rejects unadapted plugin names.
-            if (plugin) forwarded_provider.protocol = "openai";
+            if (codex) {
+                auto transport = plugin_logins.transport(*provider);
+                if (!transport) {
+                    last_error = transport.error();
+                    last_status = 502;
+                    continue;
+                }
+                forwarded_provider = std::move(*transport);
+            } else if (plugin && plugin->oauth) {
+                auto transport = plugin_logins.transport(*provider, plugin->id, *plugin->oauth);
+                if (!transport) {
+                    last_error = transport.error();
+                    last_status = 502;
+                    continue;
+                }
+                forwarded_provider = std::move(*transport);
+            } else if (plugin) forwarded_provider.protocol = "openai";
             if (ctx.stream) {
                 last_status = relayStream(ctx, res, forwarded_provider, candidate, path, payload, attempt,
                                           budget, last_error, ingress_protocol, request_type, media,
-                                          slot, stripped_state, plugin, std::move(plugin_context),
-                                          std::move(js_context));
+                                          slot, stripped_state, codex ? nullptr : plugin, std::move(plugin_context),
+                                          std::move(js_context), codex);
                 if (last_status == 0) {
                     return; // committed: the response is the client's now
                 }
@@ -3250,7 +3310,7 @@ struct ProxyServer::Impl {
             }
 
             const double attempt_started = nowUnix();
-            UpstreamResult result = media
+            UpstreamResult result = codex ? detail::postCodexBuffered(forwarded_provider, payload) : media
                 ? upstreamPostRaw(forwarded_provider, path, payload, request_type)
                 : upstreamPost(forwarded_provider, path, payload);
             const auto waited_ms = [&] { return (attempt_started - ctx.started) * 1000.0; };
@@ -3309,7 +3369,9 @@ struct ProxyServer::Impl {
             // with JSONDecodeError.
             const bool good = result.status >= 200 && result.status < 300;
             std::string decoded;
-            if (plugin && good) {
+            if (codex && good) {
+                decoded = adaptChatResponse(forwarded_provider, result.body, ctx.model);
+            } else if (plugin && good) {
                 auto &args = plugin_context;
                 args["status"] = result.status;
                 args["body"] = json::parse(result.body, nullptr, false);
@@ -3364,7 +3426,11 @@ struct ProxyServer::Impl {
                 errorBody(msg, "upstream_error", is_cf_block ? "cf_blocked" : "upstream_error"));
                 out_content_type = "application/json";
             } else if (good && kind != "embeddings") {
-                if (same_protocol) {
+                if (codex && ingress_protocol == "openai_responses") {
+                    auto response = json::parse(result.body, nullptr, false);
+                    response["model"] = ctx.model;
+                    out_body = dumpJson(response);
+                } else if (same_protocol) {
                     out_body = result.body;
                     out_content_type = contentTypeOf(result);
                 } else {
@@ -3478,7 +3544,7 @@ struct ProxyServer::Impl {
                     std::shared_ptr<UpstreamSlot> slot = nullptr,
                     int stripped_state = 0, std::shared_ptr<const detail::JsPlugin> plugin = nullptr,
                     json plugin_context = nullptr,
-                    json js_context = nullptr) {
+                    json js_context = nullptr, bool codex = false) {
         if (const auto proxy = resolveUpstreamProxy(); proxy.scheme == "https" && !proxy.warning.empty()) {
             last_error = proxy.warning;
             return 502;
@@ -3741,6 +3807,10 @@ struct ProxyServer::Impl {
             if (reader.joinable()) {
                 reader.join();
             }
+            if (codex) {
+                error_detail = R"({"error":{"message":"Codex request failed","type":"upstream_error"}})";
+                std::erase_if(error_headers, [](const auto &header) { return !ciEqual(header.first, "retry-after"); });
+            }
             verdict = classifyUpstreamFailure(status, error_detail, error_headers);
         }
 
@@ -3872,7 +3942,7 @@ struct ProxyServer::Impl {
         }
         res.status = status;
         for (const auto &[name, value] : headers) {
-            if (!isHopByHop(name) && !ciEqual(name, "content-type")) {
+            if (!codex && !isHopByHop(name) && !ciEqual(name, "content-type")) {
                 res.set_header(name, value);
             }
         }
@@ -3933,10 +4003,10 @@ struct ProxyServer::Impl {
             stream_type,
             [this, bridge, client, provider_id, upstream_model, request_ctx, failover, absorbed,
              stream_ok, attempt_number, total_attempts, attempt_started,
-             adapter, plugin_stream, js_context = std::move(js_context),
+             adapter, plugin_stream, codex, codex_events = detail::CodexEvents{}, js_context = std::move(js_context),
              usage_observer, provider_root = root, provider, log_body, log_body_limit,
              streamed_body, payload_size, observe_sse, media_usage_filter, stripped_state,
-             slot = std::move(slot)](std::size_t, h::DataSink &sink) -> bool {
+             slot = std::move(slot)](std::size_t, h::DataSink &sink) mutable -> bool {
                 // Where this attempt's time went. `headers_unix` is the first
                 // response byte, which is the boundary between the relay thinking
                 // and the answer arriving; before it, the whole elapsed time is
@@ -3981,6 +4051,10 @@ struct ProxyServer::Impl {
                     if (done) {
                         std::scoped_lock lock{bridge->mutex};
                         stream_error = bridge->error;
+                    }
+                    if (codex && stream_error.empty() &&
+                        (done ? !codex_events.response().is_object() : !codex_events.feed(chunk))) {
+                        stream_error = "Codex response did not complete";
                     }
                     if (plugin_stream && stream_error.empty()) {
                         auto converted = done ? plugin_stream->finish() : plugin_stream->feed(chunk);
@@ -4687,9 +4761,11 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     const std::string admin{kAdminPrefix};
 
     server.Get(admin + "/plugins", [this](const h::Request &, h::Response &res) {
-        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+        res.set_content(dumpJson(impl_->js_plugins.describe(&impl_->plugin_logins)), "application/json");
     });
-    server.Post(admin + "/plugins/install", [this](const h::Request &req, h::Response &res) {
+    const auto allowPluginWrite = [this](const h::Request &req, h::Response &res, std::string_view operation = "install") {
+        const bool login = operation == "login";
+        const bool removal = operation == "remove";
         const auto config = impl_->snapshotConfig();
         const auto localHost = [](std::string_view host) {
             return host == "127.0.0.1" || host == "localhost" || host == "[::1]" ||
@@ -4699,15 +4775,49 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             (config.server.api_key.empty() && boundAddress() != "127.0.0.1" &&
              boundAddress() != "::1" && boundAddress() != "localhost") ||
             (config.server.api_key.empty() && !localHost(req.get_header_value("Host")))) {
-            sendError(res, 403, "Plugin installation requires a loopback listener or an API key",
-                      "authentication_error", "plugin_install_forbidden");
-            return;
+            sendError(res, 403, login ? "Plugin login requires a loopback listener or an API key" :
+                      removal ? "Plugin removal requires a loopback listener or an API key" :
+                      "Plugin installation requires a loopback listener or an API key",
+                      "authentication_error", login ? "plugin_login_forbidden" : removal ? "plugin_remove_forbidden" : "plugin_install_forbidden");
+            return false;
         }
         const auto content_type = req.get_header_value("Content-Type");
         if (!ciEqual(trim(std::string_view{content_type}.substr(0, content_type.find(';'))), "application/json")) {
-            sendError(res, 415, "Expected a JSON plugin upload", "invalid_request", "plugin_install_failed");
+            sendError(res, 415, login ? "Expected a JSON login request" : removal ? "Expected a JSON plugin removal request" :
+                      "Expected a JSON plugin upload", "invalid_request",
+                      login ? "plugin_login_failed" : removal ? "plugin_remove_failed" : "plugin_install_failed");
+            return false;
+        }
+        return true;
+    };
+    const auto installedPluginReply = [this](h::Response &res, const std::expected<std::string, std::string> &installed) {
+        if (!installed) {
+            const auto &error = installed.error();
+            const int status = error == "Plugin is already installed" ? 409 :
+                               error == "Unknown marketplace plugin" ? 404 :
+                               error == "Cannot download marketplace plugin" || error == "Marketplace plugin integrity check failed" ? 502 : 422;
+            sendError(res, status, error, "invalid_request", "plugin_install_failed");
             return;
         }
+        res.status = 201;
+        auto result = impl_->js_plugins.describe(&impl_->plugin_logins);
+        result["installed"] = *installed;
+        res.set_content(dumpJson(result), "application/json");
+    };
+    server.Get(admin + "/plugins/market", [](const h::Request &, h::Response &res) {
+        res.set_content(dumpJson(detail::pluginMarketCatalog()), "application/json");
+    });
+    server.Post(admin + "/plugins/market/install", [this, allowPluginWrite, installedPluginReply](const h::Request &req, h::Response &res) {
+        if (!allowPluginWrite(req, res)) return;
+        const auto body = req.body.size() <= 1024 ? json::parse(req.body, nullptr, false) : json{};
+        if (!body.is_object() || body.size() != 1 || !body.contains("id") || !body["id"].is_string()) {
+            sendError(res, 400, "Expected a marketplace plugin ID", "invalid_request", "plugin_install_failed");
+            return;
+        }
+        installedPluginReply(res, impl_->js_plugins.installFromMarket(body["id"].get_ref<const std::string &>()));
+    });
+    server.Post(admin + "/plugins/install", [this, allowPluginWrite, installedPluginReply](const h::Request &req, h::Response &res) {
+        if (!allowPluginWrite(req, res)) return;
         if (req.body.size() > detail::kMaxPluginUpload) {
             sendError(res, 413, "Invalid plugin package files or size", "invalid_request", "plugin_install_failed");
             return;
@@ -4717,18 +4827,102 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             sendError(res, 400, "Invalid plugin package files or size", "invalid_request", "plugin_install_failed");
             return;
         }
-        const auto installed = impl_->js_plugins.install(body);
-        if (!installed) {
-            sendError(res, installed.error() == "Plugin is already installed" ? 409 : 422,
-                      installed.error(), "invalid_request", "plugin_install_failed");
+        installedPluginReply(res, impl_->js_plugins.install(body));
+    });
+    server.Post(admin + "/plugins/remove", [this, allowPluginWrite](const h::Request &req, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
+        if (!allowPluginWrite(req, res, "remove")) return;
+        const auto body = req.body.size() <= 1024 ? json::parse(req.body, nullptr, false) : json{};
+        if (!body.is_object() || body.size() != 1 || !body.contains("id") || !body["id"].is_string()) {
+            sendError(res, 400, "Expected a JSON plugin removal request", "invalid_request", "plugin_remove_failed");
             return;
         }
-        res.status = 201;
-        auto result = impl_->js_plugins.describe();
-        result["installed"] = *installed;
-        res.set_content(dumpJson(result), "application/json");
+        const auto &id = body["id"].get_ref<const std::string &>();
+        const auto protocol = "plugin:js-" + id;
+        if (std::ranges::any_of(impl_->snapshotConfig().providers, [&](const auto &p) {
+                return p.enabled && p.protocol == protocol;
+            })) {
+            sendError(res, 409, "Disable the relays that use this plugin first", "invalid_request", "plugin_in_use");
+            return;
+        }
+        const auto removed = impl_->js_plugins.remove(id);
+        if (!removed) {
+            sendError(res, removed.error() == "Unknown plugin" ? 404 : 500, removed.error(),
+                      "invalid_request", "plugin_remove_failed");
+            return;
+        }
+        if (id == detail::kCodexPlugin) impl_->plugin_logins.clearCodex();
+        impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
+        auto reply = impl_->js_plugins.describe(&impl_->plugin_logins);
+        reply["cleanup_pending"] = !*removed;
+        res.set_content(dumpJson(reply), "application/json");
+    });
+    for (const std::string_view action : {"start", "complete", "cancel"}) {
+        server.Post(admin + "/plugins/login/" + std::string{action},
+                    [this, allowPluginWrite, action](const h::Request &req, h::Response &res) {
+            std::scoped_lock write{impl_->config_write_mutex};
+            if (!allowPluginWrite(req, res, "login")) return;
+            const auto body = req.body.size() <= 16 * 1024 ? json::parse(req.body, nullptr, false) : json{};
+            const char *key = action == "start" ? "provider" : "id";
+            if (!body.is_object() || body.size() != (action == "complete" ? 2u : 1u) ||
+                !body.contains(key) || !body[key].is_string() ||
+                (action == "complete" && (!body.contains("callback") || !body["callback"].is_string()))) {
+                sendError(res, 400, "Expected a JSON login request", "invalid_request", "plugin_login_failed");
+                return;
+            }
+            const auto &value = body[key].get_ref<const std::string &>();
+            const auto result = [&]() -> std::expected<json, std::string> {
+                if (action == "cancel") return impl_->plugin_logins.cancel(value);
+                if (action == "complete") return impl_->plugin_logins.complete(value, body["callback"].get_ref<const std::string &>());
+                if (value == "codex") {
+                    if (!impl_->js_plugins.supportsCodexLogin()) return std::unexpected("Enable the Codex subscription plugin first");
+                    return impl_->plugin_logins.start(value);
+                }
+                const auto plugin = impl_->js_plugins.provider(std::string{detail::kJsProtocolPrefix} + value);
+                if (!plugin || !plugin->oauth) return std::unexpected("Unknown login provider");
+                return impl_->plugin_logins.start(plugin->id, *plugin->oauth);
+            }();
+            if (!result) {
+                const auto &error = result.error();
+                const int status = error == "Unknown login provider" || error == detail::kInvalidPluginCallback ? 400 :
+                    error == "Unknown plugin login session" ? 404 :
+                    error == "A plugin login is already in progress" || error == "Plugin login is busy" ||
+                    error == "Enable the Codex subscription plugin first" ? 409 : 502;
+                sendError(res, status, error, "invalid_request", "plugin_login_failed");
+                return;
+            }
+            res.set_content(dumpJson(*result), "application/json");
+        });
+    }
+    server.Post(admin + "/plugins/action", [this, allowPluginWrite](const h::Request &req, h::Response &res) {
+        if (!allowPluginWrite(req, res, "login")) return;
+        const auto body = req.body.size() <= 1024 ? json::parse(req.body, nullptr, false) : json{};
+        if (!body.is_object() || body.size() != 2 || !body.contains("id") || !body["id"].is_string() ||
+            !body.contains("action") || !body["action"].is_string()) {
+            sendError(res, 400, "Invalid plugin action request");
+            return;
+        }
+        const auto plugin = impl_->js_plugins.provider(std::string{detail::kJsProtocolPrefix} + body["id"].get<std::string>());
+        if (!plugin || !plugin->oauth || !plugin->ui.contains("actions")) {
+            sendError(res, 404, "Unknown plugin action");
+            return;
+        }
+        const auto &actions = plugin->ui["actions"];
+        const auto action = std::ranges::find_if(actions, [&](const auto &entry) { return entry["key"] == body["action"]; });
+        if (action == actions.end()) {
+            sendError(res, 404, "Unknown plugin action");
+            return;
+        }
+        ProviderConfig provider{.base_url = plugin->oauth->base_url, .timeout_sec = 10, .connect_timeout_sec = 4};
+        const auto transport = impl_->plugin_logins.transport(provider, plugin->id, *plugin->oauth);
+        if (!transport) { sendError(res, 409, transport.error()); return; }
+        const auto result = detail::requestPluginAction(*transport, (*action)["path"].get_ref<const std::string &>(),
+            (*action)["method"] == "POST", action->value("results", json::array()));
+        if (!result) { sendError(res, 502, result.error()); return; }
+        res.set_content(dumpJson(json{{"values", *result}}), "application/json");
     });
     server.Post(admin + "/plugins", [this](const h::Request &req, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
         auto body = req.body.size() <= 512 * 1024 ? json::parse(req.body, nullptr, false) : json{};
         if (!body.is_object() || !body.contains("id") || !body["id"].is_string()) {
             sendError(res, 400, "Expected a plugin id and settings", "invalid_request", "invalid_plugin_settings");
@@ -4746,11 +4940,16 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             sendError(res, 422, edited.error(), "invalid_request", "invalid_plugin_settings");
             return;
         }
-        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+        if (id == detail::kCodexPlugin && !impl_->js_plugins.supportsCodexLogin()) impl_->plugin_logins.clearCodex();
+        impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
+        res.set_content(dumpJson(impl_->js_plugins.describe(&impl_->plugin_logins)), "application/json");
     });
     server.Post(admin + "/plugins/reload", [this](const h::Request &, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
         impl_->js_plugins.reload(impl_->jsDirectory());
-        res.set_content(dumpJson(impl_->js_plugins.describe()), "application/json");
+        if (!impl_->js_plugins.supportsCodexLogin()) impl_->plugin_logins.clearCodex();
+        impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
+        res.set_content(dumpJson(impl_->js_plugins.describe(&impl_->plugin_logins)), "application/json");
     });
 
     // The console's config view. A secret written literally into the file never
@@ -4799,6 +4998,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         std::vector<std::string> protocols;
         std::vector<std::string> strategies;
         auto presets = json::array();
+        auto panels = json::array();
         for (const auto &p : impl_->js_plugins.snapshot()) {
             if (!p->error.empty()) continue;
             if (p->provider) {
@@ -4806,10 +5006,14 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
                 for (const auto &preset : p->presets) presets.push_back(preset);
             }
             for (const auto &name : p->strategies()) strategies.push_back(p->id + "/" + name);
+            if (p->enabled && p->ui.contains("panels")) {
+                for (const auto &slot : p->ui["panels"]) panels.push_back({{"id", p->id}, {"slot", slot}, {"title", p->ui["title"]}});
+            }
         }
         root["plugin_protocols"] = std::move(protocols);
         root["plugin_strategies"] = std::move(strategies);
         root["plugin_providers"] = std::move(presets);
+        root["plugin_panels"] = std::move(panels);
         res.status = 200;
         res.set_content(dumpJson(root, 2), "application/json");
     });
@@ -4824,6 +5028,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     // the redacting GET), and `api_key_clear: true` is the explicit way to
     // actually empty it.
     server.Put(admin + "/config", [this](const h::Request &req, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
         const json body = json::parse(req.body, nullptr, false);
         if (body.is_discarded() || !body.is_object()) {
             sendError(res, 400, "expected a config object", "invalid_request", "bad_config_body");
@@ -4895,7 +5100,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             }
             saved = true;
         }
-        updateConfig(*parsed);
+        impl_->applyConfig(*parsed);
 
         json root = validationJson(report);
         root["ok"] = true;
@@ -4968,6 +5173,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     });
 
     server.Post(admin + "/reload", [this](const h::Request &, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
         const std::string path = impl_->configPath();
         if (path.empty()) {
             sendError(res, 400, "this server was started without a config path");
@@ -4979,7 +5185,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             return;
         }
         const ValidationReport report = impl_->validateActiveConfig(loaded->config());
-        if (report.ok()) updateConfig(loaded->config());
+        if (report.ok()) impl_->applyConfig(loaded->config());
 
         json root = validationJson(report);
         res.status = report.ok() ? 200 : 422;
@@ -5181,10 +5387,12 @@ void ProxyServer::stop() {
     // still holding the document when the object goes away.
     impl_->stopFlusher();
     impl_->stopJsUsage();
+    impl_->plugin_logins.clear();
     impl_->joinShutdownThread();
 }
 
 void ProxyServer::updateConfig(const AppConfig &config) {
+    std::scoped_lock write{impl_->config_write_mutex};
     ValidationReport plugin_report;
     impl_->validatePluginProviders(config, plugin_report);
     if (!plugin_report.ok()) {

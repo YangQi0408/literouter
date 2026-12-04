@@ -187,6 +187,10 @@ export function stream(ctx) {
                          "a failed committed stream must not try another provider or emit DONE: " + desc(broken));
             const auto blocked = post("/__literouter/plugins", {{"id", "fixture"}, {"enabled", false}});
             LR_CHECK_MSG(blocked && blocked->status == 409, desc(blocked));
+            const std::string remove_path = "/__literouter/plugins/remove";
+            const auto blocked_remove = post(remove_path, {{"id", "fixture"}});
+            LR_CHECK_MSG(blocked_remove && blocked_remove->status == 409 && std::filesystem::is_regular_file(settings_path),
+                         desc(blocked_remove));
 
             LR_GROUP("invalid provider metadata is refused and never exposed");
             std::ofstream(settings_path) << json{
@@ -240,6 +244,133 @@ export function stream(ctx) {
                 {{"path", "single.middleware.js"}, {"source", "throw new Error('not run on install')"}},
             })}});
             LR_CHECK_MSG(single && single->status == 201 && single->body.contains("\"installed\":\"single\""), desc(single));
+
+            LR_GROUP("plugin removal checks authorization and removes only the installed package");
+            const json remove_upload{{"id", "upload-demo"}};
+            const auto anonymous_remove = client.Post(remove_path, remove_upload.dump(), "application/json");
+            const auto foreign_remove = client.Post(remove_path, foreign, remove_upload.dump(), "application/json");
+            const auto invalid_remove = post(remove_path, {{"id", "../fixture"}});
+            LR_CHECK_MSG(anonymous_remove && anonymous_remove->status == 401, desc(anonymous_remove));
+            LR_CHECK_MSG(foreign_remove && foreign_remove->status == 403 && !foreign_remove->has_header("Access-Control-Allow-Origin"),
+                         desc(foreign_remove));
+            LR_CHECK_MSG(invalid_remove && invalid_remove->status == 404 && std::filesystem::exists(uploaded_dir), desc(invalid_remove));
+            const auto removed = post(remove_path, remove_upload);
+            LR_CHECK_MSG(removed && removed->status == 200 && !desc(removed).contains("upload-demo") &&
+                         desc(removed).contains("\"cleanup_pending\":false") && !std::filesystem::exists(uploaded_dir) &&
+                         std::filesystem::is_regular_file(settings_path), desc(removed));
+            const auto already_removed = post(remove_path, remove_upload);
+            LR_CHECK_MSG(already_removed && already_removed->status == 404, desc(already_removed));
+            const auto reloaded = post("/__literouter/plugins/reload", json::object());
+            LR_CHECK_MSG(reloaded && reloaded->status == 200 && !desc(reloaded).contains("upload-demo"), desc(reloaded));
+
+            LR_GROUP("plugin configuration forms and panels use validated manifests");
+            const auto ui_upload = [](bool invalid) {
+                const json settings{{"entry", "index.mjs"}, {"ui", {
+                    {"title", {{"en", "Fixture panel"}, {"zh", "Fixture zh"}}}, {"page", true},
+                    {"panels", json::array({invalid ? "arbitrary-slot" : "routes"})},
+                    {"fields", json::array({{{"key", "mapping"}, {"type", "string-map"}, {"label", "Rules"}}})},
+                }}};
+                return json{{"id", "ui-demo"}, {"files", json::array({
+                    {{"path", "literouter.json"}, {"source", settings.dump()}},
+                    {{"path", "index.mjs"}, {"source", "export function onRequest(body) { return body }"}},
+                })}};
+            };
+            const auto invalid_ui = post(install_path, ui_upload(true));
+            LR_CHECK_MSG(invalid_ui && invalid_ui->status == 422 && desc(invalid_ui).contains("Invalid plugin UI manifest"), desc(invalid_ui));
+            const auto installed_ui = post(install_path, ui_upload(false));
+            LR_CHECK_MSG(installed_ui && installed_ui->status == 201 && desc(installed_ui).contains("Fixture panel"), desc(installed_ui));
+            const auto inactive_panels = get("/__literouter/config");
+            LR_CHECK_MSG(inactive_panels && !desc(inactive_panels).contains("Fixture panel"), desc(inactive_panels));
+            const auto invalid_options = post("/__literouter/plugins", {{"id", "ui-demo"}, {"options", {{"mapping", "not-an-object"}}}});
+            LR_CHECK_MSG(invalid_options && invalid_options->status == 422, desc(invalid_options));
+            const auto saved_ui = post("/__literouter/plugins", {{"id", "ui-demo"}, {"enabled", true},
+                {"options", {{"mapping", {{"fast", "served"}}}, {"extra", 12}}}});
+            LR_CHECK_MSG(saved_ui && saved_ui->status == 200 && desc(saved_ui).contains("\"extra\":12"), desc(saved_ui));
+            const auto panels = get("/__literouter/config");
+            LR_CHECK_MSG(panels && desc(panels).contains("Fixture panel") && !desc(panels).contains("\"extra\""), desc(panels));
+            const auto disabled_ui = post("/__literouter/plugins", {{"id", "ui-demo"}, {"enabled", false}});
+            const auto disabled_panels = get("/__literouter/config");
+            LR_CHECK_MSG(disabled_ui && disabled_ui->status == 200 && disabled_panels &&
+                         !desc(disabled_panels).contains("Fixture panel"), desc(disabled_panels));
+
+            LR_GROUP("marketplace lists pinned entries and installs the built-in provider disabled");
+            const std::string market_path = "/__literouter/plugins/market";
+            const auto market = get(market_path);
+            const auto catalog_payload = json::parse(desc(market), nullptr, false);
+            const auto market_entries = catalog_payload.is_object() ? catalog_payload.value("entries", json::array()) : json::array();
+            LR_CHECK_MSG(market && market->status == 200 && std::ranges::any_of(market_entries, [](const auto &entry) {
+                return entry.value("id", "") == "model-map" && entry.value("kind", "") == "middleware" &&
+                       entry.value("url", "").starts_with("https://github.com/magpie-community/plugins/tree/");
+            }), desc(market));
+            const auto private_market = client.Get(market_path);
+            LR_CHECK_MSG(private_market && private_market->status == 401, desc(private_market));
+            const std::string market_install = market_path + "/install";
+            const auto wrong_source = post(market_install, {{"id", "model-map"}, {"url", "https://example.invalid"}});
+            LR_CHECK_MSG(wrong_source && wrong_source->status == 400, desc(wrong_source));
+            const auto unknown = post(market_install, {{"id", "no-such-entry"}});
+            LR_CHECK_MSG(unknown && unknown->status == 404, desc(unknown));
+            const json example{{"id", "example-provider"}};
+            const auto cross_market = client.Post(market_install, foreign, example.dump(), "application/json");
+            LR_CHECK_MSG(cross_market && cross_market->status == 403 && !cross_market->has_header("Access-Control-Allow-Origin"), desc(cross_market));
+            if (std::ranges::any_of(market_entries, [](const auto &entry) { return entry.value("id", "") == "example-provider"; })) {
+                const auto market_result = post(market_install, example);
+                const auto payload = json::parse(desc(market_result), nullptr, false);
+                LR_CHECK_MSG(market_result && market_result->status == 201 && payload.is_object() &&
+                             std::ranges::any_of(payload["plugins"], [](const auto &p) {
+                                 return p.value("id", "") == "example-provider" && !p.value("enabled", true);
+                             }), desc(market_result));
+                const auto market_duplicate = post(market_install, example);
+                LR_CHECK_MSG(market_duplicate && market_duplicate->status == 409, desc(market_duplicate));
+                const auto market_enabled = post("/__literouter/plugins", {{"id", "example-provider"}, {"enabled", true}});
+                LR_CHECK_MSG(market_enabled && market_enabled->status == 200 && market_enabled->body.contains("example-provider/demo"), desc(market_enabled));
+                const auto market_removed = post(remove_path, example);
+                const auto market_reinstalled = post(market_install, example);
+                LR_CHECK_MSG(market_removed && market_removed->status == 200 && market_reinstalled && market_reinstalled->status == 201,
+                             desc(market_reinstalled));
+            }
+
+            LR_GROUP("Codex login is opt-in and accepts only a matching callback");
+            const std::string login = "/__literouter/plugins/login/";
+            auto statusOf = [](const auto &r) {
+                auto body = r ? json::parse(r->body, nullptr, false) : json{};
+                return body.is_object() ? body.value("status", "") : std::string{};
+            };
+            const auto disabled_login = post(login + "start", {{"provider", "codex"}});
+            LR_CHECK_MSG(disabled_login && disabled_login->status == 409, desc(disabled_login));
+            if (std::ranges::any_of(market_entries, [](const auto &entry) { return entry.value("id", "") == "codex-subscription"; })) {
+                const auto codex = post(market_install, {{"id", "codex-subscription"}});
+                LR_CHECK_MSG(codex && codex->status == 201 && !codex->body.contains("\"login\":"), desc(codex));
+                const auto enabled = post("/__literouter/plugins", {{"id", "codex-subscription"}, {"enabled", true}});
+                LR_CHECK_MSG(enabled && enabled->status == 200 && enabled->body.contains("\"login\":\"codex\""), desc(enabled));
+                const json login_start{{"provider", "codex"}};
+                const auto unauth_login = client.Post(login + "start", login_start.dump(), "application/json");
+                const auto foreign_login = client.Post(login + "start", foreign, login_start.dump(), "application/json");
+                LR_CHECK_MSG(unauth_login && unauth_login->status == 401 && foreign_login && foreign_login->status == 403,
+                             desc(foreign_login));
+                const auto unknown_provider = post(login + "start", {{"provider", "https://example.invalid"}});
+                LR_CHECK_MSG(unknown_provider && unknown_provider->status == 400, desc(unknown_provider));
+                const auto started_login = post(login + "start", login_start);
+                const auto session_body = json::parse(desc(started_login), nullptr, false);
+                const auto session_id = session_body.is_object() ? session_body.value("id", "") : std::string{};
+                LR_CHECK_MSG(started_login && started_login->status == 200 && statusOf(started_login) == "pending" &&
+                             session_id.size() == 43 && desc(started_login).contains("code_challenge_method=S256"), desc(started_login));
+                const auto wrong_state = post(login + "complete", {{"id", session_id},
+                    {"callback", "http://localhost:1455/auth/callback?state=wrong&code=fake"}});
+                LR_CHECK_MSG(wrong_state && wrong_state->status == 400, desc(wrong_state));
+                const auto concurrent = post(login + "start", login_start);
+                LR_CHECK_MSG(concurrent && concurrent->status == 409, desc(concurrent));
+                const auto cancelled = post(login + "cancel", {{"id", session_id}});
+                LR_CHECK_MSG(statusOf(cancelled) == "cancelled", desc(cancelled));
+                const auto probe = post("/__literouter/probe", {{"id", "codex"}, {"base_url", "https://chatgpt.com/backend-api/codex"},
+                                                               {"protocol", "plugin:js-codex-subscription"}});
+                LR_CHECK_MSG(probe && probe->status == 200 && desc(probe).contains("Sign in to the Codex subscription first"), desc(probe));
+                const auto pending_login = post(login + "start", login_start);
+                const auto pending = json::parse(desc(pending_login), nullptr, false);
+                const auto removed_codex = post(remove_path, {{"id", "codex-subscription"}});
+                const auto cancelled_removed = post(login + "cancel", {{"id", pending.is_object() ? pending.value("id", "") : ""}});
+                LR_CHECK_MSG(pending_login && pending_login->status == 200 && removed_codex && removed_codex->status == 200 &&
+                             cancelled_removed && cancelled_removed->status == 404, desc(cancelled_removed));
+            }
         }
     }
     proxy.stop();

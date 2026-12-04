@@ -478,10 +478,18 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 11. JavaScript 插件管理
 
-- `GET /__literouter/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设。
-- `POST /__literouter/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
+支持登录的插件可返回 `login_status`：`signed_out`、`pending`、`connected`、`refresh_due`、`reauthorize` 或 `busy`。它只描述本地授权状态；读取不会刷新令牌，也不验证上游是否接受该凭据。
+
+- `GET /__literouter/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设，可选 `ui` 声明。`GET /__literouter/config` 的 `plugin_panels` 返回启用插件的 `{ "id": "…", "slot": "routes", "title": "…" }` 面板元数据，不写入配置。
+- `POST /__literouter/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。已声明的界面字段类型不匹配时返回 422；禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
 - `POST /__literouter/plugins/install`：上传 JSON `{ "id": "可选", "folder": "可选目录名", "files": [{ "path": "index.mjs", "source": "…" }] }`。文件名为包内相对路径。成功返回 201、插件列表及 `installed` ID，插件默认禁用。同名返回 409。不带 API 密钥时仅允许回环监听和本地 Host；不接受远程地址。
 - `POST /__literouter/plugins/reload`：重新读取本机插件目录。详见 [插件文档](plugins.md)。
+- `POST /__literouter/plugins/remove`：用 `{ "id": "插件 ID" }` 卸载，沿用安装接口的鉴权与回环限制。成功返回已更新的插件列表；未知 ID 返回 404，有启用的中转站引用时返回 409。不会修改中转站或路由配置。`cleanup_pending: true` 表示已卸载，但有文件未能清理。
+- `GET /__literouter/plugins/market`：返回内置目录 `{ "entries": [...] }`，每项包含 `id`、`kind`、`version`、`source` 和源码 `url`。
+- `POST /__literouter/plugins/market/install`：请求体为 `{ "id": "model-map" }`，只能安装目录内的 ID。沿用本地上传的鉴权与回环限制。安装成功返回 201、`installed` ID 和插件列表；未知 ID 返回 404，同名返回 409，下载或校验失败返回 502。新插件默认禁用。
+- `POST /__literouter/plugins/login/start`：以 `{ "provider": "插件 ID" }` 为启用的 OAuth 插件发起授权；Codex 专用插件沿用 `"codex"`。返回 `status: "pending"`、本地会话 `id`、授权 `url` 和预期的 `redirect_uri`。插件列表中的 `login` 和 `login_endpoints` 描述可用的授权方式和端点，不含凭据。
+- `POST /__literouter/plugins/login/complete`：接受 `{ "id": "…", "callback": "完整回调 URL" }`，`status` 为 `connected`、`failed` 或 `expired`。`POST /__literouter/plugins/login/cancel` 接受 `{ "id": "…" }`。同一时刻只允许一个授权会话，最多有效五分钟。登录接口沿用本地上传的鉴权与回环限制，不返回订阅凭据或账户标识。
+- `POST /__literouter/plugins/action`：以 `{ "id": "插件 ID", "action": "操作 ID" }` 调用启用的 OAuth 插件所声明的管理操作。成功返回 `{ "values": {…} }`，只含声明的数值或布尔值。未知操作返回 404，无法取得凭据返回 409，上游失败返回 502。与登录相同的鉴权及回环限制；不接受目标地址、HTTP 方法或正文覆盖。
 
 ---
 

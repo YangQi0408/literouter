@@ -23,10 +23,25 @@ void running(Context &ctx, std::string_view path, std::optional<json> body = {})
                             : literouter::adminGet(address, path, key);
     auto data = json::parse(reply.body, nullptr, false);
     if (!reply.reachable) { printError(reply.error); ctx.exitCode = kExitUnreachable; return; }
-    if (reply.status != 200) {
+    if (reply.status < 200 || reply.status >= 300) {
         printError(tr(data.is_object() && data.contains("error") && data["error"].is_object() ?
             data["error"].value("message", "Plugin operation failed") : "Plugin operation failed"));
         ctx.exitCode = kExitFail;
+        return;
+    }
+    if (!ctx.json && data.is_object() && data.contains("cleanup_pending") && data["cleanup_pending"] == true) {
+        printNote(tr("Plugin removed, but some files could not be cleaned up"), false);
+    }
+    if (data.is_object() && data.contains("entries") && data["entries"].is_array() && !ctx.json) {
+        Table table;
+        table.column(tr("PLUGIN"));
+        table.column(tr("TYPE"));
+        table.column(tr("VERSION"));
+        table.column(tr("SOURCE"));
+        for (const auto &p : data["entries"]) {
+            table.row({p.value("id", ""), tr(p.value("kind", "")), p.value("version", ""), p.value("source", "")});
+        }
+        table.print();
         return;
     }
     if (ctx.json || !data.is_object() || !data.contains("plugins") || !data["plugins"].is_array()) {
@@ -37,9 +52,12 @@ void running(Context &ctx, std::string_view path, std::optional<json> body = {})
     Table table;
     table.column(tr("PLUGIN"));
     table.column(tr("STATE"));
+    table.column(tr("HOOK FAILURES"));
     table.column(tr("DETAIL"));
     for (const auto &p : data["plugins"]) {
-        table.row({p.value("id", ""), tr(p.value("enabled", false) ? "enabled" : "disabled"), tr(p.value("error", ""))});
+        const auto error = p.value("error", "");
+        table.row({p.value("id", ""), tr(!error.empty() ? "load error" : p.value("enabled", false) ? "enabled" : "disabled"),
+                   std::to_string(p.value("failures", std::uint64_t{0})), tr(error)});
     }
     table.print();
 }
@@ -59,6 +77,13 @@ void register_plugins(CLI::App &root, Context &ctx) {
         else printNote(tr("Plugin installed disabled; reload plugins and enable it after reviewing its code"), ctx.quiet);
     });
     plugins->add_subcommand("list", tr("List installed plugins"))->callback([&] { running(ctx, "/plugins"); });
+    plugins->add_subcommand("market", tr("Browse the plugin marketplace"))->callback([&] { running(ctx, "/plugins/market"); });
+    auto *marketInstall = plugins->add_subcommand("install", tr("Install a marketplace plugin (disabled)"));
+    marketInstall->add_option("id", args->id, tr("Plugin id"))->required();
+    marketInstall->callback([&, args] { running(ctx, "/plugins/market/install", json{{"id", args->id}}); });
+    auto *remove = plugins->add_subcommand("remove", tr("Remove an installed plugin"));
+    remove->add_option("id", args->id, tr("Plugin id"))->required();
+    remove->callback([&, args] { running(ctx, "/plugins/remove", json{{"id", args->id}}); });
     plugins->add_subcommand("reload", tr("Reload local plugins"))->callback([&] { running(ctx, "/plugins/reload", json::object()); });
     for (bool enable : {true, false}) {
         auto *toggle = plugins->add_subcommand(enable ? "on" : "off", tr(enable ? "Enable a plugin" : "Disable a plugin"));

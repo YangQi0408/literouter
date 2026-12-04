@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lr_plugin_login.h"
+
 namespace literouter::detail {
 
 // Recognize the reserved namespace, including invalid or legacy names, so
@@ -21,6 +23,10 @@ inline constexpr std::size_t kMaxPluginUpload = 26 * 1024 * 1024; // JSON escapi
 bool isPluginPath(std::string_view path);
 ProviderProbe probePluginProvider(const ProviderConfig &provider, int timeout_sec,
                                   std::string_view models_path);
+std::expected<std::string, std::string> downloadMarketScript(std::string_view path);
+nlohmann::json pluginMarketCatalog();
+std::expected<nlohmann::json, std::string> pluginUi(const nlohmann::json &settings, std::string_view id);
+bool validPluginOptions(const nlohmann::json &ui, const nlohmann::json &options);
 
 class JsPlugin {
 public:
@@ -43,9 +49,12 @@ public:
     bool provider = false;
     bool streaming = false;
     bool declares_provider = false;
+    bool codex_login = false;
+    std::optional<PluginOAuth> oauth;
     std::string models_path;
     // Presets are copied into normal provider configs only by the operator.
     nlohmann::json presets;
+    nlohmann::json ui;
 
 private:
     struct Impl;
@@ -55,11 +64,16 @@ private:
 class JsPlugins {
 public:
     void reload(const std::filesystem::path &dir);
-    nlohmann::json describe() const;
+    nlohmann::json describe(PluginLogins *logins = nullptr) const;
     std::shared_ptr<const JsPlugin> provider(std::string_view protocol) const;
     std::vector<std::shared_ptr<const JsPlugin>> snapshot() const;
+    bool supportsCodexLogin() const;
+    std::map<std::string, PluginOAuth, std::less<>> activeOAuth() const;
     std::expected<void, std::string> edit(std::string_view id, const nlohmann::json &change);
+    // Success returns whether the detached directory was fully cleaned up.
+    std::expected<bool, std::string> remove(std::string_view id);
     std::expected<std::string, std::string> install(const nlohmann::json &upload);
+    std::expected<std::string, std::string> installFromMarket(std::string_view id);
 private:
     void reloadLocked();
     std::mutex reload_mutex_;

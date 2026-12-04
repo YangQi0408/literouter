@@ -16,6 +16,7 @@ import nlohmann.json;
 #include "lr_tls.h"
 #include "lr_http_tls.h"
 #include "lr_js_plugins.h"
+#include "lr_plugin_login.h"
 
 namespace literouter {
 
@@ -656,6 +657,168 @@ ProviderProbe detail::probePluginProvider(const ProviderConfig &provider, int ti
                                           std::string_view models_path) {
     if (models_path.empty()) return {.detail = "Plugin protocol does not advertise a models_path"};
     return probeAtPath(provider, timeout_sec, models_path);
+}
+
+namespace {
+// Unlike the generic buffered upstream path, these endpoints are bounded and
+// need no pooled connection. In particular, never replay a token exchange.
+template<class Read>
+h::Result codexHttp(const ProviderConfig &transport, std::string_view root, std::string path,
+                    std::string_view body, std::string_view content_type, std::string_view accept, Read read,
+                    bool post = false) {
+    if (const auto proxy = resolveUpstreamProxy(); proxy.scheme == "https" && !proxy.warning.empty()) return {};
+    h::Client client{std::string{root}};
+    if (!client.is_valid()) return {};
+    configure(client, transport);
+    client.set_keep_alive(false);
+    client.set_max_timeout(std::chrono::seconds(transport.timeout_sec));
+    h::Request req;
+    req.method = post || !body.empty() ? "POST" : "GET";
+    req.path = std::move(path);
+    req.body = body;
+    auto headers = buildHeaders(transport, accept, req.method, req.path, body, nowUnix());
+    if (!headers) return {};
+    if (!body.empty()) headers->put("Content-Type", std::string{content_type});
+    req.headers = headers->toHttplib();
+    int status = 0;
+    req.response_handler = [&](const h::Response &res) { status = res.status; return true; };
+    req.content_receiver = [&](const char *data, std::size_t len, std::size_t, std::size_t) {
+        return status != 200 || read(std::string_view{data, len});
+    };
+    return client.send(req);
+}
+} // namespace
+
+std::expected<json, std::string> detail::exchangeCodexToken(std::string_view form) {
+    auto result = exchangePluginToken("https://auth.openai.com/oauth/token", form);
+    if (!result) return std::unexpected("Codex token exchange failed");
+    return result;
+}
+
+std::expected<json, std::string> detail::exchangePluginToken(std::string_view url, std::string_view form) {
+    constexpr auto error = "Plugin OAuth token exchange failed";
+    std::string root, path, scheme;
+    if (!splitBaseUrl(url, root, path, scheme) || scheme != "https" || !fixedPluginPath(path)) return std::unexpected(error);
+    const ProviderConfig transport{.base_url = root, .timeout_sec = 10, .connect_timeout_sec = 4};
+    std::string body;
+    const auto res = codexHttp(transport, root, std::move(path), form,
+                               "application/x-www-form-urlencoded", "application/json", [&](std::string_view chunk) {
+        if (chunk.size() > 64 * 1024 - body.size()) return false;
+        body += chunk;
+        return true;
+    });
+    if (!res || res->status != 200) return std::unexpected(error);
+    return json::parse(body, nullptr, false);
+}
+
+std::expected<json, std::string> detail::requestPluginAction(const ProviderConfig &transport, std::string_view path,
+                                                            bool post, const json &fields) {
+    constexpr auto error = "Plugin action failed";
+    std::string root, prefix, scheme;
+    if (!splitBaseUrl(transport.base_url, root, prefix, scheme) || scheme != "https" || !fixedPluginPath(path)) {
+        return std::unexpected(error);
+    }
+    std::string body;
+    const auto response = codexHttp(transport, root, joinPath(prefix, path), post ? "{}" : "", "application/json",
+        "application/json", [&](std::string_view chunk) {
+            if (chunk.size() > 64 * 1024 - body.size()) return false;
+            body += chunk;
+            return true;
+        }, post);
+    if (!response || (response->status != 200 && response->status != 204)) return std::unexpected(error);
+    auto out = json::object();
+    if (fields.empty()) return out;
+    const auto doc = json::parse(body, nullptr, false);
+    if (!doc.is_object()) return std::unexpected(error);
+    // A management action returns displayable metrics, not arbitrary strings or diagnostics.
+    for (const auto &field : fields) {
+        if (const auto value = doc.find(field["key"].get_ref<const std::string &>());
+            value != doc.end() && (value->is_number() || value->is_boolean())) out[field["key"].get<std::string>()] = *value;
+    }
+    return out;
+}
+
+ProviderProbe detail::probeCodexModels(const ProviderConfig &transport, int timeout_sec) {
+    auto config = transport;
+    config.timeout_sec = std::clamp(timeout_sec, 1, 30);
+    const auto started = nowUnix();
+    std::string body;
+    const auto res = codexHttp(config, "https://chatgpt.com", "/backend-api/codex/models?client_version=0.169.1",
+                               {}, {}, "application/json", [&](std::string_view chunk) {
+        if (chunk.size() > 4 * 1024 * 1024 - body.size()) return false;
+        body += chunk;
+        return true;
+    });
+    ProviderProbe out;
+    out.latency_ms = (nowUnix() - started) * 1000;
+    out.reachable = static_cast<bool>(res);
+    out.status = res ? res->status : 0;
+    if (!res || res->status != 200) { out.detail = "Codex model discovery failed"; return out; }
+    const auto payload = json::parse(body, nullptr, false);
+    if (const auto models = payload.find("models"); models != payload.end() && models->is_array()) {
+        for (const auto &entry : *models) {
+            if (!entry.is_object()) continue;
+            const auto slug = entry.find("slug");
+            if (slug == entry.end() || !slug->is_string() || slug->empty() || slug->get_ref<const std::string &>().size() > 256) continue;
+            out.models.push_back(slug->get<std::string>());
+        }
+    }
+    std::ranges::sort(out.models);
+    out.models.erase(std::ranges::unique(out.models).begin(), out.models.end());
+    out.detail = out.models.empty() ? "Codex returned no models" : std::format("{} models advertised", out.models.size());
+    return out;
+}
+
+UpstreamResult detail::postCodexBuffered(const ProviderConfig &transport, std::string_view body) {
+    const auto started = nowUnix();
+    CodexEvents events;
+    const auto res = codexHttp(transport, "https://chatgpt.com", "/backend-api/codex/responses", body,
+                               "application/json", "text/event-stream", [&](std::string_view chunk) { return events.feed(chunk); });
+    UpstreamResult out;
+    out.latency_ms = (nowUnix() - started) * 1000;
+    if (!res || (res->status == 200 && !events.response().is_object())) {
+        out.error = "Codex response did not complete";
+        return out;
+    }
+    out.status = res->status;
+    out.ok = true;
+    out.headers.emplace("content-type", "application/json");
+    if (res->has_header("Retry-After")) out.headers.emplace("retry-after", res->get_header_value("Retry-After"));
+    // Do not relay backend diagnostic bodies that may describe an account.
+    out.body = res->status == 200 ? events.response().dump() : R"({"error":{"message":"Codex request failed","type":"upstream_error"}})";
+    return out;
+}
+
+std::expected<std::string, std::string> detail::downloadMarketScript(std::string_view path) {
+    constexpr std::size_t kMaxBytes = 512 * 1024;
+    constexpr auto kError = "Cannot download marketplace plugin";
+    const std::string origin = "https://raw.githubusercontent.com";
+    const auto proxy = resolveUpstreamProxy();
+    if (!isPluginPath(path) || !path.starts_with("/magpie-community/plugins/") ||
+        (proxy.scheme == "https" && !proxy.warning.empty())) {
+        return std::unexpected(kError);
+    }
+    const ProviderConfig transport{.base_url = origin, .timeout_sec = 5, .connect_timeout_sec = 4};
+    h::Client client{origin};
+    if (!client.is_valid()) return std::unexpected(kError);
+    // Reuse TLS and proxy policy, never the gateway's or a provider's credentials.
+    configure(client, transport);
+    client.set_keep_alive(false);
+    client.set_max_timeout(std::chrono::seconds(12));
+    std::string source;
+    const auto res = client.Get(std::string{path},
+        [](const h::Response &reply) { return reply.status == 200; },
+        [&](const char *data, std::size_t length) {
+            if (length > kMaxBytes - source.size()) return false;
+            source.append(data, length);
+            return true;
+        });
+    if (!res || res->status != 200 || source.empty()) {
+        std::cerr << "literouter: marketplace download failed: "
+                  << (res ? std::to_string(res->status) : h::to_string(res.error())) << '\n';
+        return std::unexpected(kError);
+    }
+    return source;
 }
 
 } // namespace literouter

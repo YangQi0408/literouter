@@ -8,6 +8,7 @@ import nlohmann.json;
 
 #include "lr_dump.h"
 #include "lr_js_plugins.h"
+#include "lr_plugin_login.h"
 
 namespace literouter::detail {
 namespace {
@@ -231,7 +232,7 @@ std::expected<void, std::string> JsPlugin::load(const std::filesystem::path &roo
     p.exports = JS_GetModuleNamespace(ctx, def);
     if (JS_IsException(p.exports)) return std::unexpected("Cannot read JavaScript exports");
     for (const auto *key : {"onRequest", "onProvider", "onResponse", "onEvent", "onUsage",
-                             "encode", "decode", "stream", "models"}) {
+                             "encode", "decode", "stream", "models", "codexRequest"}) {
         Value v{ctx, JS_GetPropertyStr(ctx, p.exports, key)};
         if (JS_IsFunction(ctx, v.val)) p.hooks.emplace(key);
     }
@@ -261,8 +262,8 @@ std::expected<void, std::string> JsPlugin::load(const std::filesystem::path &roo
         }
         JS_FreePropertyEnum(ctx, props, length);
     }
-    provider = has("encode") && has("decode");
-    streaming = provider && has("stream");
+    provider = codex_login ? has("codexRequest") : has("encode") && has("decode");
+    streaming = provider && (codex_login || has("stream"));
     return {};
 }
 
@@ -350,9 +351,15 @@ void JsPlugins::reloadLocked() {
         if (!settings.is_object()) continue;
         const auto opt = settings.find("options");
         auto p = std::make_shared<JsPlugin>(id, opt != settings.end() && opt->is_object() ? *opt : json::object());
+        if (auto ui = pluginUi(settings, id)) p->ui = std::move(*ui);
+        else p->error = ui.error();
+        if (auto oauth = pluginOAuth(settings, id)) p->oauth = std::move(*oauth);
+        else p->error = oauth.error();
+        if (p->error.empty() && p->ui.contains("actions") && !p->oauth) p->error = "Plugin actions require OAuth";
         p->enabled = settings.contains("enabled") && settings["enabled"] == true;
         p->declares_provider = (settings.contains("provider") && settings["provider"] == true) || settings.contains("providers");
-        if (p->enabled) {
+        p->codex_login = id == kCodexPlugin && settings.contains("login") && settings["login"] == "codex";
+        if (p->enabled && p->error.empty()) {
             auto entry = settings.find("entry");
             if (entry == settings.end() || !entry->is_string()) p->error = "Invalid plugin entry point";
             else if (auto result = p->load(root, root / pathFromUtf8(entry->get_ref<const std::string &>())); !result) {
@@ -369,7 +376,7 @@ void JsPlugins::reloadLocked() {
                 } else {
                     p->error = presets.error();
                 }
-            } else if (p->declares_provider && p->error.empty()) {
+            } else if ((p->declares_provider || p->oauth) && p->error.empty()) {
                 p->error = "Provider plugin must export encode and decode";
             }
         }
@@ -392,12 +399,34 @@ std::shared_ptr<const JsPlugin> JsPlugins::provider(std::string_view protocol) c
     return {};
 }
 
-json JsPlugins::describe() const {
+bool JsPlugins::supportsCodexLogin() const {
+    return std::ranges::any_of(snapshot(), [](const auto &plugin) {
+        return plugin->enabled && plugin->provider && plugin->error.empty() && plugin->codex_login;
+    });
+}
+
+std::map<std::string, PluginOAuth, std::less<>> JsPlugins::activeOAuth() const {
+    std::map<std::string, PluginOAuth, std::less<>> result;
+    for (const auto &p : snapshot()) {
+        if (p->enabled && p->provider && p->error.empty() && p->oauth) result.emplace(p->id, *p->oauth);
+    }
+    return result;
+}
+
+json JsPlugins::describe(PluginLogins *logins) const {
     auto out = json::array();
     for (const auto &p : snapshot()) {
         out.push_back({{"id", p->id}, {"enabled", p->enabled}, {"provider", p->declares_provider},
                        {"error", p->error}, {"failures", p->failures()}, {"options", p->options},
                        {"strategies", p->strategies()}, {"providers", p->presets}});
+        if (p->enabled && p->provider && p->error.empty() && p->codex_login) out.back()["login"] = "codex";
+        if (p->enabled && p->provider && p->error.empty() && p->oauth) {
+            out.back()["login"] = "oauth2_pkce";
+            out.back()["login_endpoints"] = {{"authorize", p->oauth->authorize_url}, {"token", p->oauth->token_url},
+                                             {"upstream", p->oauth->base_url}};
+        }
+        if (logins && out.back().contains("login")) out.back()["login_status"] = logins->status(p->codex_login ? "" : p->id);
+        if (!p->ui.is_null()) out.back()["ui"] = p->ui;
     }
     return {{"supported", true}, {"plugins", std::move(out)}};
 }
@@ -414,6 +443,11 @@ std::expected<void, std::string> JsPlugins::edit(std::string_view id, const json
         if ((it.key() == "enabled" && it->is_boolean()) || (it.key() == "options" && it->is_object())) doc[it.key()] = *it;
         else if (it.key() != "id") return std::unexpected("Invalid plugin settings");
     }
+    if (const auto options = change.find("options"); options != change.end()) {
+        const auto ui = pluginUi(doc, id);
+        if (!ui) return std::unexpected(ui.error());
+        if (!validPluginOptions(*ui, *options)) return std::unexpected("Plugin options do not match the declared fields");
+    }
     const auto text = dumpJson(doc, 2);
     if (text.size() > kMaxSource) return std::unexpected("Plugin settings are too large");
     auto temp = path;
@@ -429,6 +463,36 @@ std::expected<void, std::string> JsPlugins::edit(std::string_view id, const json
     }
     reloadLocked();
     return {};
+}
+
+std::expected<bool, std::string> JsPlugins::remove(std::string_view id) {
+    std::scoped_lock lock{reload_mutex_};
+    if (directory_.empty() || !isPluginProtocolName(id) || id.size() > 45 ||
+        !std::ranges::any_of(snapshot(), [&](const auto &p) { return p->id == id; })) {
+        return std::unexpected("Unknown plugin");
+    }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto root = fs::canonical(directory_, ec);
+    if (ec) return std::unexpected("Cannot remove plugin directory");
+    const auto source = root / pathFromUtf8(id);
+    if (!fs::is_directory(fs::symlink_status(source, ec)) || ec || fs::canonical(source, ec) != source || ec) {
+        return std::unexpected("Cannot remove plugin directory");
+    }
+    // Detach before deleting so a reload never observes a half-deleted plugin.
+    const auto detached = root / (".remove-" + hexId(8));
+    if (!fs::create_directory(detached, ec)) return std::unexpected("Cannot remove plugin directory");
+    fs::rename(source, detached / "plugin", ec);
+    if (ec) {
+        fs::remove(detached, ec);
+        return std::unexpected("Cannot remove plugin directory");
+    }
+    {
+        std::scoped_lock publish{mutex_};
+        std::erase_if(plugins_, [&](const auto &plugin) { return plugin->id == id; });
+    }
+    fs::remove_all(detached, ec);
+    return !ec;
 }
 
 JsRequest::JsRequest(std::vector<std::shared_ptr<const JsPlugin>> plugins) {

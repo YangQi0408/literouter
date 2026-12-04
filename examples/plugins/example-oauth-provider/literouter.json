@@ -1,0 +1,32 @@
+{
+  "entry": "index.mjs",
+  "login": {
+    "type": "oauth2_pkce",
+    "authorize_url": "https://login.example.test/oauth/authorize",
+    "token_url": "https://login.example.test/oauth/token",
+    "client_id": "example-public-client",
+    "redirect_uri": "http://127.0.0.1:4890/callback",
+    "scope": "models inference account.read",
+    "base_url": "https://api.example.test/v1",
+    "chat_path": "/chat/completions"
+  },
+  "models_path": "/models",
+  "providers": [{
+    "id": "oauth-demo",
+    "name": "Example OAuth Provider",
+    "base_url": "https://api.example.test/v1",
+    "supports_stream": true
+  }],
+  "ui": {
+    "title": { "en": "Example OAuth Provider", "zh": "OAuth 供应商示例" },
+    "page": true,
+    "panels": ["providers"],
+    "actions": [{
+      "key": "balance",
+      "label": { "en": "Read balance", "zh": "查询余额" },
+      "method": "GET",
+      "path": "/account/balance",
+      "results": [{ "key": "balance", "label": { "en": "Remaining credits", "zh": "剩余点数" } }]
+    }]
+  }
+}

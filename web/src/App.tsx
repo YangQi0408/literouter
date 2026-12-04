@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { AppShell, type Tab } from '@/components/AppShell'
 import { KeyDialog } from '@/components/KeyDialog'
+import { PluginPanels } from '@/components/PluginPanels'
 import { Toaster } from '@/components/ui/sonner'
 import { useTheme } from '@/lib/theme'
 import { useStore } from '@/store'
@@ -38,11 +39,11 @@ export function App() {
     <>
       <AppShell tab={tab} onTab={switchTab}>
         {tab === 'overview' ? <Overview onNavigate={switchTab} onInspectRelay={inspectRelay} /> : null}
-        {tab === 'providers' ? <Providers /> : null}
-        {tab === 'routes' ? <Routes /> : null}
+        {tab === 'providers' ? <div className="space-y-6"><Providers /><PluginPanels slot="providers" /></div> : null}
+        {tab === 'routes' ? <div className="space-y-6"><Routes /><PluginPanels slot="routes" /></div> : null}
         {tab === 'plugins' ? <Plugins /> : null}
         {tab === 'logs' ? <Logs initialQuery={logQuery} onConfigureLogging={() => { switchTab('settings'); setSettingsSection('telemetry') }} /> : null}
-        {tab === 'settings' ? <Settings initialSection={settingsSection} /> : null}
+        {tab === 'settings' ? <div className="space-y-6"><Settings initialSection={settingsSection} /><PluginPanels slot="settings" /></div> : null}
       </AppShell>
       <KeyDialog />
       <Toaster theme={theme} position="bottom-center" closeButton />

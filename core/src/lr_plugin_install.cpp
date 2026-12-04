@@ -90,6 +90,15 @@ std::expected<Installed, std::string> installPackage(const fs::path &directory, 
     if (!detail::isPluginProtocolName(id) || id.size() > 45 || !portablePath(id)) {
         return std::unexpected("Invalid plugin id; use lowercase letters, digits, underscores and hyphens");
     }
+    const auto ui = detail::pluginUi(doc, id);
+    if (!ui) return std::unexpected(ui.error());
+    const auto oauth = detail::pluginOAuth(doc, id);
+    if (!oauth) return std::unexpected(oauth.error());
+    if (ui->contains("actions") && !oauth->has_value()) return std::unexpected("Plugin actions require OAuth");
+    if (const auto options = doc.find("options"); options != doc.end() &&
+        (!options->is_object() || !detail::validPluginOptions(*ui, *options))) {
+        return std::unexpected("Plugin options do not match the declared fields");
+    }
     doc["entry"] = entry;
     doc["enabled"] = false;
     const auto manifest = dumpJson(doc, 2) + '\n';
@@ -200,6 +209,7 @@ std::expected<std::string, std::string> detail::JsPlugins::install(const json &u
     const auto &settings = installed->settings;
     const auto options = settings.find("options");
     auto plugin = std::make_shared<JsPlugin>(installed->id, options != settings.end() && options->is_object() ? *options : json::object());
+    if (auto ui = pluginUi(settings, installed->id)) plugin->ui = std::move(*ui);
     plugin->declares_provider = (settings.contains("provider") && settings["provider"] == true) || settings.contains("providers");
     {
         std::scoped_lock publish{mutex_};

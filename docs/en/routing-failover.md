@@ -7,6 +7,7 @@ This document explains the core decision engine of `literouter`: candidate chain
 ## Table of Contents
 
 - [Architectural Separation](#architectural-separation)
+- [Automatic Model Mapping](#automatic-model-mapping)
 - [Candidate Chain Generation](#candidate-chain-generation)
   - [Phase 1: Explicit Route Matching](#phase-1-explicit-route-matching)
   - [Phase 2: Global Pass-through](#phase-2-global-pass-through)
@@ -31,6 +32,20 @@ In `literouter`, **decision logic is strictly decoupled from network I/O**:
 - This design ensures that candidate selection, tie-breaking, and circuit breaker logic are 100% reproducible and testable via offline unit tests.
 
 ---
+
+## Automatic Model Mapping
+
+The web console's **Routes → Auto-map models** action generates explicit routes in bulk:
+
+1. Open it to preview mappings from enabled providers' configured models. **Discover and match models** supplements these with model lists fetched using saved connections.
+2. Review public names and targets; rename or deselect entries as needed. For example, `openai/gpt-4o` and `gpt-4o` become a public `gpt-4o` route, while each target retains its original upstream model ID.
+3. Choose **Add N routes to draft**, then **Save changes** to activate them.
+
+Matching recognizes known vendor namespaces, case, underscores/hyphens, and dots/hyphens. Unknown namespaces require exact names. Dates, versions, and suffixes such as `thinking`, `preview`, `mini`, or quantization labels are retained. These are name-based suggestions, not verification that capabilities or actual model versions are identical; review them before applying.
+
+Targets are ordered by ascending provider `priority`, descending `weight`, then declaration order. Only one spelling per provider is selected by default; additional targets can be selected manually. Existing mappings, including disabled and wildcard routes, are skipped. Repeating generation does not add duplicate routes. Use the existing route editor to extend a configured route.
+
+Discovery sends no generation requests and does not change provider model catalogs. Failed discovery keeps that provider's configured models and shows a failure status. Providers with unsaved connections use only configured models. Discovering again or resetting clears preview edits. If providers or routes change while the preview is open, regenerate it before applying.
 
 ## Candidate Chain Generation
 

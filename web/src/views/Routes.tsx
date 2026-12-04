@@ -1,8 +1,9 @@
-import { ArrowDown, ArrowRight, GitBranch, Pencil, Plus, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, GitBranch, Pencil, Plus, Search, ShieldCheck, Trash2, WandSparkles } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { RouteDialog, blankRoute } from '@/components/RouteDialog'
+import { AutoMappingDialog } from '@/components/AutoMappingDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,6 +25,7 @@ export function Routes() {
   const { t } = useI18n()
   const [editing, setEditing] = useState<Editing | null>(null)
   const [query, setQuery] = useState('')
+  const [autoMapping, setAutoMapping] = useState(false)
 
   if (!working) return null
   const routes = working.routes ?? []
@@ -42,7 +44,10 @@ export function Routes() {
           <div className="flex items-center gap-3"><h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{t('tabRoutes')}</h1><Badge variant="secondary">{routes.length}</Badge></div>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t('managementRouteIntro')}</p>
         </div>
-        <Button className="shrink-0 self-start sm:self-auto" onClick={addRoute}><Plus className="size-4" />{t('newRoute')}</Button>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setAutoMapping(true)}><WandSparkles className="size-4" />{t('autoMappingTitle')}</Button>
+          <Button onClick={addRoute}><Plus className="size-4" />{t('newRoute')}</Button>
+        </div>
       </div>
 
       <div className="flex items-start gap-3 rounded-2xl border border-primary/15 bg-primary/5 p-4 sm:p-5">
@@ -129,6 +134,7 @@ export function Routes() {
         </div>
       )}
 
+      {autoMapping ? <AutoMappingDialog onClose={() => setAutoMapping(false)} /> : null}
       {editing ? <RouteDialog key={`${editing.index}-${editing.isNew}`} open draft={editing.draft} isNew={editing.isNew} onCancel={() => setEditing(null)} onApply={(route) => {
         if (!editing.isNew && JSON.stringify(working.routes[editing.index]) !== JSON.stringify(editing.draft)) {
           toast.error(t('managementEditorConflict'))
