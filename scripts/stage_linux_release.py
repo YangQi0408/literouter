@@ -127,16 +127,16 @@ exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
     assets.mkdir(exist_ok=True)
     for name in ['literouter.png', 'literouter.ico']:
         shutil.copy2(root / 'desktop/assets' / name, assets / name)
-    # HuxerUI looks up its built-in strings at runtime beside the executable in
-    # `<program>.resources/huxerui/resources.bin`. Build trees have this edge
-    # output; a staged release needs it copied explicitly or the first window
-    # composition fails with a missing `huxerui:strings/...` resource.
-    resources = output / f'{desktop.name}.resources' / 'huxerui'
-    resources.mkdir(parents=True, exist_ok=True)
-    compiled = desktop.parent / f'{desktop.name}.resources' / 'huxerui' / 'resources.bin'
-    if not compiled.is_file():
-        raise RuntimeError(f'HuxerUI built-in resources are missing: {compiled}')
-    shutil.copy2(compiled, resources / 'resources.bin')
+    # HuxerUI looks up both its index (`huxerui/resources.bin`) and payload
+    # files (`huxerui/huxerui/images/*.huxv`, notices, etc.) under
+    # `<program>.resources`. Copy the complete resource tree from the build output
+    # rather than only `resources.bin`, otherwise widgets like checkboxes fail
+    # once opened.
+    compiled_resources = desktop.parent / f'{desktop.name}.resources'
+    compiled_index = compiled_resources / 'huxerui' / 'resources.bin'
+    if not compiled_index.is_file():
+        raise RuntimeError(f'HuxerUI built-in resources are missing: {compiled_index}')
+    shutil.copytree(compiled_resources, output / f'{desktop.name}.resources', dirs_exist_ok=True)
     (output / 'RUNTIME-LIBRARIES.json').write_text(json.dumps(provenance, indent=2) + '\n')
     print(f'Staged Linux CLI + desktop and {len(libraries)} shared runtime libraries at {output}')
 
