@@ -1156,5 +1156,20 @@ int main() {
                      "a decided state names where the entry lives");
     }
 
+    LR_GROUP("configuration import rejects incomplete files and preserves secret references");
+    {
+        std::string error;
+        for (const auto invalid : {"not json", "[]", "{}", "{\"config\":null}",
+                                  "{\"server\":{},\"providers\":[],\"routes\":{}}"}) {
+            LR_CHECK_MSG(configImport(invalid, error).empty(), invalid);
+            LR_CHECK_MSG(!error.empty(), invalid);
+        }
+        const auto bare = R"({"server":{"api_key":"${ADMIN_KEY}"},"providers":[{"id":"a","api_key":"${RELAY:-fallback}"}],"routes":[]})";
+        const auto imported = configImport(bare, error);
+        LR_CHECK_MSG(error.empty(), error);
+        LR_CHECK_MSG(Json::parse(imported) == Json::parse(bare), imported);
+        LR_CHECK_MSG(Json::parse(configImport(putBody(bare), error)) == Json::parse(bare), error);
+        LR_CHECK_MSG(error.empty(), error);
+    }
     return LR_SUMMARY("desktop console logic");
 }

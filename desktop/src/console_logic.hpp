@@ -1378,6 +1378,27 @@ inline std::string putBody(std::string_view json) {
     return Json{{"config", doc}}.dump();
 }
 
+// A file import must never turn a parse failure into an empty configuration.
+// Keep credentials verbatim; only the gateway may validate and persist them.
+inline std::string configImport(std::string_view text, std::string &error) {
+    error.clear();
+    const Json root = Json::parse(text, nullptr, false);
+    if (!root.is_object()) {
+        error = tr({"Configuration must be a JSON object", "配置必须是 JSON 对象"});
+        return {};
+    }
+    const auto nested = root.find("config");
+    const Json &doc = nested == root.end() ? root : *nested;
+    if (!doc.is_object() || !doc.contains("server") || !doc["server"].is_object() ||
+        !doc.contains("providers") || !doc["providers"].is_array() ||
+        !doc.contains("routes") || !doc["routes"].is_array()) {
+        error = tr({"Configuration needs server, providers and routes",
+                    "配置需要 server 对象、providers 数组和 routes 数组"});
+        return {};
+    }
+    return doc.dump(2);
+}
+
 // "Save refused" arrives as a validation report, not an error object.
 inline std::string formatSaveReply(int status, std::string_view body) {
     if (status == 200) {

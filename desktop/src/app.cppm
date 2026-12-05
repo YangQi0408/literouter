@@ -1283,11 +1283,9 @@ using SettingDrafts = std::map<std::string, std::string>;
 // Export writes the text to a scratch file first, because the save picker takes
 // an existing local file rather than bytes. The scratch copy is what makes a
 // cancel a no-op: nothing was ever written where the user pointed.
-Task<void> exportLogs(std::string text, std::string name, std::string kind,
+Task<void> exportLogs(std::shared_ptr<FilePicker> picker, File scratch,
+                      std::string text, std::string name, std::string kind,
                       std::string extension, std::string content_type) {
-    const AppDirectories &directories = UseApplication().Directories();
-    const auto picker = UseService<FilePicker>();
-    const File scratch = directories.temporary_directory.Child(name);
     if (!co_await scratch.WriteStringAsync(std::move(text))) {
         co_return;
     }
@@ -1296,6 +1294,93 @@ Task<void> exportLogs(std::string text, std::string name, std::string kind,
                                  .filter = {.name = kind,
                                             .extensions = {extension},
                                             .content_types = {content_type}}});
+}
+
+[[huxerui::composable]]
+View ConfigDocumentCard(std::string document, State<std::string> key, State<bool> open,
+                        std::function<void()> on_saved) {
+    std::string initial_error;
+    auto text = UseState(TextEditingValue::FromText(configImport(document, initial_error)));
+    auto error = UseState(std::move(initial_error));
+    auto busy = UseState(false);
+    auto tasks = UseTaskScope();
+    auto http = UseService<HttpClient>();
+    const auto picker = UseService<FilePicker>();
+    const auto clipboard = UseApplication().Clipboard();
+    const File scratch = UseApplication().Directories().temporary_directory.Child("literouter-config.json");
+    const std::string credential = key;
+    return Card(Column {
+        Text(tr({"Configuration JSON", "配置 JSON"}), TextRole::Title),
+        Text(tr({"Import replaces this draft. Save replaces the gateway configuration. Blank keys keep stored secrets.",
+                 "导入只替换草稿；保存才替换网关配置。空密钥保留服务端原值。"}), TextRole::Label),
+        TextField(text).LineLimits(TextFieldLineLimits::MultiLine(10, 16))
+            .OnChanged([=](const TextEditingValue &value) { text = value; }),
+        error->empty() ? View{} : ErrorText(error.Get()),
+        Row {
+            Button(tr({"Import file", "导入文件"})).With(Enabled(!busy && picker->CanOpenFiles()))
+                .OnClick([=] {
+                    busy = true;
+                    tasks.Launch([=]() -> Task<void> {
+                        auto selected = co_await picker->OpenFileAsync(
+                            FilePickerFilter{.name = "JSON", .extensions = {"json"},
+                                             .content_types = {"application/json"}});
+                        if (selected) {
+                            auto content = co_await selected->ReadStringAsync();
+                            if (content.Succeeded()) {
+                                std::string problem;
+                                const auto imported = configImport(content.Value(), problem);
+                                error = problem;
+                                if (problem.empty()) text = TextEditingValue::FromText(imported);
+                            } else {
+                                error = tr({"Could not read the file", "无法读取文件"});
+                            }
+                        }
+                        busy = false;
+                    });
+                }),
+            Button(tr({"Export file", "导出文件"})).With(Enabled(!busy && picker->CanSaveFiles()))
+                .OnClick([=] {
+                    busy = true;
+                    const std::string content = text->text;
+                    tasks.Launch([=]() -> Task<void> {
+                        if (co_await scratch.WriteStringAsync(content)) {
+                            co_await picker->SaveFileAsync(scratch,
+                                SaveFileOptions{.suggested_name = "literouter-config.json",
+                                    .filter = {.name = "JSON", .extensions = {"json"},
+                                               .content_types = {"application/json"}}});
+                        } else {
+                            error = tr({"Could not write the file", "无法写入文件"});
+                        }
+                        busy = false;
+                    });
+                }),
+            Button(tr({"Copy", "复制"}))
+                .With(Enabled(!busy && clipboard->SupportsSynchronousText()))
+                .OnClick([=] {
+                    error = clipboard->WriteText(text->text) ? std::string{}
+                        : std::string{tr({"Copy failed", "复制失败"})};
+                }),
+            Button(tr({"Cancel", "取消"})).With(Enabled(!busy)).OnClick([=] { open = false; }),
+            Button(tr({"Save", "保存"})).With(Enabled(!busy)).OnClick([=] {
+                std::string problem;
+                const std::string content = configImport(text->text, problem);
+                error = problem;
+                if (!problem.empty()) return;
+                busy = true;
+                tasks.Launch([=]() -> Task<void> {
+                    Reply reply = co_await saveConfig(*http, credential, content);
+                    busy = false;
+                    if (!reply.ok()) {
+                        error = reply.reachable() ? formatSaveReply(reply.status, reply.body)
+                                                  : reply.transport_error;
+                        co_return;
+                    }
+                    open = false;
+                    on_saved();
+                });
+            }),
+        }.With(Spacing(10.0F)),
+    }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)));
 }
 
 [[huxerui::composable]]
@@ -1427,6 +1512,8 @@ View PageView(std::size_t index, State<std::string> key) {
     auto edit = UseState(ProviderEditor{});
     auto route_edit = UseState(RouteEditor{});
     auto cache_report = UseState(std::string{});
+    auto config_open = UseState(false);
+    auto logs_paused = UseState(false);
     auto install = UseState(PluginInstall{});
     auto options_edit = UseState(PluginOptions{});
     auto mapping = UseState(MappingPreview{});
@@ -1443,6 +1530,7 @@ View PageView(std::size_t index, State<std::string> key) {
     const auto http = UseService<HttpClient>();
     const auto picker = UseService<FilePicker>();
     const std::string credential = key;
+    const File export_directory = UseApplication().Directories().temporary_directory;
 
     Lifecycle(
         [=] {
@@ -1454,6 +1542,20 @@ View PageView(std::size_t index, State<std::string> key) {
             return [job] { job.Cancel(); };
         },
         index, revision, credential);
+
+    // Cancel the timer and any in-flight read on pause, navigation or key change.
+    // Poll in place so a refresh does not unmount the filter input or list.
+    Lifecycle([=] {
+        auto job = tasks.Launch([=]() -> Task<void> {
+            if (index != 3 || logs_paused.Get()) co_return;
+            while (true) {
+                co_await Delay(std::chrono::seconds(3));
+                PageData fresh = co_await loadPage(*http, credential, index);
+                if (!busy.Get()) data = std::move(fresh);
+            }
+        });
+        return [job] { job.Cancel(); };
+    }, index, credential, logs_paused.Get());
 
     const auto refresh = [revision] { ++revision; };
     const auto saved = [=] {
@@ -1578,7 +1680,8 @@ View PageView(std::size_t index, State<std::string> key) {
                         .With(Enabled(!visible.empty() && picker->CanSaveFiles()))
                         .OnClick([=] {
                             tasks.Launch([=]() -> Task<void> {
-                                co_await exportLogs(logsCsv(visible), "literouter-logs.csv", "CSV",
+                                co_await exportLogs(picker, export_directory.Child("literouter-logs.csv"),
+                                                    logsCsv(visible), "literouter-logs.csv", "CSV",
                                                     "csv", "text/csv");
                             });
                         }),
@@ -1586,7 +1689,8 @@ View PageView(std::size_t index, State<std::string> key) {
                         .With(Enabled(!visible.empty() && picker->CanSaveFiles()))
                         .OnClick([=] {
                             tasks.Launch([=]() -> Task<void> {
-                                co_await exportLogs(logsJson(visible), "literouter-logs.json", "JSON",
+                                co_await exportLogs(picker, export_directory.Child("literouter-logs.json"),
+                                                    logsJson(visible), "literouter-logs.json", "JSON",
                                                     "json", "application/json");
                             });
                         }),
@@ -1594,8 +1698,11 @@ View PageView(std::size_t index, State<std::string> key) {
                     // cursor forward. The gateway's ring keeps its entries: the
                     // console cannot erase the record an operator is looking at.
                     Button(tr({"Clear view", "清空视图"})).OnClick([=] {
+                        logs_paused = true;
                         data.Update([](PageData &state) { state.logs.clear(); });
                     }),
+                    Button(logs_paused.Get() ? tr({"Resume", "继续刷新"}) : tr({"Pause", "暂停刷新"}))
+                        .OnClick([=] { logs_paused = !logs_paused.Get(); }),
                 }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
                 Divider(),
                 visible.empty()
@@ -1741,12 +1848,22 @@ View PageView(std::size_t index, State<std::string> key) {
     return Column {
         Row {
             Text(title, TextRole::Title).With(Grow()),
+            index == 5 ? View{Button(tr({"Configuration JSON", "配置 JSON"}))
+                .With(Enabled(!busy && drafts->empty()))
+                .OnClick([=] { config_open = true; })} : View{},
             Button(tr({"Refresh", "刷新"})).With(Enabled(!busy)).OnClick(refresh),
         }.With(CrossAlign(CrossAxisAlignment::Center)),
         Divider(),
         body,
     }
         .With(Padding(20.0F), Spacing(16.0F), Grow(), CrossAlign(CrossAxisAlignment::Stretch))
+        .With(Dialog{
+            .visible = config_open.Get(),
+            .content = [=]() -> View {
+                return ConfigDocumentCard(data->config_json, key, config_open, saved);
+            },
+            .on_dismiss_request = [=] { config_open = false; },
+        })
         .With(Dialog{
             .visible = edit.Get().open &&
                        (edit->creating || edit->index < data->providers.size()),
