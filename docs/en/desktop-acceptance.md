@@ -37,9 +37,9 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 
 | Old console | Native app | Evidence |
 |---|---|---|
-| Requests, failures, average latency | same, from `GET /status` | `ui_e2e.py` step 3, `03-overview.png` |
-| Traffic trend | same, `hourly` buckets and window labels | `test_console.cpp`, "the overview reads every panel the old console drew"; `TrafficPanel` in `desktop/src/app.cppm` |
-| Upstream and cache-hit counters | same: open breakers, cache hits/entries, per-relay health and per-model usage | `test_console.cpp`, "the overview reads every panel the old console drew" and "relay health and formatting agree with the old console" |
+| Requests, failures, average latency | same, from `GET /status` | `ui_e2e.py` waits for a full status document and takes two scrolled screenshots: `03-overview-full.png`, `03b-overview-lower.png` |
+| Traffic trend | same, `hourly` buckets and window labels | `ui_e2e.py`, `03-overview-full.png` (three bars, 12 requests, 1 failure, 3h window); `test_console.cpp`, "the overview reads every panel the old console drew" |
+| Upstream and cache-hit counters | same: open breakers, cache hits/entries, per-relay health and per-model usage | `ui_e2e.py`, `03b-overview-lower.png` (2 relays, 2 models, 4 hits/7 cache entries); two overview parsing/formatting groups in `test_console.cpp` |
 
 ### 1.2 Relays
 
@@ -79,12 +79,12 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 |---|---|---|
 | Installed list, enable toggle | same | `ui_e2e.py` asserts the PUT after toggling |
 | Remove | same | `ui_e2e.py` |
-| Log in (OAuth) and **cancel** | same, the cancel carries the session id | `ui_e2e.py`: `login/cancel` body has `id == "s1"` |
+| Log in (OAuth) and **cancel** | the native dialog takes a callback URL and completes sign-in; cancel carries the session id | `ui_e2e.py`: `13-login-dialog.png`, `13b-login-callback.png`, `13c-login-complete.png`; asserts `login/start` → `login/cancel` → a second `login/start` → `login/complete`, with `id == "s1"` and the callback URL in the body |
 | Plugin options (JSON) | same, malformed JSON stays local and is not sent | `ui_crud.py` step 8: POST body `{"id":"claude-code","options":{"model":"opus"}}` |
 | **Local install** | directory picker through the portal; the desktop app reads `.js`/`.mjs`/`.json` files and uploads them | `ui_config.py`: the private portal returns `plugin-src`; asserts `POST /__literouter/plugins/install` body carries `literouter.json` and `index.mjs` verbatim under `files` and has no `folder` path; screenshots `07-install-chosen.png`, `08-installed.png` |
-| **Plugin presets** | Providers → Add from plugin seeds the existing editor; the relay is still saved explicitly | `test_console.cpp`, "plugin actions, panels and presets are read from what the gateway sends"; `presetProvider()` call in `desktop/src/app.cppm` |
-| **Plugin actions and panels** | action buttons on plugin rows and `providers`/`routes`/`settings` panel shortcuts | `test_console.cpp`, "plugin actions, panels and presets…" and "a plugin action prints only the fields it declared"; `PluginActionRun` and `PluginPanelRows` in `app.cppm` |
-| **model-map preview** | local preview of exact, regex, capture and chained mappings inside the options dialog | `test_console.cpp`, "the model-map preview mirrors the plugin's own rules"; `ui_e2e.py` uncheck-then-apply |
+| **Plugin presets** | Providers → Add from plugin seeds the existing editor; the relay is still saved explicitly | `ui_plugins.py` clicks Demo relay, then saves; the PUT asserts `demo` with its `base_url`, `protocol` and `models`; screenshots `02-preset-dialog.png`, `03-preset-saved.png` |
+| **Plugin actions and panels** | action buttons on plugin rows and `providers`/`routes`/`settings` panel shortcuts | `ui_plugins.py` clicks Check health and asserts `POST /plugins/action` body `{"id":"model-map","action":"health"}`; clicking the Routes panel re-reads `/plugins` and opens the same options dialog; screenshots `05-plugin-action-result.png`, `07-panel-options.png` |
+| **model-map preview** | local preview of exact, regex, capture and chained mappings inside the options dialog | `ui_plugins.py` types `gpt-4o` in the draft opened from the panel, clicks Preview, and asserts that preview wrote nothing; screenshot `08-model-map-preview.png`; rules are also unit-tested in `test_console.cpp` |
 | **Reload the plugin directory** | header button → `POST /plugins/reload` | `ui_crud.py` step 7 |
 | Market | same, installed entries are marked rather than hidden | `test_console.cpp`, "the market marks what is installed" |
 
@@ -146,8 +146,9 @@ Run on the clean copy `~/.cache/literouter-clean`:
 | `mcpp test -p core` | **17/17 suites**, `test_proxy` 1380 checks, 0 failed |
 | `mcpp test -p cli` | 1/1 suite, 73 checks, 0 failed |
 | `mcpp test -p desktop` | 1/1 suite, **560 checks**, 0 failed |
-| `ui_e2e.py` | PASS, 28 requests (auth, rename, cancel, mapping, log filter, plugin login cancel, market install, toggle, remove, settings save, dead gateway) |
+| `ui_e2e.py` | PASS, 31 requests in the recorded run (auth, full overview, rename, cancel, mapping, log filter, plugin login complete and cancel, market install, toggle, remove, settings save, dead gateway) |
 | `ui_crud.py` | PASS, 24 requests (relay and route create/update/delete, relay probe, cache clear, plugin reload and options) |
+| `ui_plugins.py` | PASS, 10 requests (plugin preset save, declared action, panel shortcut, model-map local preview) |
 | `ui_config.py` | PASS in four parts (config JSON draft/copy/save, file import/export, log polling/export, **local plugin directory install**) |
 | `tray_lifecycle.py` | **18/18** |
 | `check_config_docs.py` | passes (documented fields match the real binary field by field) |
@@ -228,4 +229,9 @@ the process.
    `StatusNotifierWatcher`. The GNOME-without-extension branch (no tray → closing
    the window exits) is covered; other desktop environments were not each tested.
 4. Parity with the old console is a page-by-page manual comparison plus unit
-   coverage, not an automated differential test.
+   coverage and real-window E2E for the highlighted operations (request bodies
+   are asserted); the E2E uses a mock gateway, temporary config and private
+   display, with no real credentials or upstream spend. It is not an automated
+   differential test. The overview screenshots used for parity come from
+   `ui_e2e.py`; `ui_config.py` screenshots cover only config, logs and local
+   plugin install.

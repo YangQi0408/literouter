@@ -54,8 +54,41 @@ CONFIG = {
     "validation": {"ok": True, "issues": []},
 }
 
-STATUS = {"version": "0.5.1", "total_requests": 12, "active_requests": 0,
-          "total_failure": 1, "latency_ms_avg": 84.5}
+# The overview is deliberately full: the old console's trend, relay health and
+# model table all come from this one document. A sparse mock cannot prove that
+# those panels render; it can only prove that the key prompt went away.
+STATUS = {"version": "0.5.1", "running": True, "uptime_sec": 3723,
+          "total_requests": 12, "total_success": 11, "total_failure": 1,
+          "active_requests": 0, "bytes_out": 204800,
+          "tokens_prompt": 1200, "tokens_completion": 300,
+          "latency_ms_avg": 84.5, "cost_usd": 0.0123,
+          "breakers_open": 1, "traffic_bucket_sec": 3600,
+          "cache_enabled": True, "cache_hits": 4, "cache_entries": 7,
+          "hourly": [
+              {"hour_unix": 1, "bucket_sec": 3600, "requests": 3, "successes": 3,
+               "failures": 0, "bytes_out": 4096, "cost_usd": 0.001},
+              {"hour_unix": 2, "bucket_sec": 3600, "requests": 5, "successes": 4,
+               "failures": 1, "bytes_out": 10240, "cost_usd": 0.002},
+              {"hour_unix": 3, "bucket_sec": 3600, "requests": 4, "successes": 4,
+               "failures": 0, "bytes_out": 8192, "cost_usd": 0.003},
+          ],
+          "model_stats": [
+              {"model": "gpt-4o", "requests": 8, "successes": 7, "failures": 1,
+               "tokens_prompt": 800, "tokens_completion": 200, "cost_usd": 0.01,
+               "latency_ms_avg": 62.0, "last_used_unix": 1},
+              {"model": "claude-sonnet-4", "requests": 4, "successes": 4, "failures": 0,
+               "tokens_prompt": 400, "tokens_completion": 100, "cost_usd": 0.0023,
+               "latency_ms_avg": 120.0, "last_used_unix": 2},
+          ],
+          "providers": [
+              {"provider": "primary", "requests": 7, "successes": 7,
+               "failures": 0, "latency_ms_avg": 41.0},
+              {"provider": "backup", "requests": 5, "successes": 4,
+               "failures": 1, "latency_ms_avg": 130.0},
+          ],
+          "provider_health": [
+              {"provider": "backup", "state": "open", "last_error": "upstream refused"},
+          ]}
 LOGS = {"seq": 3, "entries": [
     {"time": "10:00:01", "kind": "chat", "model": "gpt-4o", "provider": "primary",
      "status": "200", "level": "info", "message": "ok", "request_id": "r1",
@@ -471,6 +504,21 @@ def frame_value(display):
 STILL = 5.0
 
 
+def wait_frame_change(display, baseline, timeout=30.0):
+    """Wait until the picture differs from `baseline` by more than a caret.
+
+    `settle` only waits for a frame to become stable. On this software X11
+    path a click can be followed by several stable old frames before the new
+    page paints, so 'stable' alone took screenshots of the previous page.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if abs(frame_value(display) - baseline) > STILL:
+            return
+        time.sleep(0.3)
+    raise AssertionError("the window never left the previous frame")
+
+
 def settle(display, quiet=1.2, timeout=30.0):
     """Wait until the frame stops changing.
 
@@ -561,13 +609,29 @@ def main():
         time.sleep(0.2)
         if shots:
             screenshot(display, os.path.join(shots, "02-key-entered.png"))
+        before_connect = frame_value(display)
         x11.click(280, 255)          # Connect
         authed = mock.wait_for(lambda r: r["auth"] == f"Bearer {mock.key}",
                                what="authorized read")
         assert authed["path"] == "/__literouter/status", authed["path"]
+        wait_frame_change(display, before_connect)
+        settle(display)
+        # The window update reaches the compositor in two paints on this X11
+        # path: the first frame still showed the key prompt even though the
+        # authorized read had already arrived. Scroll down, back up, and only
+        # then capture each half, so neither PNG can be the pre-connect page.
+        lower_base = frame_value(display)
+        x11.mouse_wheel(500, 450, 34)
+        wait_frame_change(display, lower_base)
         settle(display)
         if shots:
-            screenshot(display, os.path.join(shots, "03-overview.png"))
+            screenshot(display, os.path.join(shots, "03b-overview-lower.png"))
+        top_base = frame_value(display)
+        x11.mouse_wheel(500, 450, 46, down=False)
+        wait_frame_change(display, top_base)
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "03-overview-full.png"))
 
         # 3. The provider page, its edit dialog, and a save that must not carry
         #    a secret. The dialog is opened by clicking, so this also proves the
@@ -580,7 +644,9 @@ def main():
         if shots:
             screenshot(display, os.path.join(shots, "04-providers.png"))
 
+        before_edit = frame_value(display)
         x11.click(742, 178)          # Edit on the first provider
+        wait_frame_change(display, before_edit)
         settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "05-edit-dialog.png"))
@@ -722,6 +788,28 @@ def main():
         assert json.loads(cancelled["body"])["id"] == "s1", cancelled["body"]
         settle(display)
 
+        # 8b. The native OAuth dialog is exercised all the way through: start,
+        # read the address on screen, paste the callback, and complete. This
+        # is the flow described in plugins.md — cancel alone is not enough.
+        started = press(x11, display, mock, 731, 164,
+                        lambda r: r["path"].endswith("/plugins/login/start"), "login start again")
+        assert json.loads(started["body"])["provider"] == "claude-code", started["body"]
+        settle(display)
+        x11.click(470, 399)          # the callback URL field in the login dialog
+        x11.type("http://127.0.0.1:1/cb?code=abc")
+        time.sleep(0.5)
+        if shots:
+            screenshot(display, os.path.join(shots, "13b-login-callback.png"))
+        completed = press(x11, display, mock, 269, 441,
+                          lambda r: r["path"].endswith("/plugins/login/complete"),
+                          "login complete")
+        assert json.loads(completed["body"])["id"] == "s1", completed["body"]
+        assert json.loads(completed["body"])["callback"].startswith("http://127.0.0.1:1/cb"), \
+            completed["body"]
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "13c-login-complete.png"))
+
         # 9. Installing from the market is one POST naming the entry.
         installed = press(x11, display, mock, 884, 334,
                           lambda r: r["path"].endswith("/plugins/market/install"),
@@ -806,9 +894,10 @@ def main():
         if shots:
             screenshot(display, os.path.join(shots, "17-gateway-down.png"))
 
-        print(f"PASS: auth prompt, key connect, provider rename, cancel, mapping apply, "
-              f"logs filter, plugin login cancel, market install, plugin toggle and remove, "
-              f"settings draft save, dead-gateway error ({len(mock.requests)} requests)")
+        print(f"PASS: auth prompt, key connect, full overview, provider rename, cancel, "
+              f"mapping apply, logs filter, plugin login complete and cancel, market install, "
+              f"plugin toggle and remove, settings draft save, dead-gateway error "
+              f"({len(mock.requests)} requests)")
     finally:
         window.terminate()
         try:

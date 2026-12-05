@@ -34,9 +34,9 @@
 
 | 旧界面 | 新界面 | 证据 |
 |---|---|---|
-| 请求总数、失败数、平均延迟 | 同左，来自 `GET /status` | `ui_e2e.py` 第 3 步截图 `03-overview.png` |
-| 流量趋势 | 同左，`hourly` 分桶与窗口标签 | `test_console.cpp`「the overview reads every panel the old console drew」；`desktop/src/app.cppm` 的 `TrafficPanel` |
-| 上游 / 缓存命中统计 | 同左，含熔断数、缓存命中与条目数、按中转站健康检查、按模型统计 | `test_console.cpp`「the overview reads every panel the old console drew」与「relay health and formatting agree with the old console」 |
+| 请求总数、失败数、平均延迟 | 同左，来自 `GET /status` | `ui_e2e.py` 连接后等待完整状态并滚动取证：`03-overview-full.png`、`03b-overview-lower.png` |
+| 流量趋势 | 同左，`hourly` 分桶与窗口标签 | `ui_e2e.py` 截图 `03-overview-full.png`（三根柱、12 请求、1 失败、窗口 3h）；`test_console.cpp`「the overview reads every panel the old console drew」 |
+| 上游 / 缓存命中统计 | 同左，含熔断数、缓存命中与条目数、按中转站健康检查、按模型统计 | `ui_e2e.py` 截图 `03b-overview-lower.png`（2 个中转站、2 个模型、缓存 4 命中/7 条目）；`test_console.cpp` 两组概览解析与格式单测 |
 
 ### 1.2 中转站
 
@@ -76,12 +76,12 @@
 |---|---|---|
 | 已装插件列表、启用开关 | 同左 | `ui_e2e.py` 开关后断言 PUT |
 | 卸载 | 同左 | `ui_e2e.py` |
-| 登录（OAuth）与**取消** | 同左，取消携带会话 id | `ui_e2e.py`：`login/cancel` body 中 `id == "s1"` |
+| 登录（OAuth）与**取消** | 同左，真实窗口里填回调地址并完成；取消携带会话 id | `ui_e2e.py`：`13-login-dialog.png`、`13b-login-callback.png`、`13c-login-complete.png`；断言 `login/start` → `login/cancel` → 再次 `login/start` → `login/complete`，body 含 `id == "s1"` 与回调 URL |
 | 插件选项（JSON） | 同左，格式非法时留在本地不发送 | `ui_crud.py` 步骤 8：POST body `{"id":"claude-code","options":{"model":"opus"}}` |
 | **本地安装** | 目录选择器（portal）选解包目录，桌面端读取 `.js`/`.mjs`/`.json` 后上传 | `ui_config.py`：私有 portal 返回 `plugin-src`，断言 `POST /__literouter/plugins/install` body 的 `files` 含 `literouter.json` 与 `index.mjs` 原文，且不含 `folder` 路径；截图 `07-install-chosen.png`、`08-installed.png` |
-| **插件预设** | 中转站页「从插件添加」，预设只填入编辑器，仍需显式保存 | `test_console.cpp`「plugin actions, panels and presets are read from what the gateway sends」；`desktop/src/app.cppm` 的 `presetProvider()` 调用 |
-| **插件动作与面板** | 插件行动作按钮与 `providers`/`routes`/`settings` 面板入口 | `test_console.cpp`「plugin actions, panels and presets…」与「a plugin action prints only the fields it declared」；`app.cppm` 的 `PluginActionRun`、`PluginPanelRows` |
-| **model-map 预览** | 选项对话框内本地预览精确/正则/捕获/链式映射 | `test_console.cpp`「the model-map preview mirrors the plugin's own rules」；`ui_e2e.py` 取消勾选后 Apply |
+| **插件预设** | 中转站页「从插件添加」，预设只填入编辑器，仍需显式保存 | `ui_plugins.py` 窗口点击 Demo relay 后保存，断言 PUT 中 `demo` 的 `base_url`/`protocol`/`models`，截图 `02-preset-dialog.png`、`03-preset-saved.png` |
+| **插件动作与面板** | 插件行动作按钮与 `providers`/`routes`/`settings` 面板入口 | `ui_plugins.py` 点击「检查健康」，断言 `POST /plugins/action` body 为 `{"id":"model-map","action":"health"}`；点击路由页面板后重新读取 `/plugins` 并打开同一选项对话框，截图 `05-plugin-action-result.png`、`07-panel-options.png` |
+| **model-map 预览** | 选项对话框内本地预览精确/正则/捕获/链式映射 | `ui_plugins.py` 在面板打开的选项草稿里输入 `gpt-4o` 并点预览，断言预览不产生任何写请求，截图 `08-model-map-preview.png`；`test_console.cpp` 规则单测 |
 | **重新加载插件目录** | 顶部「重新加载」按钮 → `POST /plugins/reload` | `ui_crud.py` 步骤 7 |
 | 插件市场 | 同左，已装项标记而非隐藏 | `test_console.cpp`「the market marks what is installed」 |
 
@@ -143,8 +143,9 @@ entry point that reproduces this launch」）。
 | `mcpp test -p core` | **17/17 套件**，`test_proxy` 1380 项检查，0 失败 |
 | `mcpp test -p cli` | 1/1 套件，73 项检查，0 失败 |
 | `mcpp test -p desktop` | 1/1 套件，**560 项检查**，0 失败 |
-| `ui_e2e.py` | PASS，28 个请求（鉴权、重命名、取消、映射、日志筛选、插件登录取消、市场安装、开关、卸载、设置保存、网关失联） |
+| `ui_e2e.py` | PASS，31 个请求（鉴权、满载概览、重命名、取消、映射、日志筛选、插件登录完成与取消、市场安装、开关、卸载、设置保存、网关失联） |
 | `ui_crud.py` | PASS，24 个请求（中转站与路由的增删改、探测中转站、清缓存、插件重载与选项） |
+| `ui_plugins.py` | PASS，10 个请求（插件预设保存、声明动作、面板快捷入口、model-map 本地预览） |
 | `ui_config.py` | PASS 四段（配置 JSON 草稿/复制/保存、文件导入导出、日志轮询与导出、**本地插件目录安装**） |
 | `tray_lifecycle.py` | **18/18** |
 | `check_config_docs.py` | 通过（文档字段与真实二进制输出逐字段一致） |
@@ -212,4 +213,4 @@ entry point that reproduces this launch」）。
    对话框未测。
 3. **托盘**只在实现了 `StatusNotifierWatcher` 的会话中验证。GNOME 无扩展时
    走「无托盘 → 关窗即退出」分支，已测；其他桌面环境未逐一验证。
-4. 旧 Web 控制台的**功能对等**是逐项人工对照 + 单测覆盖，不是自动化差异测试。
+4. 旧 Web 控制台的**功能对等**是逐项人工对照 + 单测覆盖 + 真实窗口 E2E（重点操作均断言请求体），不是自动化差异测试；E2E 使用模拟网关、临时配置和私有显示，不访问真实凭据或上游。概览对等的截图来自 `ui_e2e.py`；`ui_config.py` 的截图只覆盖配置、日志和本地插件安装。
