@@ -29,6 +29,14 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
+// _NSGetExecutablePath lives in libSystem, but the declaration is only visible
+// through this header. Without it clang treats the call as a missing member of
+// the global namespace rather than an implicit declaration.
+#include <mach-o/dyld.h>
+#include <cstdint>
+#endif
+
 namespace lrdesktop {
 
 enum class AutostartState {
