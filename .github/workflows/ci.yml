@@ -81,6 +81,20 @@ jobs:
       - name: Build cli
         run: mcpp build -p cli
 
+      # Temporary, and only until HuxerUI/HuxerUI#219 lands. windows-latest
+      # moved its MSVC STL from 14.51 to 14.52.37025, where a defaulted
+      # operator== on a 24-byte type sends std::ranges::find down
+      # _Find_vectorized, whose static_assert admits only 1/2/4/8-byte
+      # elements. HuxerUI 0.5.5 has that shape, so its own sources fail to
+      # compile before our code is even reached. The patch below is exactly
+      # the change in that pull request; drop this step once the pinned rev
+      # contains it.
+      - name: Patch HuxerUI for MSVC STL (Windows, temporary)
+        if: runner.os == 'Windows'
+        run: |
+          mcpp fetch -p desktop
+          python scripts/patch_huxerui_msvc.py
+
       # The desktop app links core, so it builds after it. Kept as its own step
       # so a failure in HuxerUI's graphics closure reads as that and not as a
       # failure of the product's own code.
