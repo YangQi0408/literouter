@@ -1,6 +1,6 @@
 # 插件
 
-`literouter plugin list` 显示钩子失败次数，并区分加载错误与禁用状态。计数属于当前加载实例，重新加载后归零。Web 控制台可点击「刷新状态」读取诊断信息，不重新加载插件。
+`literouter plugin list` 显示钩子失败次数，并区分加载错误与禁用状态。计数属于当前加载实例，重新加载后归零。桌面控制台可点击「刷新状态」读取诊断信息，不重新加载插件。
 
 `model-map` 参数编辑器支持对未保存规则「预览映射」，覆盖精确名称、正则、捕获替换、链式映射与环路（最多 16 步）。预览遵循市场固定版本；本地改写过的插件代码可能表现不同。预览在浏览器独立线程执行，限时一秒，不发送推理请求。
 
@@ -26,7 +26,7 @@ literouter plugin install model-map
 从仓库中的示例开始：要改写请求或响应，参考 [alias.middleware.js](../../examples/plugins/alias.middleware.js)；要接入非标准聊天 API，参考 [example-provider](../../examples/plugins/example-provider/)，其中 `literouter.json` 声明入口和中转站预设，`index.mjs` 实现模型列表、请求编码、响应解码和流式转换。上游已支持 literouter 内置协议时，日常自用直接配置中转站即可，不必为它另写一个协议插件。
 
 1. 在自己的仓库保存 `literouter.json`、JavaScript ES 模块、README 和许可证。README 写明所需版本、如何取得凭据、支持哪些接口、模型如何发现，以及哪些行为用真实服务验证过。用包内相对路径导入，不能依赖 Node.js 或 Bun API。
-2. 在 Web 控制台选 **插件 → 安装插件** 上传解压目录，或运行 `literouter plugin add ./my-provider --id my-provider`，再对使用同一份配置的运行中代理执行 `literouter plugin reload`。安装默认禁用，审查源码后启用；Provider 插件启用后到 **中转站 → 从插件添加** 选预设。
+2. 运行 `literouter plugin add ./my-provider --id my-provider`，再对使用同一份配置的运行中代理执行 `literouter plugin reload`。安装默认禁用，审查源码后启用；Provider 插件启用后到 **中转站 → 从插件添加** 选预设。
 3. 用本地模拟上游验证模型发现、普通响应、SSE 和错误处理，再按服务商支持的方式做真实测试。插件 `options` 是普通配置，不要放 API Key 或订阅令牌；普通 API Key 由 literouter 的中转站配置管理，OAuth 令牌由宿主托管。脚本不能直接访问凭据、网络或文件。
 4. 可以直接发布带版本号的源码包，其他用户解压后安装。希望进入「发现」页，可向 [literouter](https://github.com/YangQi0408/literouter) 提交 PR，附固定版本的源码、许可证、中文和英文说明及验证结果。当前市场随 literouter 构建发布，不会自动抓取用户仓库，也没有自助上架入口。
 
@@ -62,9 +62,9 @@ Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-c
 
 ## JavaScript 插件
 
-Linux、macOS 和 Windows 使用同一套 Magpie 风格的 ES 模块接口。QuickJS-ng 随程序构建，不需要额外安装 Node.js、Bun 或 QuickJS。Web 控制台和 CLI 都可安装 UTF-8 编码的本地 `.js` / `.mjs` 文件或插件目录。安装不会执行脚本，也不会覆盖同 ID 的插件，请审查源码后手动启用。
+Linux、macOS 和 Windows 使用同一套 Magpie 风格的 ES 模块接口。QuickJS-ng 随程序构建，不需要额外安装 Node.js、Bun 或 QuickJS。CLI 可安装 UTF-8 编码的本地 `.js` / `.mjs` 文件或插件目录。安装不会执行脚本，也不会覆盖同 ID 的插件，请审查源码后手动启用。
 
-在 Web 控制台选择 **插件 → 安装插件**，选取单个脚本或解压后的插件目录。安装后插件会立即出现在列表中，无需重新加载。只上传 JavaScript 和根目录的插件清单；每个文件最多 512 KiB，整个插件最多 128 个文件及 4 MiB。不支持直接安装压缩包、npm 包名或远程地址。
+运行 `literouter plugin add <路径>` 选取单个脚本或解压后的插件目录。安装后插件会立即出现在列表中，无需重新加载。只上传 JavaScript 和根目录的插件清单；每个文件最多 512 KiB，整个插件最多 128 个文件及 4 MiB。不支持直接安装压缩包、npm 包名或远程地址。
 
 ```bash
 literouter plugin add ./examples/plugins/alias.middleware.js
@@ -116,7 +116,7 @@ literouter plugin remove alias
 
 ### JavaScript Provider
 
-插件可在 `literouter.json` 的 `providers` 数组里声明一个或多个中转站预设。每项包含 `id`、`base_url`，以及可选的 `name`、`models`、`supports_stream`。预设不能声明密钥、请求头或覆盖协议名。启用插件后，到 Web 控制台的「中转站 → 从插件添加」选择预设，检查地址、填写凭据，再保存；启用插件本身不会自动添加中转站。
+插件可在 `literouter.json` 的 `providers` 数组里声明一个或多个中转站预设。每项包含 `id`、`base_url`，以及可选的 `name`、`models`、`supports_stream`。预设不能声明密钥、请求头或覆盖协议名。启用插件后，运行 `literouter provider add --from-plugin <插件 ID> --preset <预设 ID>` 选择预设，再检查地址、填写凭据并保存；启用插件本身不会自动添加中转站。
 
 也可以通过 CLI 添加。下面假设代理已用同一份配置启动，且 `127.0.0.1:9000` 上有符合 [示例](../../examples/plugins/example-provider/) 报文约定的服务：
 

@@ -3985,126 +3985,9 @@ void group14MultiProtocolIngress(StubRelay &relay_a, int port) {
 
 } // namespace
 
-void group15WebConsole(StubRelay &relay_a, literouter::ProxyServer &proxy) {
-    LR_GROUP("15. the built-in console and the admin API behind it");
+void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
+    LR_GROUP("15. the admin API and the secrets it must not ship");
     const int port = proxy.boundPort();
-
-    // The console is served by the proxy itself, so a headless machine needs no
-    // second process, no static-file daemon and no CORS configuration.
-    const Hit index = getPath(port, "/ui/");
-    LR_CHECK_EQ(index.status, 200);
-    LR_CHECK_MSG(index.body.find("literouter console") != std::string::npos,
-                 "the console shell is served");
-    LR_CHECK_MSG(index.content_type.starts_with("text/html"), "…as HTML");
-    LR_CHECK_MSG(index.body.find(R"(src="/ui/app.js")") != std::string::npos,
-                 "the console references its script under /ui/");
-    LR_CHECK_MSG(index.body.find(R"(href="/ui/app.css")") != std::string::npos,
-                 "the console references its stylesheet under /ui/");
-
-    const Hit script = getPath(port, "/ui/app.js");
-    LR_CHECK_EQ(script.status, 200);
-    LR_CHECK_MSG(script.body.find("/__literouter/status") != std::string::npos,
-                 "…and so is its script");
-    LR_CHECK_MSG(script.content_type.starts_with("text/javascript"), "…as JS");
-
-    const Hit missing = getPath(port, "/ui/does-not-exist.js");
-    LR_CHECK_EQ(missing.status, 404);
-
-    // What the binary serves must be the build in web/dist, byte for byte. The
-    // embedded copy is what a release actually ships — the directory is not
-    // installed beside it — so a stale `web/dist` that was never rebuilt is a
-    // console that silently differs from its own source, and nothing else in
-    // the suite compares the two. Skipped when the checkout has no `web/dist`
-    // (a build from a source tarball), and on the `$LITEROUTER_WEB_DIR` path,
-    // where the assets come from disk by construction.
-    {
-        const auto asset_matches = [&](const std::string &url, const std::filesystem::path &file) {
-            std::ifstream in{file, std::ios::binary};
-            if (!in) {
-                return true; // no dist to compare against
-            }
-            const std::string on_disk{std::istreambuf_iterator<char>{in},
-                                      std::istreambuf_iterator<char>{}};
-            const Hit hit = getPath(port, url);
-            if (hit.status != 200 || hit.body != on_disk) {
-                LR_NOTE(std::format("{} does not match {}", url, file.string()));
-                return false;
-            }
-            return true;
-        };
-        LR_CHECK_MSG(asset_matches("/ui/", "web/dist/index.html"),
-                     "the embedded index.html differs from web/dist");
-        LR_CHECK_MSG(asset_matches("/ui/app.css", "web/dist/app.css"),
-                     "the embedded app.css differs from web/dist");
-        LR_CHECK_MSG(asset_matches("/ui/app.js", "web/dist/app.js"),
-                     "the embedded app.js differs from web/dist");
-        LR_CHECK_MSG(asset_matches("/ui/favicon.svg", "web/dist/favicon.svg"),
-                     "the embedded favicon.svg differs from web/dist");
-    }
-
-    // The console shell is either embedded in the binary or read from
-    // $LITEROUTER_WEB_DIR, and the two builds must both answer without ever
-    // producing a 200 that carries no body. That empty 200 was the bug on the
-    // fallback path: the handler ignored serveWebAsset()'s false, so a build
-    // without the assets and without the variable served a blank page, which a
-    // browser reports as a broken script rather than as a missing directory.
-    //
-    // Both builds are covered by one check because the branch is a compile-time
-    // one. Embedded: the variable is irrelevant and both requests return the
-    // real shell. Fallback: unset is an actionable 500, and a variable pointing
-    // at the real web/dist serves the file on disk byte for byte.
-    {
-        const lr_test::EnvGuard webDirEnv{"LITEROUTER_WEB_DIR"};
-        webDirEnv.clear();
-        const Hit without = getPath(port, "/ui/");
-        const Hit withDist = getPath(port, "/ui/");
-
-        LR_CHECK_MSG(without.status == 200 || without.status == 500,
-                     "the console shell answered with an unexpected status");
-
-        if (without.status == 200) {
-            // Embedded build: the shell is in the binary, so it is served
-            // whether or not the variable is set.
-            LR_CHECK_MSG(!without.body.empty(), "a 200 console shell carried no body");
-            LR_CHECK_MSG(without.body.find("literouter console") != std::string::npos,
-                         "the embedded shell is not the console page");
-            LR_CHECK_EQ(withDist.status, 200);
-        } else {
-            // Fallback build with no variable: the failure has to be reported.
-            LR_CHECK_MSG(without.body.find("LITEROUTER_WEB_DIR") != std::string::npos,
-                         "the 500 does not name the variable that would fix it");
-            webDirEnv.assign("web/dist");
-            const Hit configured = getPath(port, "/ui/");
-            LR_CHECK_EQ(configured.status, 200);
-            LR_CHECK_MSG(!configured.body.empty(), "a configured web dir served no body");
-            std::ifstream onDisk{"web/dist/index.html", std::ios::binary};
-            LR_CHECK_MSG(static_cast<bool>(onDisk), "web/dist/index.html is missing");
-            if (onDisk) {
-                const std::string expected{std::istreambuf_iterator<char>{onDisk},
-                                           std::istreambuf_iterator<char>{}};
-                LR_CHECK_EQ(configured.body, expected);
-            }
-            // The script too, so the shell is not the only file that resolves.
-            const Hit scriptFromDisk = getPath(port, "/ui/app.js");
-            LR_CHECK_EQ(scriptFromDisk.status, 200);
-            LR_CHECK_MSG(scriptFromDisk.body.find("/__literouter/status") != std::string::npos,
-                         "app.js from $LITEROUTER_WEB_DIR is not the console script");
-        }
-    }
-
-    // `/` redirects rather than duplicating the page, so a bookmark on either
-    // spelling keeps working.
-    {
-        httplib::Client client{"127.0.0.1", port};
-        client.set_follow_location(false);
-        client.set_connection_timeout(2, 0);
-        client.set_read_timeout(5, 0);
-        auto result = client.Get("/");
-        LR_CHECK(result && result->status == 302);
-        if (result) {
-            LR_CHECK_EQ(result->get_header_value("Location"), "/ui/");
-        }
-    }
 
     // The config view never ships a literal secret; a `${VAR}` reference is not
     // a secret and passes through as written.
@@ -4168,7 +4051,7 @@ void group15WebConsole(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     LR_CHECK_EQ(relay_a.modelRequests() > 0, true); // the probe really left the process
     LR_CHECK_EQ(postJson(port, "/__literouter/probe", R"({"provider":"nope"})").status, 404);
 
-    // ── PUT /__literouter/config & server.web_ui ─────────────────────────────────
+    // ── PUT /__literouter/config ─────────────────────────────────────────────────
 
     // 1. Invalid payload / semantic failure -> 400 / 422, running config unchanged
     {
@@ -4232,28 +4115,6 @@ void group15WebConsole(StubRelay &relay_a, literouter::ProxyServer &proxy) {
         LR_CHECK_MSG(alpha_cleared, "alpha's key was explicitly cleared");
     }
 
-    // 4. server.web_ui = false disables /ui/ immediately without proxy restart
-    {
-        json no_web = doc.at("config");
-        no_web["server"]["web_ui"] = false;
-        const Hit put_no_web = putJson(port, "/__literouter/config", no_web.dump());
-        LR_CHECK_EQ(put_no_web.status, 200);
-
-        const Hit ui_off = getPath(port, "/ui/");
-        LR_CHECK_EQ(ui_off.status, 404);
-        LR_CHECK(ui_off.body.find("console_disabled") != std::string::npos);
-
-        const Hit root_off = getPath(port, "/");
-        LR_CHECK_EQ(root_off.status, 404);
-
-        // Turn web_ui back on
-        no_web["server"]["web_ui"] = true;
-        const Hit put_on = putJson(port, "/__literouter/config", no_web.dump());
-        LR_CHECK_EQ(put_on.status, 200);
-
-        const Hit ui_on = getPath(port, "/ui/");
-        LR_CHECK_EQ(ui_on.status, 200);
-    }
 }
 
 void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base) {
@@ -5640,7 +5501,7 @@ int main() {
         group11CommittedStreamError(relay_a, relay_b, proxy);
         group12HangingRelay(hanger, relay_b, proxy);
         group14MultiProtocolIngress(relay_a, proxy.boundPort());
-        group15WebConsole(relay_a, proxy);
+        group15AdminSurface(relay_a, proxy);
         group16TelemetryFile(relay_a, config);
         group17LatencyPercentile(relay_a, proxy);
         group18RetryAfter(relay_a, relay_b, proxy);

@@ -1,0 +1,780 @@
+"""Drive the native window against a mock gateway and assert the traffic it makes.
+
+This is the half a pure-function test cannot reach: which request the window
+sends when a person clicks, and whether a save carries what the gateway needs.
+The mock is the observation point — it records method, path, headers and body,
+so "renaming a relay keeps its key" is checked on the wire, not inferred.
+
+Everything is private: a random port, a temporary X display, and a mock that
+never leaves 127.0.0.1. No real gateway, no upstream, no credentials.
+
+    python3 tests/ui_e2e.py /path/to/literouter-desktop --shots /tmp/lr-shots
+
+Requires a display server (Xwayland is started when DISPLAY is unset) and
+libXtst for synthetic input.
+"""
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+# ── the mock gateway ────────────────────────────────────────────────────────
+
+CONFIG = {
+    "path": "/tmp/literouter-e2e/config.json",
+    "exists": True,
+    "config": {
+        "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
+                   "routing_policy": "priority", "max_attempts": 3, "log_bodies": False,
+                   "log_capacity": 200, "reload_on_change": False},
+        "providers": [
+            {
+                "id": "primary", "name": "Primary", "base_url": "https://relay.example/v1",
+                "api_key": "", "api_key_source": "literal", "enabled": True,
+                "priority": 10, "weight": 2,
+                "models": ["openai/gpt-4.1", "gpt-4o", "anthropic/claude_sonnet_4"],
+            },
+            {
+                "id": "backup", "name": "Backup", "base_url": "https://backup.example/v1",
+                "api_key": "${BACKUP_KEY}", "api_key_source": "env", "enabled": True,
+                "priority": 20, "weight": 1, "models": ["gpt-4o", "claude-sonnet-4"],
+            },
+        ],
+        "routes": [],
+    },
+    "validation": {"ok": True, "issues": []},
+}
+
+STATUS = {"version": "0.5.1", "total_requests": 12, "active_requests": 0,
+          "total_failure": 1, "latency_ms_avg": 84.5}
+LOGS = {"seq": 3, "entries": [
+    {"time": "10:00:01", "kind": "chat", "model": "gpt-4o", "provider": "primary",
+     "status": "200", "level": "info", "message": "ok", "request_id": "r1",
+     "cache_status": "hit", "latency_ms": 12.5, "prompt_tokens": 10, "completion_tokens": 5},
+    {"time": "10:00:02", "kind": "chat", "model": "claude-sonnet-4", "provider": "backup",
+     "status": "502", "level": "error", "message": "upstream refused", "failover": True},
+    {"time": "10:00:03", "kind": "system", "level": "warn", "message": "config reloaded"}]}
+PLUGINS = {"supported": True, "plugins": [
+    {"id": "claude-code", "enabled": True, "login": "oauth2_pkce", "login_status": "connected"}]}
+MARKET = {"entries": [
+    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "literouter",
+     "url": "https://example.invalid/claude-code"},
+    {"id": "model-map", "kind": "middleware", "version": "1.0.0", "source": "magpie-community",
+     "url": "https://example.invalid/model-map"}]}
+LOGIN = {"id": "s1", "url": "https://auth.example.invalid/authorize?x=1",
+         "redirect_uri": "http://127.0.0.1:1/cb", "status": "pending"}
+
+
+class Mock:
+    """A gateway that answers the admin API and records every request."""
+
+    def __init__(self):
+        self.requests = []
+        self.key = "test-key"
+        self.lock = threading.Lock()
+        self.saved = None
+
+    def handle(self, handler):
+        length = int(handler.headers.get("Content-Length") or 0)
+        body = handler.rfile.read(length) if length else b""
+        with self.lock:
+            self.requests.append({
+                "method": handler.command,
+                "path": handler.path,
+                "auth": handler.headers.get("Authorization", ""),
+                "body": body.decode("utf-8", "replace"),
+            })
+        auth = handler.headers.get("Authorization", "")
+        if handler.path.startswith("/__literouter/") and auth != f"Bearer {self.key}":
+            return self.reply(handler, 401, {"error": "unauthorized"})
+        if handler.command == "PUT" and handler.path == "/__literouter/config":
+            saved = json.loads(body)
+            with self.lock:
+                self.saved = saved
+                # The gateway persists what it is given, so the next GET has to
+                # answer with it. Without this the mock is a gateway that
+                # forgets, and "a rename survives the next save" would fail for
+                # a reason that has nothing to do with the window.
+                CONFIG["config"] = saved["config"]
+            return self.reply(handler, 200, {"ok": True, "saved": True})
+        if handler.path == "/__literouter/plugins/market/install":
+            return self.reply(handler, 201, PLUGINS)
+        if handler.path == "/__literouter/plugins/remove":
+            return self.reply(handler, 200, {"supported": True, "plugins": []})
+        if handler.path == "/__literouter/plugins/login/start":
+            return self.reply(handler, 200, LOGIN)
+        if handler.path == "/__literouter/plugins/login/cancel":
+            return self.reply(handler, 200, {"status": "signed_out"})
+        if handler.path == "/__literouter/plugins/login/complete":
+            return self.reply(handler, 200, {"status": "connected"})
+        if handler.command == "POST" and handler.path == "/__literouter/plugins":
+            return self.reply(handler, 200, PLUGINS)
+        page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
+                "/__literouter/logs?since=0&limit=80": LOGS,
+                "/__literouter/plugins": PLUGINS,
+                "/__literouter/plugins/market": MARKET}
+        if handler.path in page:
+            return self.reply(handler, 200, page[handler.path])
+        return self.reply(handler, 404, {"error": "not found"})
+
+    @staticmethod
+    def reply(handler, status, payload):
+        data = json.dumps(payload).encode()
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    def index_of(self, predicate):
+        """The position of the first matching request, or -1.
+
+        Used to start a `wait_for` after a save that already happened.
+        """
+        with self.lock:
+            for position, request in enumerate(self.requests):
+                if predicate(request):
+                    return position
+        return -1
+
+    def quiet(self, seconds=1.0, timeout=15.0):
+        """The number of requests once no new one has arrived for `seconds`.
+
+        A save triggers a refresh, so "nothing was written" cannot be asserted
+        from a count taken the instant a dialog is dismissed — the previous
+        action's own read may still be in flight.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self.lock:
+                count = len(self.requests)
+            time.sleep(seconds)
+            with self.lock:
+                if len(self.requests) == count:
+                    return count
+        raise AssertionError("requests never went quiet")
+
+    def wait_for(self, predicate, timeout=15.0, what="request", after=0):
+        """The first request past `after` that matches.
+
+        `after` matters when a test saves twice: without it, waiting for "a PUT"
+        returns the first one and every assertion is made against the wrong body.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self.lock:
+                for request in self.requests[after:]:
+                    if predicate(request):
+                        return request
+            time.sleep(0.05)
+        raise AssertionError(f"no {what} arrived; saw {[r['path'] for r in self.requests]}")
+
+
+# ── synthetic input ─────────────────────────────────────────────────────────
+
+class XWindowAttributes(ctypes.Structure):
+    """The Xlib structure, so `width`/`height` are read by name and not by a
+    guessed offset into a long array."""
+
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int),
+        ("width", ctypes.c_int), ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+        ("class", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong), ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int), ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int), ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long), ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long), ("override_redirect", ctypes.c_int),
+        ("screen", ctypes.c_void_p),
+    ]
+
+
+# display -> the app's own X window id, filled in by `X11.__init__`.
+_APP_WINDOWS = {}
+
+
+class X11:
+    """Click and type through XTest, in coordinates relative to the app window.
+
+    The window is located by name rather than assumed at 0,0: the operator's
+    session may place it anywhere, and a click that lands in a terminal is a
+    false pass waiting to happen.
+    """
+
+    def __init__(self, display, title="literouter"):
+        self.xlib = ctypes.CDLL("libX11.so.6")
+        self.xtst = ctypes.CDLL("libXtst.so.6")
+        self.xlib.XOpenDisplay.restype = ctypes.c_void_p
+        self.display = self.xlib.XOpenDisplay(display.encode())
+        if not self.display:
+            raise RuntimeError(f"cannot open display {display}")
+        self.xlib.XStringToKeysym.restype = ctypes.c_ulong
+        self.xlib.XKeysymToKeycode.restype = ctypes.c_ubyte
+        self.xlib.XFlush.argtypes = [ctypes.c_void_p]
+        self.xlib.XDefaultRootWindow.restype = ctypes.c_ulong
+        self.window, self.origin = self._find(title)
+        # The root is not the window: Xwayland scales the app into the space it
+        # reports, so a coordinate read off a screenshot has to be converted back
+        # before it means anything to XTest.
+        attributes = XWindowAttributes()
+        self.xlib.XGetWindowAttributes(self._display(), ctypes.c_ulong(self.window),
+                                       ctypes.byref(attributes))
+        self.size = (attributes.width, attributes.height)
+        # No window manager runs on this display, so no one else sets focus and
+        # key events would land on whatever the pointer happens to be over.
+        self.xlib.XSetInputFocus(self._display(), ctypes.c_ulong(self.window), 2, 0)
+        self.xlib.XFlush(self._display())
+        time.sleep(0.3)
+        # Remember the window for `screenshot`/`frame_mean`: on this private
+        # display the root window keeps the pixels it had when the app was
+        # mapped, so capturing the root returns a stale picture and every
+        # "did the screen change?" assertion reads the past.
+        _APP_WINDOWS[display] = self.window
+
+    def _display(self):
+        return ctypes.c_void_p(self.display)
+
+    def _find(self, title, timeout=15.0):
+        """The top-level window whose name is `title`, as (x, y) on the root."""
+        root = self.xlib.XDefaultRootWindow(self._display())
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            found = self._walk(root, title, 0)
+            if found:
+                return found
+            time.sleep(0.2)
+        raise AssertionError(f"no window titled {title!r} appeared")
+
+    def _walk(self, window, title, depth):
+        if depth > 4:
+            return None
+        name = ctypes.c_char_p()
+        if self.xlib.XFetchName(self._display(), ctypes.c_ulong(window),
+                                ctypes.byref(name)) and name.value:
+            if name.value.decode("utf-8", "replace") == title:
+                x, y = ctypes.c_int(0), ctypes.c_int(0)
+                child = ctypes.c_ulong()
+                self.xlib.XTranslateCoordinates(
+                    self._display(), ctypes.c_ulong(window),
+                    self.xlib.XDefaultRootWindow(self._display()),
+                    0, 0, ctypes.byref(x), ctypes.byref(y), ctypes.byref(child))
+                return (window, (x.value, y.value))
+        root_return, parent_return = ctypes.c_ulong(), ctypes.c_ulong()
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        count = ctypes.c_uint()
+        if not self.xlib.XQueryTree(self._display(), ctypes.c_ulong(window),
+                                    ctypes.byref(root_return), ctypes.byref(parent_return),
+                                    ctypes.byref(children), ctypes.byref(count)):
+            return None
+        try:
+            for index in range(count.value):
+                found = self._walk(children[index], title, depth + 1)
+                if found:
+                    return found
+        finally:
+            if children:
+                self.xlib.XFree(children)
+        return None
+
+    def move(self, x, y):
+        self.xtst.XTestFakeMotionEvent(self._display(), -1, self.origin[0] + int(x),
+                                       self.origin[1] + int(y), 0)
+        self.xlib.XFlush(self._display())
+
+    def click(self, x, y):
+        self.move(x, y)
+        time.sleep(0.15)
+        self.xtst.XTestFakeButtonEvent(self._display(), 1, True, 0)
+        self.xtst.XTestFakeButtonEvent(self._display(), 1, False, 0)
+        self.xlib.XFlush(self._display())
+        time.sleep(0.4)
+
+    def key(self, name):
+        keysym = self.xlib.XStringToKeysym(name.encode())
+        keycode = self.xlib.XKeysymToKeycode(self._display(), keysym)
+        self.xtst.XTestFakeKeyEvent(self._display(), keycode, True, 0)
+        self.xtst.XTestFakeKeyEvent(self._display(), keycode, False, 0)
+        self.xlib.XFlush(self._display())
+
+    def type(self, text):
+        """Type ASCII through the keyboard, one keysym per character.
+
+        An uppercase letter is a shifted lowercase keysym: `XStringToKeysym("R")`
+        returns the keysym `R`, but no keycode maps to it unshifted, so typing it
+        without Shift produces `r`. The shift is held around that one keystroke.
+        """
+        names = {" ": "space", "-": "minus", ".": "period", "_": "underscore",
+                 "/": "slash", ":": "colon", "@": "at", "!": "exclam"}
+        for character in text:
+            shifted = character.isupper()
+            keysym = names.get(character, character.lower() if shifted else character)
+            if shifted:
+                self._press("Shift_L", down=True)
+            self.key(keysym)
+            if shifted:
+                self._press("Shift_L", down=False)
+            # Each keystroke re-composes the field; typing faster than it can
+            # re-render drops characters.
+            time.sleep(0.28)
+        time.sleep(0.4)
+
+    def _press(self, name, down):
+        keysym = self.xlib.XStringToKeysym(name.encode())
+        keycode = self.xlib.XKeysymToKeycode(self._display(), keysym)
+        self.xtst.XTestFakeKeyEvent(self._display(), keycode, bool(down), 0)
+        self.xlib.XFlush(self._display())
+
+
+# Sidebar rows are clicked by coordinate: the navigation pane has no per-item
+# accessibility hooks on this toolkit. These offsets are measured against the
+# header block above it (title, address, role line), so adding a header line
+# shifts every row — check 03-overview.png before changing the layout.
+def navigate(x11, display, mock, y, path, attempts=3):
+    """Click a sidebar row until the page's own read is on the wire.
+
+    The previous step may have left a dialog up for a moment while its task
+    finishes, and a click that lands on that overlay is swallowed. Retrying the
+    click is what makes the step about the page rather than about timing.
+    """
+    start = len(mock.requests)
+    for _ in range(attempts):
+        x11.click(57, y)
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            if any(r["path"] == path for r in mock.requests[start:]):
+                settle(display)
+                return
+            time.sleep(0.1)
+    raise AssertionError(f"clicking the row at y={y} never opened {path}")
+
+
+def press(x11, display, mock, x, y, predicate, what, attempts=3):
+    """Click a button until the request it owns is on the wire.
+
+    A page that reloads after the previous action re-lays out its rows, so the
+    pixel that held "Remove" a moment ago may hold nothing now. Retrying is what
+    keeps the assertion about the button rather than about where it landed.
+    """
+    start = len(mock.requests)
+    for _ in range(attempts):
+        x11.click(x, y)
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            for request in list(mock.requests[start:]):
+                if predicate(request):
+                    settle(display)
+                    return request
+            time.sleep(0.1)
+        settle(display)
+    raise AssertionError(f"clicking ({x},{y}) never produced {what}; "
+                         f"saw {[r['path'] for r in mock.requests[start:]]}")
+
+
+def _target(display):
+    """The window to capture: the app's, or the root before it is known."""
+    window = _APP_WINDOWS.get(display)
+    return hex(window) if window else "root"
+
+
+def screenshot(display, path):
+    """Capture the app window on the private Xwayland.
+
+    Not `grim`: the private Xwayland renders into the operator's compositor as
+    one nested window, so a session screenshot shows the app scaled and clipped
+    inside it.
+
+    Not the X root either, even though it holds the app: nothing composites this
+    display, so the root keeps whatever it had when the window was mapped. Only
+    the window itself is redrawn, which is why this asks X11 for its id.
+    """
+    subprocess.run(["magick", "import", "-display", display, "-window", _target(display), path],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ── the run ─────────────────────────────────────────────────────────────────
+
+def frame_mean(display):
+    """The average pixel of the app window, as a cheap frame fingerprint."""
+    return f"{frame_value(display):.3f}"
+
+
+def frame_value(display):
+    """The same fingerprint as a number, so it can be compared with a tolerance."""
+    raw = subprocess.run(["magick", "import", "-display", display, "-window", _target(display),
+                          "png:-"], check=True, capture_output=True).stdout
+    out = subprocess.run(["magick", "-", "-format", "%[mean]", "info:"], input=raw,
+                         check=True, capture_output=True)
+    return float(out.stdout.decode().strip())
+
+
+# A text field draws a blinking caret. That repaint is a few pixels of a
+# 936x660 window, so it moves the frame mean by well under two units while a page
+# change moves it by hundreds. `settle` therefore compares with a tolerance:
+# without one, a focused field never looks still and every wait times out.
+# Measured on a dialog with a focused field: consecutive frames differ by 1.7.
+STILL = 5.0
+
+
+def settle(display, quiet=1.2, timeout=30.0):
+    """Wait until the frame stops changing.
+
+    The private Xwayland renders in software: a page with a few rows takes
+    seconds to paint, so a fixed sleep either clicks into "Loading..." or
+    doubles the run time. Waiting on the pixels is both faster and correct.
+    """
+    deadline = time.time() + timeout
+    last = frame_value(display)
+    stable_since = time.time()
+    while time.time() < deadline:
+        time.sleep(0.3)
+        current = frame_value(display)
+        if abs(current - last) > STILL:
+            last = current
+            stable_since = time.time()
+        elif time.time() - stable_since >= quiet:
+            return
+    raise AssertionError("the window never stopped repainting")
+
+
+def start_display():
+    """A private Xwayland, so the operator's session is untouched.
+
+    The application is then pinned to the X11 backend: a GTK4 window on the
+    session's own Wayland compositor is not an X11 window, so XTest cannot type
+    into it and XFetchName cannot find it. Xwayland itself still needs
+    WAYLAND_DISPLAY to reach the compositor it runs under.
+    """
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        raise RuntimeError("no Wayland session to host Xwayland; set DISPLAY and skip this test")
+    process = subprocess.Popen(["Xwayland", "-displayfd", "1", "-geometry", "1024x720"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    number = process.stdout.readline().strip()
+    if not number:
+        process.kill()
+        raise RuntimeError("Xwayland did not report a display")
+    time.sleep(0.8)
+    return process, f":{number}"
+
+
+def window_env(display):
+    """The application's environment: X11 only, on the private display."""
+    env = dict(os.environ)
+    env["DISPLAY"] = display
+    env["GDK_BACKEND"] = "x11"
+    env.pop("WAYLAND_DISPLAY", None)
+    return env
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument("--shots", default="")
+    args = parser.parse_args()
+    shots = args.shots
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+
+    mock = Mock()
+    server = HTTPServer(("127.0.0.1", 0), type("H", (BaseHTTPRequestHandler,), {
+        "do_GET": lambda self: mock.handle(self),
+        "do_PUT": lambda self: mock.handle(self),
+        "do_POST": lambda self: mock.handle(self),
+        "log_message": lambda self, *a: None,
+    }))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_port
+
+    display_process, display = start_display()
+    window = subprocess.Popen([args.binary, "--port", str(port)], env=window_env(display),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        # 1. An unauthenticated gateway is answered with a key prompt, not a
+        #    blank table, and the window asks for nothing else.
+        first = mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
+        assert first["auth"] == "", "the first read must carry no key"
+        time.sleep(1.5)
+        if shots:
+            screenshot(display, os.path.join(shots, "01-auth-required.png"))
+
+        # 2. Typing the key and pressing Connect re-reads with the key, and the
+        #    key is never sent anywhere else.
+        x11 = X11(display)
+        print(f"window at {x11.origin}")
+        x11.click(568, 219)          # the key field
+        x11.type(mock.key)
+        time.sleep(0.2)
+        if shots:
+            screenshot(display, os.path.join(shots, "02-key-entered.png"))
+        x11.click(280, 255)          # Connect
+        authed = mock.wait_for(lambda r: r["auth"] == f"Bearer {mock.key}",
+                               what="authorized read")
+        assert authed["path"] == "/__literouter/status", authed["path"]
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "03-overview.png"))
+
+        # 3. The provider page, its edit dialog, and a save that must not carry
+        #    a secret. The dialog is opened by clicking, so this also proves the
+        #    page rendered the rows it parsed.
+        x11.click(57, 185)           # Providers
+        providers = mock.wait_for(lambda r: r["path"] == "/__literouter/config",
+                                  what="provider read")
+        assert providers["auth"] == f"Bearer {mock.key}", "a read after connect carries the key"
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "04-providers.png"))
+
+        x11.click(742, 178)          # Edit on the first provider
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "05-edit-dialog.png"))
+        x11.click(78, 210)           # the name field
+        x11.key("End")               # clear from the end: a click may land mid-word
+        for _ in range(32):
+            x11.key("BackSpace")
+        x11.type("Renamed")
+        time.sleep(0.5)
+        if shots:
+            screenshot(display, os.path.join(shots, "06-name-typed.png"))
+        x11.click(148, 581)          # Save
+        saved = mock.wait_for(lambda r: r["method"] == "PUT", what="config save")
+
+        saved_index = mock.index_of(lambda r: r["method"] == "PUT")
+        body = json.loads(saved["body"])
+        assert "config" in body, body.keys()
+        providers_out = body["config"]["providers"]
+        assert len(providers_out) == 2, len(providers_out)
+        renamed, untouched = providers_out
+        assert renamed["id"] == "primary", "a rename must not change the id"
+        assert renamed["name"] == "Renamed", renamed["name"]
+        assert renamed["api_key"] == "", "a save must not invent a key"
+        assert "api_key_clear" not in renamed, "a rename must not clear the stored key"
+        assert untouched["api_key"] == "${BACKUP_KEY}", "an env reference stays verbatim"
+        assert untouched["id"] == "backup"
+        assert body["config"]["server"]["api_key"] == "", "the server key is untouched"
+        assert renamed["models"] == CONFIG["config"]["providers"][0]["models"], "models survive"
+        if shots:
+            screenshot(display, os.path.join(shots, "07-saved.png"))
+
+        # 4. Cancel writes nothing. The dialog is opened again and dismissed
+        #    the other way, so "Cancel" is proven by the absence of a request
+        #    rather than by the dialog disappearing.
+        # The save in step 3 refreshes the page, and a refresh is a read. What
+        # Cancel must not do is write, so the count that matters is the writes.
+        writes = lambda: [r for r in mock.requests if r["method"] != "GET"]
+        before = len(writes())
+        x11.click(742, 178)          # Edit
+        settle(display)
+        x11.click(75, 581)           # Cancel
+        settle(display)
+        time.sleep(0.5)
+        assert len(writes()) == before, \
+            f"cancel must not write: {[r['path'] for r in writes()[before:]]}"
+
+        # 5. The automatic mapping: preview, drop one proposal, apply. The
+        #    routes that reach the gateway must name the relay's own model id,
+        #    and the secrets must be exactly what the read returned.
+        x11.click(57, 233)           # Routes
+        mock.wait_for(lambda r: r["path"] == "/__literouter/config"
+                      and len(mock.requests) > before, what="route read")
+        settle(display)
+        x11.click(782, 110)          # Preview mapping
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "08-mapping-preview.png"))
+        x11.click(222, 316)          # uncheck gpt-4.1: one spelling, one target
+        time.sleep(0.4)
+        x11.click(313, 488)          # Apply
+        # Past the rename's save: the first PUT is step 3's, and matching it
+        # again would assert against the wrong body.
+        applied = mock.wait_for(lambda r: r["method"] == "PUT", what="mapping save",
+                                after=saved_index + 1)
+
+        mapped = json.loads(applied["body"])["config"]
+        routes = mapped["routes"]
+        assert [route["model"] for route in routes] == ["claude-sonnet-4", "gpt-4o"], routes
+        by_model = {route["model"]: route for route in routes}
+        assert by_model["claude-sonnet-4"]["targets"] == [
+            {"provider": "primary", "model": "anthropic/claude_sonnet_4"},
+            {"provider": "backup", "model": "claude-sonnet-4"},
+        ], by_model["claude-sonnet-4"]["targets"]
+        assert by_model["gpt-4o"]["targets"] == [
+            {"provider": "primary", "model": "gpt-4o"},
+            {"provider": "backup", "model": "gpt-4o"},
+        ], by_model["gpt-4o"]["targets"]
+        assert "gpt-4.1" not in by_model, "an unchecked proposal is not applied"
+        assert mapped["providers"][0]["api_key"] == "", "applying a mapping keeps the stored key"
+        assert "api_key_clear" not in mapped["providers"][0]
+        assert mapped["providers"][1]["api_key"] == "${BACKUP_KEY}"
+        assert mapped["providers"][0]["name"] == "Renamed", "the rename from step 3 survives"
+        if shots:
+            screenshot(display, os.path.join(shots, "09-mapping-applied.png"))
+
+        # 6. Logs: the page asks for a window of entries, and typing a query
+        #    filters what is on screen. A filter is a view concern, so the only
+        #    request it may make is the one that opened the page.
+        navigate(x11, display, mock, 281, "/__literouter/logs?since=0&limit=80")
+        before_typing = frame_mean(display)
+        writes_before = len(writes())
+        x11.click(400, 112)          # the search field
+        x11.type("gpt-4o")
+        time.sleep(0.6)
+        after_typing = frame_mean(display)
+        assert after_typing != before_typing, "typing a query must redraw the list"
+        assert len(writes()) == writes_before, \
+            f"filtering must not write: {[r['path'] for r in writes()[writes_before:]]}"
+        if shots:
+            screenshot(display, os.path.join(shots, "10-logs-filtered.png"))
+
+        # A chip narrows by outcome. Same rule: no request, but the picture moves.
+        before_chip = frame_mean(display)
+        x11.click(520, 154)          # 错误 / errors
+        time.sleep(0.8)
+        assert frame_mean(display) != before_chip, "an outcome chip must redraw the list"
+        if shots:
+            screenshot(display, os.path.join(shots, "11-logs-errors.png"))
+
+        # 7. Plugins: the installed list and the market are two reads, and the
+        #    market marks what is already installed instead of hiding it.
+        navigate(x11, display, mock, 329, "/__literouter/plugins")
+        mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
+                      what="market read")
+        settle(display)
+        # Opening the page reads the login state and nothing else. A login that
+        # started here would refresh a token the operator never asked for.
+        assert not [r for r in mock.requests if r["path"].endswith("/plugins/login/start")], \
+            "opening the plugin page must not start a login"
+        assert not [r for r in mock.requests if r["path"].endswith("/plugins/login/complete")], \
+            "opening the plugin page must not complete a login"
+        if shots:
+            screenshot(display, os.path.join(shots, "12-plugins.png"))
+
+        # 8. A login is started on request and cancelled on request. Neither
+        #    step may be reached by merely opening the page.
+        started = press(x11, display, mock, 731, 164,
+                        lambda r: r["path"].endswith("/plugins/login/start"), "login start")
+        assert started["method"] == "POST", started["method"]
+        # `/plugins/login/start` names the provider; only the later complete and
+        # cancel calls carry the session id the start answered with.
+        assert json.loads(started["body"])["provider"] == "claude-code", started["body"]
+        settle(display)
+        if shots:
+            screenshot(display, os.path.join(shots, "13-login-dialog.png"))
+
+        cancelled = press(x11, display, mock, 349, 445,
+                          lambda r: r["path"].endswith("/plugins/login/cancel"), "login cancel")
+        assert json.loads(cancelled["body"])["id"] == "s1", cancelled["body"]
+        settle(display)
+
+        # 9. Installing from the market is one POST naming the entry.
+        installed = press(x11, display, mock, 884, 334,
+                          lambda r: r["path"].endswith("/plugins/market/install"),
+                          "market install")
+        assert json.loads(installed["body"])["id"] == "model-map", installed["body"]
+
+        # 10. The enable switch writes {id, enabled} and nothing else, so it
+        #     cannot overwrite options this window does not edit.
+        toggled = press(x11, display, mock, 630, 164,
+                        lambda r: r["method"] == "POST"
+                        and r["path"] == "/__literouter/plugins", "plugin toggle")
+        toggle_body = json.loads(toggled["body"])
+        assert set(toggle_body) == {"id", "enabled"}, toggle_body
+        assert toggle_body["id"] == "claude-code", toggle_body
+        assert toggle_body["enabled"] is False, "a switch that was on must send off"
+
+        # 11. Removing is its own request, and it is not a config write.
+        removed = press(x11, display, mock, 884, 164,
+                        lambda r: r["path"].endswith("/plugins/remove"), "plugin remove")
+        assert json.loads(removed["body"])["id"] == "claude-code", removed["body"]
+
+        # 12. Settings are edited as a draft and written by one save. Typing
+        #     alone must not reach the gateway, and the document that is written
+        #     keeps every secret reference exactly as it was read.
+        navigate(x11, display, mock, 377, "/__literouter/config")
+        if shots:
+            screenshot(display, os.path.join(shots, "14-settings.png"))
+
+        # A switch has no partial state to type into, so it saves at once and
+        # proves the write path end to end: the document that reaches the
+        # gateway keeps the secrets it was read with and only the flag moved.
+        switch_index = len(mock.requests)
+        x11.click(247, 296)          # the "reload on config change" switch
+        toggled = mock.wait_for(lambda r: r["method"] == "PUT", what="settings save",
+                                after=switch_index)
+        document = json.loads(toggled["body"])["config"]
+        assert document["server"]["reload_on_change"] is True, \
+            document["server"]["reload_on_change"]
+        assert document["server"]["api_key"] == "", "the admin key is never invented"
+        assert "api_key_clear" not in document["server"], "saving must not clear the key"
+        assert document["providers"][1]["api_key"] == "${BACKUP_KEY}", \
+            "an env reference survives a settings save"
+        assert document["routes"] == mapped["routes"], "saving settings keeps the routes"
+        if shots:
+            screenshot(display, os.path.join(shots, "15-settings-saved.png"))
+
+        # A text row accumulates a draft instead: typing marks the page as
+        # unsaved, and Discard drops it without a request. The exact characters
+        # that land are not the point — the badge and the absent write are.
+        writes_before_draft = len(writes())
+        draft_before = frame_mean(display)
+        x11.click(500, 205)          # the port field
+        time.sleep(0.4)
+        x11.type("9")
+        time.sleep(0.8)
+        assert frame_mean(display) != draft_before, "typing a setting must mark it unsaved"
+        if shots:
+            screenshot(display, os.path.join(shots, "16-settings-draft.png"))
+        x11.click(814, 621)          # 放弃 / discard
+        settle(display)
+        time.sleep(0.4)
+        assert len(writes()) == writes_before_draft, \
+            f"discard must not write: {[r['path'] for r in writes()[writes_before_draft:]]}"
+
+        # 13. The window is still alive: closing it is the operator's decision,
+        #    and nothing here restarts or stops a gateway.
+        assert window.poll() is None, f"window exited: {window.returncode}"
+
+        # 14. A gateway that stops answering is reported, not silently blank.
+        server.shutdown()
+        time.sleep(0.5)
+        before_error = frame_mean(display)
+        x11.click(884, 38)           # 刷新 / refresh
+        # The error state is painted after the request fails, and a software
+        # Xwayland takes seconds to repaint. A fixed sleep raced it: the frame
+        # had changed by 3.0s and not by 2.0s. Wait for the change, bounded.
+        deadline = time.time() + 20.0
+        while time.time() < deadline and frame_mean(display) == before_error:
+            time.sleep(0.3)
+        assert frame_mean(display) != before_error, "a dead gateway must change the page"
+        assert window.poll() is None, "an unreachable gateway must not close the window"
+        if shots:
+            screenshot(display, os.path.join(shots, "17-gateway-down.png"))
+
+        print(f"PASS: auth prompt, key connect, provider rename, cancel, mapping apply, "
+              f"logs filter, plugin login cancel, market install, plugin toggle and remove, "
+              f"settings draft save, dead-gateway error ({len(mock.requests)} requests)")
+    finally:
+        window.terminate()
+        try:
+            window.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            window.kill()
+        server.shutdown()
+        if display_process:
+            display_process.kill()
+
+
+if __name__ == "__main__":
+    main()

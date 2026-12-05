@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Stage relocatable Linux programs and the tray's complete runtime closure.
+"""Stage relocatable Linux programs and the desktop app's complete runtime closure.
 
 Only copies/mutates newly staged files. Never patches a build or installed binary.
-The CLI uses system glibc; the tray's launcher selects one matching private
-loader/runtime pair and its shared closure. Missing dependencies fail packaging.
+The CLI uses system glibc; the desktop app's launcher selects one matching
+private loader/runtime pair and its shared closure. Missing dependencies fail
+packaging. The gateway itself lives inside the desktop process, so this closure
+is also what the gateway needs when it is started from the GUI.
 """
 import argparse
 import hashlib
@@ -24,7 +26,7 @@ def run(*arguments):
 def closure(binary: Path):
     text = run('ldd', str(binary))
     if 'not found' in text:
-        raise RuntimeError('unresolved tray dependency:\n' + text)
+        raise RuntimeError('unresolved desktop dependency:\n' + text)
     result = {}
     for line in text.splitlines():
         match = re.match(r'\s*(\S+) => (/\S+) \(', line)
@@ -39,7 +41,7 @@ def closure(binary: Path):
     result[interpreter.name] = interpreter
     libc = result.get('libc.so.6')
     if libc is None or not interpreter.is_relative_to(libc.parent.parent):
-        raise RuntimeError('tray loader and libc are not from the same runtime payload')
+        raise RuntimeError('desktop loader and libc are not from the same runtime payload')
     return result
 
 
@@ -60,15 +62,15 @@ def reject_private_paths(checked: str, output: Path):
             raise RuntimeError('staged program still reaches build-private paths:\n' + checked)
 
 
-def stage(cli: Path, tray: Path, output: Path):
+def stage(cli: Path, desktop: Path, output: Path):
     output.mkdir(parents=True, exist_ok=True)
-    if (output / 'literouter').exists() or (output / 'literouter-tray').exists():
+    if (output / 'literouter').exists() or (output / 'literouter-desktop').exists():
         raise RuntimeError('refusing to replace an already staged program')
-    libraries = closure(tray)
-    runtime = output / 'lib/tray'
+    libraries = closure(desktop)
+    runtime = output / 'lib/desktop'
     runtime.mkdir(parents=True)
     provenance = []
-    # The tray's GLib closure can require newer glibc than a user's system.
+    # The desktop app's GLib closure can require newer glibc than a user's system.
     # Stage the matching loader/libc pair, not just a loader paired with another
     # libc. The CLI deliberately remains a plain system-glibc executable.
     for name, source in libraries.items():
@@ -88,7 +90,7 @@ def stage(cli: Path, tray: Path, output: Path):
             if '/' in dependency:
                 raise RuntimeError(f'{name} has an absolute DT_NEEDED: {dependency}')
     for source, name, rpath in [(cli, 'literouter', '$ORIGIN'),
-                                (tray, 'lib/tray/literouter-tray.bin', '$ORIGIN')]:
+                                (desktop, 'lib/desktop/literouter-desktop.bin', '$ORIGIN')]:
         target = output / name
         shutil.copy2(source, target)
         target.chmod(0o755)
@@ -102,13 +104,13 @@ def stage(cli: Path, tray: Path, output: Path):
         if 'not found' in checked:
             raise RuntimeError('staged program is missing libraries:\n' + checked)
         reject_private_paths(checked, output)
-    launcher = output / 'literouter-tray'
+    launcher = output / 'literouter-desktop'
     launcher.write_text('''#!/bin/sh
 set -eu
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-runtime="$app_dir/lib/tray"
+runtime="$app_dir/lib/desktop"
 exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
-  --argv0 "$app_dir/literouter-tray" "$runtime/literouter-tray.bin" "$@"
+  --argv0 "$app_dir/literouter-desktop" "$runtime/literouter-desktop.bin" "$@"
 ''')
     launcher.chmod(0o755)
     # --list alone does not perform every relocation. Execute the actual entry
@@ -118,16 +120,16 @@ exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
     root = Path(__file__).resolve().parents[1]
     assets = output / 'assets'
     assets.mkdir(exist_ok=True)
-    for name in ['literouter-tray.png', 'literouter-tray.ico']:
-        shutil.copy2(root / 'tray/assets' / name, assets / name)
+    for name in ['literouter.png', 'literouter.ico']:
+        shutil.copy2(root / 'desktop/assets' / name, assets / name)
     (output / 'RUNTIME-LIBRARIES.json').write_text(json.dumps(provenance, indent=2) + '\n')
-    print(f'Staged Linux CLI + tray and {len(libraries)} shared runtime libraries at {output}')
+    print(f'Staged Linux CLI + desktop and {len(libraries)} shared runtime libraries at {output}')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli', type=Path, required=True)
-    parser.add_argument('--tray', type=Path, required=True)
+    parser.add_argument('--desktop', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
-    stage(args.cli.resolve(), args.tray.resolve(), args.output.resolve())
+    stage(args.cli.resolve(), args.desktop.resolve(), args.output.resolve())

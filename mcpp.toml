@@ -1,23 +1,26 @@
 # literouter — one local AI endpoint that fans out to every relay you configured.
 #
 # Virtual workspace: the root produces no artifact. Three members:
-#   core/  literouter.core  — config, routing, proxy engine (library)
-#   cli/   literouter.cli   — the `literouter` command (binary)
-#   tray/  literouter.tray  — the desktop app: tray icon, embedded gateway
+#   core/     literouter.core     — config, routing, proxy engine (library)
+#   cli/      literouter.cli      — the `literouter` command (binary, headless)
+#   desktop/  literouter.desktop  — the GUI: tray icon, embedded gateway, console
 #
 # `mcpp build` at the root builds all three; `mcpp test` runs every member's
-# tests; `mcpp run -p cli -- serve` drives the headless front end.
+# tests; `mcpp run -p cli -- serve` drives the headless front end on a machine
+# with no display at all.
 #
-# `tray` is a member rather than a standalone project because it links
+# The split matters for what each artifact depends on. `core` and `cli` link
+# nothing graphical — httplib, OpenSSL, CLI11, a JSON library — so a server can
+# run the gateway with no toolkit installed. Only `desktop` pulls HuxerUI's
+# graphics closure (GLFW, OpenGL, freetype, libpng, glib/gio). `mcpp build -p
+# core -p cli` therefore builds the headless pair alone.
+#
+# `desktop` is a member rather than a standalone project because it links
 # literouter.core to run the gateway in its own process — and core's manifest
 # uses `workspace = true` for its dependency pins, which mcpp only resolves for
-# packages inside the workspace that declares them. The cost is that a
-# workspace build now pulls eui-neo's graphics closure (GLFW, OpenGL, freetype,
-# libpng, glib/gio); the benefit is that the tray has no platform-specific
-# process management at all, which is what makes it one implementation instead
-# of three.
+# packages inside the workspace that declares them.
 [workspace]
-members = ["core", "cli", "tray"]
+members = ["core", "cli", "desktop"]
 
 # clang + libc++ is the toolchain mcpp builds the `std` PCM for; clangd consumes
 # that at target/<triple>/<hash>/pcm.cache/std.pcm, so the editor and the build

@@ -55,19 +55,17 @@ class ReleaseTools(unittest.TestCase):
     def test_runner_staging_is_not_a_private_runtime_dependency(self):
         helper = module('stage_linux_release')
         stage = Path('/home/runner/work/project/staging/package')
-        helper.reject_private_paths('libc.so => ' + stage.as_posix() + '/lib/tray/libc.so (0x0)', stage)
+        helper.reject_private_paths('libc.so => ' + stage.as_posix() + '/lib/desktop/libc.so (0x0)', stage)
         with self.assertRaises(RuntimeError):
             helper.reject_private_paths('libc.so => /home/runner/.mcpp/registry/libc.so (0x0)', stage)
 
     def test_license_manifest_covers_runtime_and_vendored_notices(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            vendor = root / 'home/registry/data/xpkgs/compat-x-eui-neo/0.6.0/eui-neo-0.6.0'
+            vendor = root / 'home/registry/data/xpkgs/compat-x-huxerui/0.5.5/huxerui-0.5.5'
             vendor.mkdir(parents=True)
             (vendor / 'LICENSE').write_text('fixture upstream notice')
             (vendor / 'private-config.json').write_text('not a license; never distribute')
-            (vendor / '3rd').mkdir()
-            (vendor / '3rd/stb_image.h').write_text('fixture header with its own license')
             sources = root / 'runtime.tar'
             with tarfile.open(sources, 'w') as archive:
                 text = b'fixture runtime license'
@@ -81,15 +79,16 @@ class ReleaseTools(unittest.TestCase):
             files = {path.relative_to(output).as_posix() for path in output.rglob('*')
                      if path.is_file() and path.name != 'LICENSE-MANIFEST.json'}
             self.assertEqual({entry['path'] for entry in manifest}, files)
-            self.assertEqual(len(manifest), 4)
+            self.assertEqual(len(manifest), 3)
             for entry in manifest:
                 self.assertEqual(entry['sha256'], hashlib.sha256((output / entry['path']).read_bytes()).hexdigest())
             self.assertFalse(any('private-config' in name for name in files))
 
-    def test_program_selection_does_not_pick_tray_or_tests(self):
+    def test_program_selection_does_not_pick_the_gui_or_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in ['platform/hash/bin/cli/literouter', 'platform/hash/bin/tray/literouter-tray',
+            for relative in ['platform/hash/bin/cli/literouter',
+                             'platform/hash/bin/desktop/literouter-desktop',
                              'platform/hash/bin/test_literouter']:
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,8 +99,8 @@ class ReleaseTools(unittest.TestCase):
     def test_icon_is_deterministic(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'icon.ico'
-            module('make_tray_icon').make_icon(ROOT / 'tray/assets/literouter-tray.png', output)
-            self.assertEqual(output.read_bytes(), (ROOT / 'tray/assets/literouter-tray.ico').read_bytes())
+            module('make_tray_icon').make_icon(ROOT / 'desktop/assets/literouter.png', output)
+            self.assertEqual(output.read_bytes(), (ROOT / 'desktop/assets/literouter.ico').read_bytes())
             self.assertEqual(struct.unpack_from('<HHH', output.read_bytes()), (0, 1, 1))
 
     def test_macos_bundle_has_numeric_version_resources_and_notices(self):
@@ -122,7 +121,7 @@ class ReleaseTools(unittest.TestCase):
             self.assertEqual(info['CFBundleVersion'], '0.5.0')
             self.assertEqual(info['LSMinimumSystemVersion'], '14.0')
             self.assertTrue(info['LSUIElement'])
-            self.assertTrue((app / 'MacOS/assets/literouter-tray.png').is_file())
+            self.assertTrue((app / 'MacOS/assets/literouter.png').is_file())
             for name in ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md']:
                 self.assertTrue((app / 'Resources' / name).is_file())
 

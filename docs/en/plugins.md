@@ -1,6 +1,6 @@
 # Plugins
 
-`literouter plugin list` shows hook failure counts and distinguishes load errors from disabled plugins. These counters describe the currently loaded instance and reset on reload. In the web console, use **Refresh status** to fetch current diagnostics without reloading plugins.
+`literouter plugin list` shows hook failure counts and distinguishes load errors from disabled plugins. These counters describe the currently loaded instance and reset on reload. In the desktop console, use **Refresh status** to fetch current diagnostics without reloading plugins.
 
 The `model-map` options editor supports **Preview mapping** for unsaved rules, including exact names, regular expressions, captures, chains and cycles (up to 16 steps). It follows the pinned marketplace version; locally modified plugin code may behave differently. Preview runs locally in a worker with a one-second limit and sends no inference request.
 
@@ -26,7 +26,7 @@ Both commands use the running proxy's catalog; point the CLI at the same configu
 Start with [alias.middleware.js](../../examples/plugins/alias.middleware.js) for request and response hooks, or [example-provider](../../examples/plugins/example-provider/) for a nonstandard chat API. The provider example declares its entry point and relay preset in `literouter.json`; `index.mjs` implements model listing, request encoding, response decoding, and streaming. For personal use, an upstream that already speaks a built-in protocol can be configured as a relay without writing a protocol plugin.
 
 1. Keep `literouter.json`, JavaScript ES modules, a README, and a license in your repository. Document the required literouter version, how to obtain credentials, supported endpoints, how models are discovered, and what was tested against the live service. Use relative package imports, not Node.js or Bun APIs.
-2. Upload the unpacked directory in **Plugins → Install plugin**, or run `literouter plugin add ./my-provider --id my-provider` and then `literouter plugin reload` against a running proxy with the same config. Installs are disabled by default. Review the source before enabling it, then open **Providers → Add from plugin** to select a provider preset.
+2. Run `literouter plugin add ./my-provider --id my-provider` and then `literouter plugin reload` against a running proxy with the same config. Installs are disabled by default. Review the source before enabling it, then run `literouter provider add --from-plugin <plugin-id> --preset <preset-id>` to select a provider preset.
 3. Test model discovery, buffered replies, SSE, and failures with a local mock upstream, then test the live service using a supported interface. Options are plain configuration, not a place for API keys or subscription tokens. Literouter manages ordinary API keys in the relay config and OAuth credentials in the host. Scripts cannot directly access credentials, the network, or files.
 4. Publish a versioned source package for others to unpack and install. To request inclusion in Discover, open a PR in [literouter](https://github.com/YangQi0408/literouter) with pinned source, a license, descriptions in English and Chinese, and verification results. The catalog currently ships with literouter builds. It does not crawl users' repositories or offer self-service publishing.
 
@@ -64,7 +64,7 @@ Subscription tokens live only in literouter's process memory. Restarting require
 
 Linux, macOS, and Windows use the same Magpie-style ES module API and bundle QuickJS-ng; no additional Node.js, Bun, or QuickJS installation is needed. Both the Web console and CLI accept local UTF-8 `.js`/`.mjs` files and package directories. Installation does not run scripts or overwrite existing plugin IDs. Review the source before enabling a plugin.
 
-In the Web console, choose **Plugins → Install plugin** and select a script or an unpacked plugin directory. The installed plugin appears in the list immediately, disabled. Only JavaScript files and root plugin manifests are uploaded. Limits are 512 KiB per file, 128 files, and 4 MiB total. Archives, npm package names, and remote URLs are not accepted.
+Run `literouter plugin add <path>` to install a script or an unpacked plugin directory. The installed plugin appears in the list immediately, disabled. Only JavaScript files and root plugin manifests are uploaded. Limits are 512 KiB per file, 128 files, and 4 MiB total. Archives, npm package names, and remote URLs are not accepted.
 
 ```bash
 literouter plugin add ./examples/plugins/alias.middleware.js
@@ -116,7 +116,7 @@ Plugins can declare a `ui` object in `literouter.json`. For example:
 
 ### JavaScript providers
 
-A plugin can declare one or more presets in the `providers` array in `literouter.json`. Each has an `id` and `base_url`, with optional `name`, `models`, and `supports_stream`. Presets cannot set keys, headers, or the protocol name. After enabling the plugin, choose **Providers → Add from plugin**, review the endpoint, supply credentials, and save. Enabling a plugin does not create any providers by itself.
+A plugin can declare one or more presets in the `providers` array in `literouter.json`. Each has an `id` and `base_url`, with optional `name`, `models`, and `supports_stream`. Presets cannot set keys, headers, or the protocol name. After enabling the plugin, run `literouter provider add --from-plugin <plugin-id> --preset <preset-id>`, review the endpoint, supply credentials, and save. Enabling a plugin does not create any providers by itself.
 
 With the proxy running on the same config and a server implementing the [example protocol](../../examples/plugins/example-provider/) at `127.0.0.1:9000`, the CLI equivalent is:
 

@@ -24,7 +24,6 @@ This document covers client endpoints, upstream protocols, conversion and matchi
   - [Same-Protocol Fast Path](#same-protocol-fast-path)
   - [Cross-Protocol Bidirectional Translation](#cross-protocol-bidirectional-translation)
 - [Admin API (`/__literouter`)](#admin-api-__literouter)
-- [Built-in Web Console](#built-in-web-console)
 
 ---
 
@@ -116,7 +115,7 @@ These endpoints require an **`openai` provider** that implements the requested e
 
 Media requests share authentication, routing policy, failover, circuit breakers, request logs, and usage counters with text requests. Non-streaming responses are buffered before commitment. Speech and explicit streaming requests use the response-header gate: connection failures, `429`, and retryable `5xx` may switch providers before a response is committed. After successful headers are committed, a truncated upstream audio/SSE response terminates the client connection, records a failure, and never switches providers. Binary response bytes and the upstream `Content-Type` are preserved; gateway-generated errors remain OpenAI-style JSON. A retry after an ambiguous transport failure may repeat an upstream operation or charge, so use `max_attempts: 1` when replay is unacceptable.
 
-Usage reflects token counts actually reported in JSON/SSE. Audio duration charges and image-per-item charges are not estimated by the token price fields. Binary uploads and media responses are omitted from body logs; multipart logs retain only model/stream and part metadata (names, filenames, MIME types, byte counts). The web console's log filters include audio and image.
+Usage reflects token counts actually reported in JSON/SSE. Audio duration charges and image-per-item charges are not estimated by the token price fields. Binary uploads and media responses are omitted from body logs; multipart logs retain only model/stream and part metadata (names, filenames, MIME types, byte counts). The desktop console's log filters include audio and image.
 
 ```bash
 curl http://127.0.0.1:8787/v1/audio/transcriptions \
@@ -272,7 +271,7 @@ Key features supported across transformations:
 
 Administrative endpoints are prefixed with `/__literouter`. If `server.api_key` is set, Bearer authorization is required.
 
-Neither the admin API nor the web console sends CORS headers; only the client-facing endpoints keep `Access-Control-Allow-Origin: *`. The request log can hold prompts, and letting any page read it cross-origin would hand those prompts out. Every admin response carries `Cache-Control: no-store`. Management writes reject foreign/null Origins and `Sec-Fetch-Site: cross-site` with 403 even without an API key; same-origin console requests and CLI clients without an Origin continue to work. A configured administrator key that resolves to empty fails validation and never admits unauthenticated requests, even with `serve --force`.
+Neither the admin API nor the desktop console sends CORS headers; only the client-facing endpoints keep `Access-Control-Allow-Origin: *`. The request log can hold prompts, and letting any page read it cross-origin would hand those prompts out. Every admin response carries `Cache-Control: no-store`. Management writes reject foreign/null Origins and `Sec-Fetch-Site: cross-site` with 403 even without an API key; same-origin console requests and CLI clients without an Origin continue to work. A configured administrator key that resolves to empty fails validation and never admits unauthenticated requests, even with `serve --force`.
 
 ### 1. Snapshot Status
 
@@ -364,11 +363,11 @@ Neither the admin API nor the web console sends CORS headers; only the client-fa
 }
 ```
 
-  `config_path` is the config file in use (empty when the server runs in memory only); `config_writable` reports whether the server can write the config back to that file — `false` on a read-only deployment (a systemd unit that mounts the config directory read-only, for instance), which is what lets the web console grey out Save and explain why instead of failing on click.
+  `config_path` is the config file in use (empty when the server runs in memory only); `config_writable` reports whether the server can write the config back to that file — `false` on a read-only deployment (a systemd unit that mounts the config directory read-only, for instance), which is what lets the desktop console grey out Save and explain why instead of failing on click.
 
   `hourly` holds the last 24 **hour buckets** (`hour_unix` is the start of the hour, on the UTC hour), oldest first: it is what the console's trend chart draws, and it is restored from the telemetry file on restart so the shape of the day does not vanish with the process. The array is empty until there has been traffic.
 
-  `providers` holds cumulative stats (since the last `POST /__literouter/reset-stats` or the restored telemetry file) — `latency_ms_p95` being the nearest-rank p95 over the last 64 attempts, always a sample the relay really served, and 0 when the window is empty — and `health` the breaker state, whose `state` is one of `unknown` / `healthy` / `degraded` / `open`. `uptime_sec` is computed per request, which is what lets the web console tick the uptime once a second; it is formatted as `1h 2m 5s` and always keeps the seconds (`humanUptime`), while plain durations — a breaker's remaining cooldown, for instance — still use the minute-rounding `humanDuration`.
+  `providers` holds cumulative stats (since the last `POST /__literouter/reset-stats` or the restored telemetry file) — `latency_ms_p95` being the nearest-rank p95 over the last 64 attempts, always a sample the relay really served, and 0 when the window is empty — and `health` the breaker state, whose `state` is one of `unknown` / `healthy` / `degraded` / `open`. `uptime_sec` is computed per request, which is what lets the desktop console tick the uptime once a second; it is formatted as `1h 2m 5s` and always keeps the seconds (`humanUptime`), while plain durations — a breaker's remaining cooldown, for instance — still use the minute-rounding `humanDuration`.
 
   `model_stats` groups usage by the logical model requested by the client and retains up to the 512 most recently used models. Request and outcome counts increment once per client request; tokens and estimated cost include every upstream attempt, including usage incurred during failover. Cost uses the relay prices configured at the time of each attempt. These stats are persisted with telemetry and cleared by `POST /__literouter/reset-stats`.
 
@@ -491,20 +490,3 @@ Login-capable plugins may include `login_status`: `signed_out`, `pending`, `conn
 - `POST /__literouter/plugins/action` accepts `{ "id": "plugin-id", "action": "action-id" }` to invoke a declared management action for an enabled OAuth plugin. Success returns `{ "values": {…} }` with only declared numeric or boolean fields. Unknown actions return 404, unavailable credentials return 409, and upstream failures return 502. It follows the same authentication and loopback rules as login and does not accept a destination, method, or body override.
 
 ---
-
-## Built-in Web Console
-
-While `literouter serve` runs, the same port carries a modern web console built with **React + Vite + Tailwind + shadcn/ui**, with no external CDN dependencies, ideal for headless servers and container deployments.
-
-| Path | Purpose |
-|---|---|
-| `GET /` | 302 to `/ui/` (when console is enabled) |
-| `GET /ui/` | the console single-page application entry (`index.html`) |
-| `GET /ui/app.js`, `/ui/app.css`, `/ui/favicon.svg` | frontend build artifacts |
-| `GET /favicon.ico` | 302 to `/ui/favicon.svg` |
-
-- **Toggle Control**: Controlled by `server.web_ui` (boolean, defaults to `true`). Can also be overridden at launch via CLI flags `serve --web-ui` or `serve --no-web-ui`. When disabled, navigating to `/ui/` returns 404 (error code `console_disabled`). Changes via reload or PUT take effect immediately without restarting the process.
-- **Auth**: The shell holds no data, so it loads without a key. Console data requires `server.api_key`. The first authenticated visit opens a key prompt and the key stays in that browser's localStorage.
-- **Packaging**: Frontend build artifacts (under `web/dist/`) are compiled into the binary with C++23 `#embed`, so a server needs nothing but `literouter`. Where `#embed` is unavailable (an ISO-strict GCC, for instance), set `LITEROUTER_WEB_DIR` to a directory holding the same four files (e.g. `web/dist`).
-- **Capabilities**: Live metric tiles (requests, success rate, token rates), relay health matrix with one-click probing, route candidate ordering and editing, full visual configuration editing and safe round-trip persistence, copy-ready Continue / Cursor snippets, incremental request log streaming (filter by level, kind, or keyword, pause/clear), dark/light theme toggle, and English/Chinese i18n.
-- **Security**: Management data is same-origin and stored dedicated credentials are redacted. Model traffic and its necessary upstream auth headers still go to the user-selected provider; this is not a claim that every key stays off the network.

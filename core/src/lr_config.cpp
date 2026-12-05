@@ -572,16 +572,6 @@ ValidationReport validate(const AppConfig &config) {
                  std::format("`{}` is reachable off this machine but no server.api_key is set",
                              config.server.host));
     }
-    if (config.server.web_ui && config.server.api_key.empty() &&
-        config.server.host != "127.0.0.1" && config.server.host != "localhost" &&
-        config.server.host != "::1") {
-        // Not an error: the operator may be behind a firewall they control. But
-        // the console can read the request log, so reaching it must be a choice.
-        addIssue(report, ValidationIssue::Level::Warning, "server.web_ui",
-                 std::format("the web console is served on `{}` with no server.api_key; "
-                             "anyone who can reach the port can read the request log",
-                             config.server.host));
-    }
     if (config.server.traffic_bucket_sec < 60) {
         addIssue(report, ValidationIssue::Level::Warning, "server.traffic_bucket_sec",
                  std::format("a {}s bucket is finer than the trend chart can label; "

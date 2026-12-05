@@ -21,7 +21,7 @@ def main():
         config = root / 'fresh' / 'config.json'
         env = os.environ.copy() | {'LITEROUTER_CONFIG': str(config),
             'LITEROUTER_STATE_DIR': str(root / 'state'), 'LITEROUTER_LANG': 'en'}
-        for key in ['LITEROUTER_WEB_DIR', 'LITEROUTER_PROXY', 'HTTPS_PROXY', 'https_proxy',
+        for key in ['LITEROUTER_PROXY', 'HTTPS_PROXY', 'https_proxy',
                     'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy']:
             env.pop(key, None)
 

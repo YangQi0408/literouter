@@ -20,10 +20,6 @@ struct ServeOptions {
     int port = -1;
     std::string tlsCertFile;
     std::string tlsKeyFile;
-    // Neither flag given keeps server.web_ui from the file, so a one-off run
-    // never silently overrides what the operator wrote down.
-    bool webUiOn = false;
-    bool webUiOff = false;
     // Same for server.persist_telemetry: --no-persist is the one that matters,
     // a one-off run that must leave nothing on disk.
     bool persistOn = false;
@@ -50,12 +46,6 @@ void runServe(Context &ctx, const ServeOptions &opts) {
     literouter::ConfigStore &store = *storeOpt;
 
     literouter::AppConfig config = store.config();
-    if (opts.webUiOn) {
-        config.server.web_ui = true;
-    }
-    if (opts.webUiOff) {
-        config.server.web_ui = false;
-    }
     if (opts.persistOn) {
         config.server.persist_telemetry = true;
     }
@@ -177,12 +167,6 @@ void register_serve(CLI::App &root, Context &ctx) {
         std::string(literouter::i18n::tr("PEM certificate chain absolute path for HTTPS")));
     sub->add_option("--tls-key", opts->tlsKeyFile,
         std::string(literouter::i18n::tr("Unencrypted PEM private key absolute path for HTTPS")));
-    CLI::Option *no_web_ui =
-        sub->add_flag("--no-web-ui", opts->webUiOff,
-                      lrcli::tr("Do not serve the built-in console at /ui for this run only"));
-    sub->add_flag("--web-ui", opts->webUiOn,
-                  lrcli::tr("Serve the built-in console at /ui for this run only"))
-        ->excludes(no_web_ui);
     CLI::Option *no_persist =
         sub->add_flag("--no-persist", opts->persistOff,
                       lrcli::tr("Do not persist counters and the request log for this run only"));

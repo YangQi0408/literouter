@@ -30,19 +30,22 @@ literouter/
 ├── cli/                        # 命令行前端：literouter 可执行文件 (CLI11)
 │   ├── src/                    # cli_main.cpp 及各类 cli_cmd_*.cpp
 │   └── tests/                  # CLI 侧的纯函数单测（同 core/tests 的形态）
-├── tray/                       # 桌面托盘应用，显式目标 src/main.cpp（已有合法入口）
-└── web/                        # 内置 Web 控制台（React 19 + TypeScript + Vite + Tailwind + shadcn/ui）
-    ├── src/                    # 前端源码（views/, components/, store.tsx 等）
-    │   └── lib/*.test.ts       # 纯函数单测（vitest），与源码同目录
-    ├── dist/                   # 构建产物（index.html / app.css / app.js / favicon.svg）
-    └── package.json            # 前端依赖配置
+└── desktop/                    # 桌面应用（HuxerUI 原生窗口 + 托盘 + 进程内网关）
+    ├── src/app.cppm            # 传输层：HTTP 客户端、页面状态、托盘与窗口生命周期
+    ├── src/console.cppm        # 各页面与对话框的 UI 组合
+    ├── src/console_logic.hpp   # 纯逻辑（可无显示测试）：模型、草稿、筛选、参数解析
+    ├── src/autostart.hpp       # 用户级登录自启入口（只写用户目录，从不自注册）
+    ├── src/main.cpp            # 唯一入口：configureDesktop → RunApplication
+    └── tests/                  # test_console.cpp + 真实窗口/托盘 E2E 脚本
 ```
+
+> ⚠️ 产品**只有一个 GUI**：`desktop`。旧 React 控制台（`web/`）与 eui-neo 托盘（`tray/`）已在功能对齐后删除，`/ui/` 路由与 `server.web_ui` 字段一并移除。不要重新引入浏览器界面或第二套托盘实现。
 
 `core` 的实现单元分工：
 
 | 单元 | 职责 |
 |---|---|
-| `lr_proxy.cpp` | 监听与路由注册、入站协议识别、响应头闸门、遥测环形缓冲、Admin API、内置 Web 控制台 |
+| `lr_proxy.cpp` | 监听与路由注册、入站协议识别、响应头闸门、遥测环形缓冲、Admin API |
 | `lr_protocol.cpp` | 四种协议的请求/响应双向转换与 `StreamProtocolAdapter` |
 | `lr_router.cpp` | `candidatesFor()` 候选链推导与熔断器状态机（纯决策层，不持有 socket） |
 | `lr_upstream.cpp` | 单次 `upstreamPost()` / `probeProvider()`、上游连接池（每线程每中转站一条，缓冲与流式共用），不含路由逻辑 |
@@ -90,7 +93,7 @@ literouter/
 ### 规则 2：CLI 严禁创建 `src/main.cpp`
 - 在 `cli` 的 `mcpp.toml` 中，已显式声明了 `[targets.*]` 目标文件（即 `cli_main.cpp`）。
 - **千万不要在该目录下创建或重命名出 `src/main.cpp`**！`mcpp` 构建系统会自动推断 `src/main.cpp` 为另一个隐式二进制目标，从而引发符号重复和构建崩溃。
-- `tray/src/main.cpp` 是 tray 清单显式声明的既有合法入口，不属于此禁令；不要误删。
+- `desktop/src/main.cpp` 是 desktop 清单显式声明的既有合法入口（`[targets.literouter-desktop] main = "src/main.cpp"`），不属于此禁令；不要误删。它同时是**唯一**的翻译单元入口，`desktop` 的其它逻辑必须留在 `console_logic.hpp` 这类头文件里——新增 `.cpp` 需要额外的链接配置。
 
 ### 规则 3：头文件包含与模块导入顺序
 - 在所有消费 `literouter.core` 的编译单元中，必须遵循固定顺序：
@@ -120,9 +123,9 @@ literouter/
 ### 规则 8：用户可见字符串必须补齐对应字典
 - 本项目存在**两套彼此独立**的 i18n 实现，共三份字典：
   1. **CLI**：使用 C++ 侧的 `literouter::i18n::tr()`，中文字典是 `core/src/lr_i18n.cpp` 的 `kZhTranslations`（英文即源码里的原文，无需单独字典）；
-  2. **Web 控制台**：完全独立的 `web/src/lib/i18n.tsx`，内含 `en` / `zh` 两个 map，两边都要补。
+  2. **桌面控制台**：`desktop/src/console_logic.hpp` 里的 `Label{en, zh}` 成对出现，由 `tr(Label, bool use_chinese)` 取值，两边都要写。
 - **缺失翻译会静默回退英文原文**（`lr_i18n.cpp` 中 `tr()` 直接 `return text;`），既不报错也不构建失败，只会在界面上露出一句英文。
-- 因此新增任何用户可见字符串，都必须同步补上对应字典条目；改动 Web 文案时 `en` 与 `zh` 两个 map 都要补。
+- 因此新增任何用户可见字符串，都必须同步补上对应字典条目；改动桌面文案时 `Label` 的 `en` 与 `zh` 两个字段都要填。`desktop/tests/test_console.cpp` 有一组「每个可见标签都有中文列」的守护测试。
 
 ---
 
@@ -169,17 +172,19 @@ mcpp test -p cli
 
 `cli/tests/` 的用例只覆盖**不需要服务端**的部分——表格与 `KeyValue` 渲染、ANSI 剥离、东亚宽度计算、`baseUrlOf` / `describeApiKey` / `tr()` 这类纯函数。断言宏复用 `core/tests/lr_test_check.h`（`cli/mcpp.toml` 的 `include_dirs` 把 `../core/tests` 加了进来），不另存一份。
 
-Web 控制台的纯函数另有一套 vitest 单测（`web/src/lib/*.test.ts`，与源码同目录）：
+`desktop/tests/` 分两层：
 
 ```bash
-# 运行（秒级）
-npm --prefix web test
+# 纯逻辑单测（无显示，秒级）
+mcpp test -p desktop
 
-# 开发时监听
-npm --prefix web run test:watch
+# 真实窗口 + 托盘生命周期（需要 X 显示；脚本自己起私有 Xwayland 与私有 D-Bus）
+DISPLAY=:0 python3 desktop/tests/tray_lifecycle.py <literouter-desktop 路径>
+DISPLAY=:1 python3 desktop/tests/ui_e2e.py <literouter-desktop 路径> --shots /tmp/lr-shots
 ```
 
-它们覆盖的是"两份实现必须一致"的地方——`format.ts` 的用例表与 `core/tests/test_util.cpp` 逐值对齐，`diff.ts` / `draft.ts` 覆盖草稿保留与未保存计数这两处曾经出错的逻辑。**改动这些文件（或 `store.tsx` 的状态流转）后必须跑一遍**；`npm run build` 的 `tsc --noEmit` 也会顺带对测试文件做类型检查。
+`tray_lifecycle.py` 断言的是打包后才暴露的那类问题：`--port 0` 记录内核分配的真实端口、托盘注册、`--quiet` 隐藏启动、激活图标显示窗口、**关窗只隐藏且网关继续服务**、托盘退出停网关并删 pid 文件、无托盘会话关窗即退出。
+`ui_e2e.py` 用一个模拟管理 API 驱动真实窗口，逐页验证概览/中转站/路由/日志/插件/设置与配置回写。两者都只用临时配置、独立端口和模拟上游。
 
 ### 3.3 运行 CLI
 ```bash
@@ -219,7 +224,6 @@ mcpp run -p cli -- replay --file request.json --show
 | `LITEROUTER_CONFIG` | 指向临时配置文件，**避免污染真实 `~/.config/literouter/config.json`**，测试套件正是靠它隔离 |
 | `LITEROUTER_STATE_DIR` | 指向状态目录（`server.persist_telemetry` 开启时其中的 `telemetry-<port>.json` 保存计数器与请求日志，`literouter-<port>.pid` 记录当前监听者） |
 | `LITEROUTER_CA_BUNDLE` | 指定上游 HTTPS 校验用的 CA 包；上游报"证书被拒"时先查这个 |
-| `LITEROUTER_WEB_DIR` | `#embed` 不可用时（如 ISO 严格模式的 GCC）从该目录按请求读取 Web 产物 |
 | `LITEROUTER_LANG` | 强制 CLI 语言，验证 i18n 时用（见规则 8） |
 
 ### 3.6 编辑器：clangd 必须用 mcpp 自带的那一份
@@ -290,7 +294,7 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 
 ### 任务 A：在 Core 中新增配置字段
 
-一个配置字段要真正可用，扇面横跨 core 与两个前端。只改 core 的话字段能存能读，但 CLI、Web 两处界面都看不到它——这是最容易漏的一类改动。以最近新增的 `server.web_ui` 为参照，完整清单如下：
+一个配置字段要真正可用，扇面横跨 core、CLI 与桌面控制台。只改 core 的话字段能存能读，但两处界面都看不到它——这是最容易漏的一类改动。完整清单如下：
 
 **Core（必做）**
 1. `core/src/literouter_core.cppm`：在 `ServerConfig` / `ProviderConfig` / `RouteConfig` 中添加**带默认值**的字段，并补一行注释说明它的取值含义；
@@ -300,11 +304,10 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 
 **前端（凡是用户需要看见或修改的字段，都要做）**
 
-5. `web/src/lib/api.ts`：补 TypeScript 类型定义；
-6. `web/src/views/Settings.tsx`（或对应视图）：加控件；
-7. `web/src/store.tsx`：若涉及前端状态流转；
-8. `web/src/lib/i18n.tsx`：`en` 与 `zh` **两个 map 都要补**文案；
-9. `cli/src/cli_cmd_serve.cpp`：若该字段需要命令行开关覆盖。
+5. `desktop/src/console_logic.hpp`：在 `PageData` / `Setting` 里带上该字段，并在 `settingsFrom()` 的 `settings` 列表里加一行（`Setting{key,label,group,kind,value,minimum,maximum,choices,hint}`，`kind` 决定控件是开关、分段还是文本框），`label` 与 `hint` 用 `Label{en, zh}` 双语；
+6. `desktop/src/console.cppm`：若该字段需要独立控件或影响页面布局；
+7. `cli/src/cli_cmd_serve.cpp`：若该字段需要命令行开关覆盖；
+8. `docs/{zh,en}/configuration.md`：样例 JSON 与字段表都要补——`scripts/check_config_docs.py` 会逐字段比对，漏写 CI 直接红。
 
 **若字段影响服务端行为**
 
@@ -327,22 +330,24 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 5. 在 `cli/src/cli_main.cpp` 中调用注册函数；
 6. 运行 `mcpp run -p cli -- <name> --help` 验证命令注册与选项解析。
 
-### 任务 C：修改内置 Web 控制台
-1. 前端基于 **React 19 + TypeScript + Vite + Tailwind CSS v4 + shadcn/ui** 开发，源码位于 `web/src/`，固定产物输出至 `web/dist/`（`index.html`、`app.css`、`app.js`、`favicon.svg`）；
-2. 构建产物通过 `#embed` 在**编译期**嵌进 `core`（见 `core/src/lr_proxy.cpp` 顶部），因此修改前端代码后必须先运行 `npm --prefix web run build` 重新生成 `web/dist/`，再构建 C++ 模块（`mcpp build -p cli`）。**`web/dist/` 构建产物必须与 `web/src/` 源码同步提交**，以便无 Node.js 环境的用户直接编译；
-3. **禁止引入任何外部资源或 CDN**（无外链字体/外部脚本/远程图标），控制台需在断网内网环境下可用；组件库直接导入本地源码（如 `@radix-ui/react-*` 单包、`lucide-react` 本地图标）；
-4. 数据只来自同源的管理 API（`/__literouter/*`）与 `/v1/models`：**不要把明文密钥送进浏览器**。配置视图依赖 `GET /__literouter/config` 的脱敏规则，全量回写配置通过 `PUT /__literouter/config`（空密钥保留服务端原值，`api_key_clear: true` 清空）；新增管理端点时同步更新 `docs/{zh,en}/protocols-api.md`；
-5. 控制台外壳可免密钥加载，但所有数据接口仍受 `server.api_key` 保护；不要给 `/__literouter/*` 或 `/ui/*` 添加 CORS 头（请求日志含提示词）；
-6. 在 `core/tests/test_proxy.cpp` 的 15 号分组补充断言（页面可取、未知资源 404、脱敏、CORS 边界、按 id 探测、PUT 配置回写、`web_ui` 开关），并运行 `mcpp test -p core`。
+### 任务 C：修改桌面控制台（`desktop/`）
+1. 界面基于 **HuxerUI**（`import huxerui;`）开发。`src/app.cppm` 是传输层与页面状态，`src/console.cppm` 是 UI 组合，纯逻辑一律放 `src/console_logic.hpp` 以便无显示测试；
+2. **一个进程**同时持有网关（`literouter::ProxyServer`）、窗口和托盘图标。不要拆成两个进程：那样每个平台都要自己写 `posix_spawn`/`CreateProcessW`、`kill`/`GenerateConsoleCtrlEvent`、`waitpid`/`WaitForSingleObject`；
+3. 数据只来自本机管理 API（`/__literouter/*`）与 `/v1/models`，走 HuxerUI 自带 HTTP 客户端（GLib TLS + 系统 CA）。**明文密钥只在进程内存里**，不落盘、不进日志。配置视图依赖 `GET /__literouter/config` 的脱敏规则，全量回写通过 `PUT /__literouter/config`（空密钥保留服务端原值，`api_key_clear: true` 清空）；新增管理端点时同步更新 `docs/{zh,en}/protocols-api.md`；
+4. 不要给 `/__literouter/*` 添加 CORS 头（请求日志含提示词）；
+5. 改完跑 `mcpp test -p desktop` 与 `desktop/tests/ui_e2e.py`；涉及窗口/托盘生命周期的改动还要跑 `desktop/tests/tray_lifecycle.py`。
 
-**两条硬约定（都是踩过的坑）**
+**几条硬约定（都是踩过的坑）**
 
-- 服务端写入器**对处于默认值的字段不写**（`headers` / `protocol` / `price_*` / `note` 等），前端因此会拿到 `undefined`；曾出现 `Object.entries(undefined)` 抛异常 → React 卸载整棵树 → 页面白屏。约定是：`web/src/lib/api.ts` 的类型**刻意不加可选标记**，由 `web/src/lib/normalize.ts` 在 API 边界把被省略的字段补回默认值。**新增任何可能被省略的字段时，必须同时更新 `normalize.ts` 的 `*_DEFAULTS` 与 `web/src/lib/api.test.ts`**，并在编辑器里用 `?? []` / `?? {}` 防御。
-- 页面区已包**错误边界**（`web/src/components/ErrorBoundary.tsx`）：渲染异常会显示信息而不是整页空白，新页面沿用这个包裹。
+- **服务端写入器对处于默认值的字段不写**（`headers` / `protocol` / `price_*` / `note` 等），界面因此会读到缺失键。`console_logic.hpp` 的读取函数一律用 `value("key", fallback)` 或 `?? []` / `?? {}` 防御，不要假设键存在。
+- **组合函数里的参数必须拥有自己的 `std::string`**。曾用 `std::string_view` 接临时串，界面渲染时读到的已经是释放后的内存。
+- **这套工具链的 X11 路径上 `OnSubmitted` 到不了**，所以任何「按回车提交」的输入都不可靠：文本框一律走草稿 + 显式保存按钮（`SettingDrafts` / `saveDrafts`），开关与分段按钮则即时保存。
+- **关窗不等于停网关**：`WindowHandle::OnCloseRequest` 在有托盘时返回 `true` 并隐藏窗口；没有托盘时必须返回 `false`，否则会留下一个既无窗口又无图标的进程。
+- `PUT` 的请求体不要重复包一层 `config`：`putBody()` 已经做过提升。
 
-**用真实浏览器验证 Web**
+**用真实窗口验证桌面界面**
 
-排查白屏这类渲染问题时，直接驱动 DOM 比坐标点击可靠。机器上有 `google-chrome-stable`，**不要动用户自己的 Chrome**，另起一个独立 profile 的无头实例：
+排查渲染问题时直接驱动 X11 比截图猜坐标可靠。脚本自己起私有 Xwayland，**不要动用户自己的桌面会话**：
 
 ```bash
 nohup google-chrome-stable --headless=new --remote-debugging-port=9222 \
@@ -350,14 +355,9 @@ nohup google-chrome-stable --headless=new --remote-debugging-port=9222 \
   --disable-gpu about:blank &
 ```
 
-然后用 `browser-use` skill（`~/.agents/skills/browser-use/`）的 `js()` 操作：
+`desktop/tests/ui_e2e.py` 已经封装好了这件事：`start_display()` 起私有 Xwayland，`X11(display).click/type/key` 用 `libX11`/`libXtst` 派发真实事件，`screenshot`/`frame_mean` 抓**应用窗口**（不是根窗口——无合成器的私有 Xwayland 上根窗口会留着过期像素，这是曾经误判"界面没变"的原因），`Mock()` 提供模拟管理 API，`navigate()`/`press()` 对点击做最多 3 次重试。
 
-```python
-js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('中转站')).click()")
-print(js("JSON.stringify({rows: document.querySelectorAll('tbody tr').length})"))
-```
-
-React 会处理 `element.click()` 派发的真实事件，不需要模拟坐标。⚠️ 改完前端要先 `npm --prefix web run build` **再** `mcpp build -p cli`——`web/dist` 是在**编译期** `#embed` 进 core 的，只重建前端不会生效。
+新增页面或改动控件坐标时，扩展这个脚本而不是另写一个。⚠️ `desktop` 的产物是**编译期**生成的（HuxerUI rules 转换源码），改完源码必须 `mcpp build -p desktop` 才会生效。
 
 ### 任务 E：新增或修改一种上游协议
 
@@ -378,11 +378,11 @@ React 会处理 `element.click()` 派发的真实事件，不需要模拟坐标�
 
 `.github/workflows/ci.yml` 在 Linux / macOS / Windows 三平台跑同一套流程。本地自查时优先覆盖以下几处——它们是最常见的 CI 失败原因：
 
-1. **`web/dist` 同步检查**：Linux 任务会执行 `git diff --exit-code -- web/dist`。改了 `web/src/` 却没重新构建并提交 `web/dist/`，CI 直接失败（对应任务 C 第 2 条）。
+1. **桌面成员构建**：`mcpp build -p desktop` 是独立一步。它链接 `core`，也拉 HuxerUI 的图形闭包，冷缓存下最慢；失败时先看是图形依赖还是自身代码。
 2. **CLI 冒烟**：`--version` → `config init --force` → `config validate` 三连。注意 `--force` 会覆写配置文件，所以本地跑之前先设好 `LITEROUTER_CONFIG`。
 3. **配置文档校验**：仅 Linux，`scripts/check_config_docs.py` 会把 `docs/{zh,en}/configuration.md` 的样例 JSON 与字段表同 `config init` / `serve --print-config` 的真实输出逐字段比对（字段缺失、多出字段、默认值不符都会失败）。**新增或改名任何配置字段后，必须同步文档**，否则 CI 直接红——这是上一轮 `log_capacity` 文档写 400、代码是 200 之类漂移的专用护栏。
 
-`release.yml` 是独立的产品发布流水线；CI 仍只负责构建、测试和 Web 产物同步校验。
+`release.yml` 是独立的产品发布流水线；CI 只负责构建与测试。`core` 与 `cli` 不链接任何图形库，`desktop` 是唯一拉图形依赖的成员——这条边界由 `Dockerfile` 只构建 `-p core -p cli` 体现，改动时不要破坏。
 
 ---
 
@@ -391,14 +391,15 @@ React 会处理 `element.click()` 派发的真实事件，不需要模拟坐标�
 严格遵循 Conventional Commits，scope 可多值逗号分隔，与仓库现有历史保持一致：
 
 ```text
-feat(core,cli): add dynamic web_ui toggle and PUT /__literouter/config endpoint
-fix(cli,build): keep the response cache key stable across config saves
-test(core): add coverage for web console bundle, config PUT, and web_ui toggle
-docs: modularize documentation into docs/ with Chinese and English versions
-ci: unify multi-platform CI into single workflow
+feat(desktop): host the gateway in-process and hide the window on close
+fix(desktop): lift the nested config object in PUT bodies
+test(desktop): drive the real window through the admin API
+refactor(core,cli): retire the embedded web console and its config field
+docs: replace the browser console with the native desktop console
+ci: build the desktop member and drop the Node toolchain
 ```
 
-常用 type：`feat` / `fix` / `docs` / `test` / `ci` / `chore` / `refactor`。常用 scope：`core` / `cli` / `web` / `build` / `release` / `test`。描述用英文小写祈使句，不加句号。
+常用 type：`feat` / `fix` / `docs` / `test` / `ci` / `chore` / `refactor`。常用 scope：`core` / `cli` / `desktop` / `build` / `release` / `test`。描述用英文小写祈使句，不加句号。
 
 ---
 
@@ -408,15 +409,15 @@ ci: unify multi-platform CI into single workflow
 
 - [ ] `mcpp test -p core` 执行无误，全部测试套件通过（0 failures）；
 - [ ] 涉及 `cli/src/cli_ui.cpp`、`cli/src/cli_core.cpp` 或 `cli/tests/` 的，`mcpp test -p cli` 全部通过；
-- [ ] 涉及 `web/src/lib` 或 `store.tsx` 的，`npm --prefix web test` 全部通过；
+- [ ] 涉及 `desktop/src` 的，`mcpp test -p desktop` 全部通过，且 `desktop/tests/ui_e2e.py` 跑通（改窗口/托盘生命周期的还要跑 `tray_lifecycle.py`）；
 - [ ] `mcpp build --workspace` 执行无误，全工作区无 warning、无 error；
 - [ ] 涉及 CLI 修改的，手动运行一次对应子命令确认控制台输出无乱码、对齐正常；
 - [ ] 涉及配置变动的，确认环境变量密钥引用未被意外展开成明文；
-- [ ] 涉及新增配置字段的，前端（CLI / Web / 文档）均已同步，见任务 A 的完整清单；
-- [ ] 涉及新增用户可见字符串的，C++ 与 Web 两侧字典均已补齐（规则 8）；
-- [ ] 涉及前端改动的，`web/dist/` 已重新构建并与 `web/src/` 一同提交（CI 会 diff 校验）；
+- [ ] 涉及新增配置字段的，CLI / 桌面控制台 / 文档均已同步，见任务 A 的完整清单；
+- [ ] 涉及新增用户可见字符串的，C++ 字典与桌面 `Label{en, zh}` 均已补齐（规则 8）；
+- [ ] 涉及 `core` 或 `cli` 改动的，确认它们仍然不链接任何图形库；
 - [ ] 未擅自改动 `CHANGELOG.md` 或 `docs/release-notes/`（规则 7）；
-- [ ] 未在 CLI 中新增隐式 `src/main.cpp`，未遗留临时测试垃圾文件（tray 的既有显式入口保留）；
+- [ ] 未在 CLI 中新增隐式 `src/main.cpp`，未遗留临时测试垃圾文件（desktop 的既有显式入口保留）；
 - [ ] 提交信息符合第 7 节的 Conventional Commits 规范；
 - [ ] 保持代码风格整洁，保留所有既有注释和文档。
 

@@ -24,7 +24,6 @@
   - [同形报文透传 (Fast Path)](#同形报文透传-fast-path)
   - [跨协议双向转换 (Cross-Protocol Translation)](#跨协议双向转换-cross-protocol-translation)
 - [内部管理端点 (Admin API)](#内部管理端点-admin-api)
-- [内置 Web 控制台 (Web Console)](#内置-web-控制台-web-console)
 
 ---
 
@@ -117,7 +116,7 @@ curl http://127.0.0.1:8787/v1/messages \
 
 媒体请求共用鉴权、路由策略、故障转移、熔断、日志和用量统计。非流式响应完整接收后才提交。语音生成及显式流式请求沿用响应头闸门：提交前的连接失败、`429` 和可重试 `5xx` 可切换中转站；成功响应头一旦提交，上游音频/SSE 中断就会终止客户端连接并记录失败，绝不切换站点拼接另一段内容。二进制响应及上游 `Content-Type` 保持原样；网关自身错误使用 OpenAI JSON 格式。无法确认上游是否已处理的传输失败可能造成重复操作或计费，不能接受重放时可设置 `max_attempts: 1`。
 
-Token 统计只采纳上游 JSON/SSE 实际返回的用量；Token 单价字段不会估算音频时长费用或按张图像费用。二进制上传和媒体响应不进入正文日志；Multipart 日志仅保存模型、流式标志和分段元数据（字段名、文件名、MIME 类型、字节数）。Web 控制台的日志筛选支持音频与图像。
+Token 统计只采纳上游 JSON/SSE 实际返回的用量；Token 单价字段不会估算音频时长费用或按张图像费用。二进制上传和媒体响应不进入正文日志；Multipart 日志仅保存模型、流式标志和分段元数据（字段名、文件名、MIME 类型、字节数）。桌面控制台的日志筛选支持音频与图像。
 
 ```bash
 curl http://127.0.0.1:8787/v1/audio/transcriptions \
@@ -268,9 +267,9 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ## 内部管理端点 (Admin API)
 
-管理端点统一以 `/__literouter` 为路径前缀，供 CLI、Web 控制台或自动化运维脚本调用。当配置了 `server.api_key` 时，管理接口同样要求携带 Bearer 鉴权头。
+管理端点统一以 `/__literouter` 为路径前缀，供 CLI、桌面控制台或自动化运维脚本调用。当配置了 `server.api_key` 时，管理接口同样要求携带 Bearer 鉴权头。
 
-管理接口与 Web 控制台**不会发送 CORS 头**，只有面向客户端的端点保留 `Access-Control-Allow-Origin: *`——请求日志可能包含用户的提示词，允许任意网页跨域读取等于把它们交出去。所有管理响应一律带 `Cache-Control: no-store`。
+管理接口与桌面控制台**不会发送 CORS 头**，只有面向客户端的端点保留 `Access-Control-Allow-Origin: *`——请求日志可能包含用户的提示词，允许任意网页跨域读取等于把它们交出去。所有管理响应一律带 `Cache-Control: no-store`。
 
 管理写请求即使未配置 API key 也会拒绝异源/null Origin 或 `Sec-Fetch-Site: cross-site`，返回 403；同源控制台和不携带 Origin 的 CLI 客户端仍可用。配置的管理员密钥解析为空时校验失败，即使使用 `serve --force` 也不会放行无凭据请求。
 
@@ -364,11 +363,11 @@ curl http://127.0.0.1:8787/v1/images/generations \
 }
 ```
 
-  `config_path` 是当前配置文件的路径（为空表示仅内存运行，不落盘）；`config_writable` 表示服务能否把配置写回该文件——只读部署（例如 systemd 把配置目录挂载为只读）时为 `false`，Web 控制台据此置灰「保存配置」并说明原因，而不是等点击后才报错。
+  `config_path` 是当前配置文件的路径（为空表示仅内存运行，不落盘）；`config_writable` 表示服务能否把配置写回该文件——只读部署（例如 systemd 把配置目录挂载为只读）时为 `false`，桌面控制台据此置灰「保存配置」并说明原因，而不是等点击后才报错。
 
   `hourly` 是最近 24 个**小时桶**（`hour_unix` 为该小时起点，UTC 整点），旧到新排列：控制台的趋势图就是它，重启后会从遥测文件恢复，因此"今天的样子"不会因为重启而消失。没有流量时该数组为空。
 
-  `providers` 是累计统计（自上次 `POST /__literouter/reset-stats` 或遥测文件恢复起），其中 `latency_ms_p95` 是最近 64 次尝试的最近秩（nearest-rank）p95——取窗口内实际出现过的样本值，没有样本时为 0；`health` 是熔断器当前状态（`state` 取 `unknown` / `healthy` / `degraded` / `open`）。`uptime_sec` 每次请求实时计算，因此 Web 控制台的运行时长会逐秒跳动；显示格式为 `1h 2m 5s`，且**始终保留秒**（`humanUptime`），而一般的时长显示（如熔断冷却剩余时间）仍使用会向上归整到分钟的 `humanDuration`。
+  `providers` 是累计统计（自上次 `POST /__literouter/reset-stats` 或遥测文件恢复起），其中 `latency_ms_p95` 是最近 64 次尝试的最近秩（nearest-rank）p95——取窗口内实际出现过的样本值，没有样本时为 0；`health` 是熔断器当前状态（`state` 取 `unknown` / `healthy` / `degraded` / `open`）。`uptime_sec` 每次请求实时计算，因此桌面控制台的运行时长会逐秒跳动；显示格式为 `1h 2m 5s`，且**始终保留秒**（`humanUptime`），而一般的时长显示（如熔断冷却剩余时间）仍使用会向上归整到分钟的 `humanDuration`。
 
   `model_stats` 按客户端请求中的逻辑模型名聚合，最多保留最近使用的 512 个模型。请求数及成功/失败数按客户端请求计一次；Token 与费用累计每次上游尝试，因此故障转移中已消耗的用量也会计入。费用按当时配置的上游单价估算。数据会随遥测文件持久化，并由 `POST /__literouter/reset-stats` 清零。
 
@@ -492,20 +491,3 @@ curl http://127.0.0.1:8787/v1/images/generations \
 - `POST /__literouter/plugins/action`：以 `{ "id": "插件 ID", "action": "操作 ID" }` 调用启用的 OAuth 插件所声明的管理操作。成功返回 `{ "values": {…} }`，只含声明的数值或布尔值。未知操作返回 404，无法取得凭据返回 409，上游失败返回 502。与登录相同的鉴权及回环限制；不接受目标地址、HTTP 方法或正文覆盖。
 
 ---
-
-## 内置 Web 控制台 (Web Console)
-
-`literouter serve` 运行时，同一个端口就带一份基于 **React + Vite + Tailwind + shadcn/ui** 开发的现代 Web 控制台，不依赖任何外部 CDN 资源，非常适合无桌面环境的服务器与容器部署。
-
-| 路径 | 说明 |
-|---|---|
-| `GET /` | 302 跳转到 `/ui/`（控制台开启时） |
-| `GET /ui/` | 控制台单页应用入口（`index.html`） |
-| `GET /ui/app.js`、`/ui/app.css`、`/ui/favicon.svg` | 前端构建产物 |
-| `GET /favicon.ico` | 302 跳转到 `/ui/favicon.svg` |
-
-- **开关控制**：由 `server.web_ui`（布尔值，默认 `true`）控制。也可以在启动时通过 CLI 参数 `serve --web-ui` 或 `serve --no-web-ui` 显式覆盖。关闭后访问 `/ui/` 返回 404（错误码 `console_disabled`）。配置修改（通过 reload 或 PUT）后即刻生效，无需重启进程。
-- **鉴权**：静态外壳不含任何数据，因此无需密钥即可加载；控制台数据需要 `server.api_key`。需要鉴权时，浏览器首次访问会弹出密钥输入框，密钥只保存在本机 localStorage。
-- **打包方式**：前端构建产物（`web/dist/` 下的 `index.html`、`app.js`、`app.css`、`favicon.svg`）通过 C++23 `#embed` 编译进二进制，服务器上只拷贝一个 `literouter` 即可。若编译器不支持 `#embed`（例如 ISO 严格模式下的 GCC），改用环境变量 `LITEROUTER_WEB_DIR` 指向包含这四个文件的构建产物目录（如 `web/dist`）。
-- **能力**：实时指标磁贴（请求/成功率/Token 速率等）、中转站健康矩阵与一键探测、路由候选链排序与编辑、可视化全局配置编辑与安全回传保存、一键复制 Continue / Cursor 接入配置、增量日志流过滤（按级别/类型/关键字过滤、暂停/清空）、暗亮主题切换与中英双语国际化。
-- **安全性**：管理数据保持同源并脱敏已保存凭据。模型请求仍发往用户选定的上游，必要鉴权头在那条连接上发送；不是“所有密钥绝不出网”的承诺。

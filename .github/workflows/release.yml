@@ -160,34 +160,19 @@ jobs:
           restore-keys: |
             mcpp-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build web console
-        run: |
-          npm ci --prefix web
-          npm run build --prefix web
-
-      - name: Test web console
-        run: npm test --prefix web
-
       - name: Build release binaries
         run: |
           mcpp build -p core --release
           mcpp build -p cli --release
 
       # The desktop app. It links core, so it builds after it; it also needs the
-      # graphics closure eui-neo pulls (GLFW, OpenGL, freetype, libpng, glib).
+      # graphics closure HuxerUI pulls (GLFW, OpenGL, freetype, libpng, glib).
       #
       # Desktop artifacts are advertised on every release platform; their build
       # is therefore a release requirement, not an optional green-workflow skip.
       - name: Build desktop app
-        id: tray
-        run: mcpp build -p tray --release
+        id: desktop
+        run: mcpp build -p desktop --release
 
       - name: Test packaging helpers
         run: python3 -m unittest discover -s scripts/tests -v
@@ -229,17 +214,17 @@ jobs:
             cp "$binary" "$staging/literouter.exe"
             cp "$binary" "dist-release/$package.exe"
             cp "$binary" "dist-release/literouter-windows-x86_64.exe"
-            app="$(python3 scripts/find_program.py --member tray --name literouter-tray)"
-            cp "$app" "$staging/literouter-tray.exe"
+            app="$(python3 scripts/find_program.py --member desktop --name literouter-desktop)"
+            cp "$app" "$staging/literouter-desktop.exe"
           else
             binary="$(python3 scripts/find_program.py)"
-            app="$(python3 scripts/find_program.py --member tray --name literouter-tray)"
+            app="$(python3 scripts/find_program.py --member desktop --name literouter-desktop)"
             if [ "$RUNNER_OS" = "Linux" ]; then
-              python3 scripts/stage_linux_release.py --cli "$binary" --tray "$app" --output "$staging"
+              python3 scripts/stage_linux_release.py --cli "$binary" --desktop "$app" --output "$staging"
               binary="$staging/literouter"
             else
               cp "$binary" "$staging/literouter"
-              cp "$app" "$staging/literouter-tray"
+              cp "$app" "$staging/literouter-desktop"
             fi
             chmod 0755 "$staging/literouter"
             # The desktop app travels with the archive: it is the form most
@@ -247,15 +232,15 @@ jobs:
             # download covers both. The required desktop build above prevents
             # advertising an app while silently publishing only the CLI.
             if [ "$RUNNER_OS" != "Linux" ]; then
-              cp "$app" "$staging/literouter-tray"
-              chmod 0755 "$staging/literouter-tray"
+              cp "$app" "$staging/literouter-desktop"
+              chmod 0755 "$staging/literouter-desktop"
             fi
             cp "$binary" "dist-release/$package"
             cp "$binary" "dist-release/literouter-$PLATFORM"
           fi
 
           mkdir -p "$staging/assets"
-          cp tray/assets/literouter-tray.png tray/assets/literouter-tray.ico "$staging/assets/"
+          cp desktop/assets/literouter.png desktop/assets/literouter.ico "$staging/assets/"
 
           cp README.md README_en.md LICENSE "$staging/"
           cp scripts/install.sh scripts/install-macos.sh scripts/install-windows.ps1 "$staging/"
@@ -293,7 +278,7 @@ jobs:
           # The bundle wraps the desktop app, not the CLI: double-clicking a
           # bundle is what the .app exists for, and the CLI has no window to
           # show. The CLI still travels in the tarball beside it.
-          binary="$(python3 scripts/find_program.py --member tray --name literouter-tray)"
+          binary="$(python3 scripts/find_program.py --member desktop --name literouter-desktop)"
           args=(--binary "$binary" --version "$VERSION" --output dist-release)
           if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
             args+=(--sign "$MACOS_SIGN_IDENTITY")
@@ -322,7 +307,7 @@ jobs:
         run: |
           set -euo pipefail
           binary="$(python3 scripts/find_program.py)"
-          app="$(python3 scripts/find_program.py --member tray --name literouter-tray)"
+          app="$(python3 scripts/find_program.py --member desktop --name literouter-desktop)"
           bash scripts/make_windows_installer.sh --binary "$binary" --app "$app" --version "$VERSION"
           # Only the installer is new here; the .exe and .zip checksums were
           # written by the packaging step above, and rewriting them would be a

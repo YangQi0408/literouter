@@ -276,12 +276,6 @@ struct ServerConfig {
     // log_bodies is also on. Turn this off for a run that must leave nothing
     // behind on disk.
     bool persist_telemetry = true;
-    // Serve the built-in web console at /ui. On by default because the console
-    // is the only telemetry surface a headless machine has; turn it off and the
-    // routes do not exist at all. Keep it off — or set api_key — when the
-    // listener is reachable from more than this machine: the console exposes the
-    // request log, which can carry prompts.
-    bool web_ui = true;
     // How wide one traffic-trend bucket is, in seconds, and how many are kept.
     // 3600 x 24 is the historical hour-by-day chart; 60 x 120 is the last two
     // hours at minute resolution, which is what a relay being debugged right now

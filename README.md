@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>基于 C++23 与 mcpp 构建的本地高性能 AI 中转站聚合器与多协议网关</strong><br>
-  单本地端点 · 故障转移 · 响应头闸门 · 熔断恢复 · 同形报文透传 · 环境变量密钥 · CLI、桌面托盘与内嵌 Web 控制台
+  单本地端点 · 故障转移 · 响应头闸门 · 熔断恢复 · 同形报文透传 · 环境变量密钥 · 无头 CLI 与原生桌面控制台
 </p>
 
 <p align="center">
@@ -47,35 +47,37 @@
 |---|---|---|
 | **macOS** (Apple Silicon，14+) | `literouter-<版本>-macos-arm64-app.zip` | 解压，把 `literouter.app` 拖进「应用程序」，双击；未公证版本需按系统提示允许打开 |
 | **Windows** (x86_64) | `literouter-<版本>-windows-x86_64-setup.exe` | 运行安装程序，从开始菜单启动 |
-| **Linux** (x86_64) | `literouter-<版本>-linux-x86_64.tar.gz` | 解压后运行其中的 `literouter-tray` |
+| **Linux** (x86_64) | `literouter-<版本>-linux-x86_64.tar.gz` | 解压后运行其中的 `literouter-desktop` |
 
-启动后，在**同一进程内**启动网关（或接入已运行实例）、用浏览器打开实际监听地址的 `/ui/`、把图标放进托盘。默认地址为 `http://127.0.0.1:8787/ui/`；端口 `0` 与 HTTPS 使用实际端口及协议。程序自己没有窗口，**控制台就是它的界面**。
+启动后，网关在**同一进程内**起跑，控制台就是应用自己的原生窗口，图标同时进入系统托盘。默认监听 `http://127.0.0.1:8787`；端口 `0` 与 HTTPS 使用实际端口及协议。**不需要浏览器**，也不再有网页界面。
 
-Linux 发布包的 `literouter-tray` 是启动器，使用 `lib/tray/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个 tray 文件。需有 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）。CLI 仍是独立可执行文件，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
+**关掉窗口不等于关掉网关**：窗口只是隐藏，网关继续服务（客户端不会断）。要真正停止，用托盘菜单的 **退出**。
+
+Linux 发布包的 `literouter-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
 `v0.5.1` 修复桌面打包与运行边界，发布前[三平台 CI 已通过](https://github.com/YangQi0408/literouter/actions/runs/40286684160)，不会覆盖旧 v0.5.0 文件或自动升级当前服务。原生桌面体验仍依赖目标环境；升级说明见 [v0.5.1](docs/release-notes/v0.5.1.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
-托盘菜单只有两项（受底层托盘库限制）：
+托盘菜单只有两项：
 
-- **Show** — 打开控制台
-- **Exit** — 停止网关并退出
+- **显示窗口** — 把控制台窗口调回前台
+- **退出** — 停止网关并退出进程
 
 > **首次运行**会在默认路径生成配置模板，无需手动创建。
 >
-> **如果网关已经在跑**（比如你自己开了一个 `literouter serve`），桌面应用会**接管**它：打开它的控制台、驻留托盘，退出时**不会**停掉那个不是它启动的网关。
+> **如果网关已经在跑**（比如你自己开了一个 `literouter serve`），用 `--port` 指向它即可连上，桌面应用只做客户端、退出时**不会**停掉那个不是它启动的网关。
 
 #### 设为开机自启（可选，默认关闭）
 
 桌面应用**不会**自己注册启动项。需要时显式执行：
 
 ```bash
-literouter-tray --autostart         # 添加登录自启，然后继续运行
-literouter-tray --no-autostart      # 移除
-literouter-tray --autostart-status  # 只查询
+literouter-desktop --autostart         # 添加登录自启，然后继续运行
+literouter-desktop --no-autostart      # 移除
+literouter-desktop --autostart-status  # 只查询
 ```
 
-登录自启会加上 `--quiet`，只启动托盘与网关；需要界面时右键 **Show**。
-手动启动默认打开浏览器，关闭浏览器不会停止中转。自启项会保存实际配置和状态目录的绝对路径，
+登录自启会加上 `--quiet`，只启动网关与托盘、不弹窗口；需要界面时点托盘 **显示窗口**。
+手动启动默认显示窗口，关窗只是隐藏、中转继续跑。自启项会保存实际配置和状态目录的绝对路径，
 也支持 `--config 路径 --state-dir 路径` 指定；无需注册系统服务。
 
 它只写**用户级**位置，你可以手工删除、无需管理员权限：
@@ -144,13 +146,13 @@ mcpp build --workspace --release
 mcpp build -p core -p cli --release
 ```
 
-> 桌面应用依赖 EUI-NEO，会连带编译 GLFW、OpenGL、freetype、libpng、glib 一整套图形库，冷缓存下需要几分钟。只跑网关的话用第二条命令。
+> 桌面应用依赖 HuxerUI，会连带编译 GLFW、OpenGL、freetype、libpng、glib 一整套图形库，冷缓存下需要几分钟。只跑网关的话用第二条命令——`core` 与 `cli` 不链接任何图形库。
 
 构建产物位置：
 
 ```text
-target/<平台三元组>/<构建哈希>/bin/cli/literouter          # 命令行
-target/<平台三元组>/<构建哈希>/bin/tray/literouter-tray    # 桌面应用
+target/<平台三元组>/<构建哈希>/bin/cli/literouter                # 命令行
+target/<平台三元组>/<构建哈希>/bin/desktop/literouter-desktop  # 桌面应用
 ```
 
 ---
@@ -159,7 +161,7 @@ target/<平台三元组>/<构建哈希>/bin/tray/literouter-tray    # 桌面应�
 
 ### 第 1 步：启动网关
 
-**装了桌面应用**：双击图标即可。网关会在同一进程内启动，浏览器自动打开控制台，图标进入托盘——直接跳到第 2 步。
+**装了桌面应用**：双击图标即可。网关会在同一进程内启动，控制台窗口直接打开，图标进入托盘——直接跳到第 2 步。
 
 **装的命令行版本**：
 ```bash
@@ -167,10 +169,11 @@ literouter serve
 ```
 > 服务将在 `http://127.0.0.1:8787` 启动监听。如果是首次运行，它会自动在默认路径创建配置模板（Linux/macOS 为 `~/.config/literouter/config.json`，Windows 为 `%APPDATA%\literouter\config.json`）。
 
-### 第 2 步：打开内置 Web 控制台配置中转站
-浏览器打开：**`http://127.0.0.1:8787/ui/`**
+### 第 2 步：在桌面控制台里配置中转站
 
-在直观现代的 Web 控制台中，你可以：
+装了桌面应用，控制台窗口已经开着。只用 CLI 的话，配置可以全部用命令完成（见本节末尾）。
+
+在原生控制台中，你可以：
 - ➕ **界面化增删中转站**：输入上游名称、Base URL、API Key（支持环境变量占位符 `${KEY}`）、协议类型（OpenAI / Anthropic / Gemini / Azure / Vertex / Bedrock / Ollama）；
 - 💰 **配置计费与模型定价**：可设定全局默认输入/输出单价，更支持**为每个模型单独指定单价**；
 - 🔄 **管理路由与映射**：指定请求模型（如 `gpt-4o`）优先使用哪个站，并在失败时自动切到备用站；
@@ -248,7 +251,7 @@ models:
 - **按模型单独定价 (`model_prices`)**：可为该站下的特定模型单独设置输入/输出单价；未单独配置的模型自动回退到全局默认单价；
 - **最便宜路由策略 (`routing_policy: "cheapest"`)**：根据当前模型在各候选中转站的已配置单价排序，不自动获取账单；会话亲和优先。
 - **平均分流策略 (`routing_policy: "round_robin"`)**：平级中转站轮换首选；显式配置的同站模型回退链保持连续。`providers[].models` 仅是目录，不会隐式更换模型。
-- **可视化设置**：在 `/ui` 为模型填写单价，结合上游报告的用量查看费用估算；未上报/未填价的部分不计入。
+- **可视化设置**：在桌面应用的「中转站」页为模型填写单价，结合上游报告的用量查看费用估算；未上报/未填价的部分不计入。
 
 ---
 
@@ -261,7 +264,7 @@ models:
 - 🔐 **密钥引用与脱敏**：支持 `${OPENAI_API_KEY}` 引用，保存保留原始引用，管理接口隐藏已保存的专用凭据。允许用户直接保存明文密钥，因此不承诺所有配置/日志“零泄露”。上游重定向默认拒绝，请填写最终 Base URL。
 - 💻 **双前端协同**：
   - **CLI 命令行**：支持前台运行、`tail -f` 风格实时日志跟踪、状态看板与环境体检 (`doctor`)；
-  - **Web 控制台**：`serve` 启动后同一端口自带 `/ui` 现代 Web 控制台，基于 React + Vite + Tailwind + shadcn/ui 构建，资产编译期内嵌，零额外部署。
+  - **桌面控制台**：基于 HuxerUI 的原生窗口，概览、中转站、路由、日志、插件与设置全在其中；进程内直连网关，不经浏览器。
 
 ---
 
@@ -282,32 +285,32 @@ literouter config validate       # 深度校验配置文件的正确性与安全
 
 ### 桌面应用（托盘版）
 
-`tray/` 是 **literouter 的桌面形态**：双击打开 → 网关在**同一进程内**启动 →
-浏览器自动打开内置 Web 控制台 → 程序驻留系统托盘。它自己没有窗口，控制台就是它的界面。
+`desktop/` 是 **literouter 的桌面形态**：双击打开 → 网关在**同一进程内**启动 →
+原生控制台窗口出现 → 程序驻留系统托盘。界面是 C++ 直接绘制的窗口，不是网页。
 
 ```bash
-mcpp build -p tray
-./target/*/*/bin/tray/literouter-tray
+mcpp build -p desktop
+./target/*/*/bin/desktop/literouter-desktop
 ```
 
-托盘菜单只有 **Show**（打开控制台）与 **Exit**（停止网关并退出）两项，这是
-EUI-NEO 托盘 API 的硬限制，不是本项目的取舍。网关随程序生命周期启停。
+托盘菜单只有 **显示窗口** 与 **退出** 两项。关窗只是隐藏，网关继续服务；
+**退出**才停止网关并结束进程——与旧版托盘的停机语义一致。
 
-**自启动是可选的，且默认不写入。** 需要时显式执行 `literouter-tray --autostart`，
+**自启动是可选的，且默认不写入。** 需要时显式执行 `literouter-desktop --autostart`，
 它只写**用户级**位置（Linux `~/.config/autostart`、macOS `~/Library/LaunchAgents`、
 Windows 启动文件夹），可手工删除、无需提权，不碰系统服务：
 
 ```bash
-literouter-tray --autostart         # 添加登录自启，然后继续运行
-literouter-tray --no-autostart      # 移除，然后继续运行
-literouter-tray --autostart-status  # 只查询状态
+literouter-desktop --autostart         # 添加登录自启，然后继续运行
+literouter-desktop --no-autostart      # 移除，然后继续运行
+literouter-desktop --autostart-status  # 只查询状态
 ```
 
 > 想要**无界面常驻**（开机即起、不依赖登录会话），那是 CLI 的显式选项：
 > `install.sh --service`（Linux）或 `install-windows.ps1 -Service`（Windows）。
 > 两条路径互相独立。
 
-细节、跨平台实现与限制见 [`tray/README.md`](tray/README.md)。
+细节、跨平台实现与限制见 [`desktop/README.md`](desktop/README.md)。
 
 ---
 
@@ -327,7 +330,7 @@ literouter-tray --autostart-status  # 只查询状态
 
 ## 贡献与源码构建
 
-本项目采用 C++23 与 [mcpp](https://github.com/mcpp-community/mcpp) 构建。虚拟工作区包含三个成员：`core`（库）、`cli`（命令行）、`tray`（桌面应用）。
+本项目采用 C++23 与 [mcpp](https://github.com/mcpp-community/mcpp) 构建。虚拟工作区包含三个成员：`core`（库）、`cli`（命令行）、`desktop`（桌面应用）。
 
 ```bash
 # 全量构建（三者都构建）
@@ -336,12 +339,13 @@ mcpp build --workspace
 # 只构建无界面部分，跳过图形依赖
 mcpp build -p core -p cli
 
-# 运行全套核心与 CLI 单元测试
+# 运行全套单元测试
 mcpp test -p core
 mcpp test -p cli
+mcpp test -p desktop
 ```
 
-> `tray` 依赖 EUI-NEO，会连带编译 GLFW / OpenGL / freetype / libpng / glib。只改核心逻辑时用 `-p core -p cli` 能省下几分钟。
+> `desktop` 依赖 HuxerUI，会连带编译 GLFW / OpenGL / freetype / libpng / glib。只改核心逻辑时用 `-p core -p cli` 能省下几分钟。
 
 ## 开源许可
 

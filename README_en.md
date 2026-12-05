@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>High-Performance Local AI Relay Aggregator and Multi-Protocol Gateway built with C++23 and mcpp</strong><br>
-  Single Endpoint · Failover · Header Gate · Circuit Recovery · Wire Passthrough · Secret References · CLI, Desktop Tray & Embedded Web Console
+  Single Endpoint · Failover · Header Gate · Circuit Recovery · Wire Passthrough · Secret References · Headless CLI & Native Desktop Console
 </p>
 
 <p align="center">
@@ -47,37 +47,40 @@ Download the file for your platform from [GitHub Releases](https://github.com/Ya
 |---|---|---|
 | **macOS** (Apple Silicon, 14+) | `literouter-<version>-macos-arm64-app.zip` | Unzip, drag into Applications, double-click; allow an unnotarized build through the OS prompt |
 | **Windows** (x86_64) | `literouter-<version>-windows-x86_64-setup.exe` | Run the installer, launch from the Start menu |
-| **Linux** (x86_64) | `literouter-<version>-linux-x86_64.tar.gz` | Unzip and run the `literouter-tray` inside |
+| **Linux** (x86_64) | `literouter-<version>-linux-x86_64.tar.gz` | Unzip and run the `literouter-desktop` inside |
 
-On launch it starts the gateway **in the same process** (or adopts an existing instance), opens `/ui/` at the actual listener address, and puts an icon in the tray. The default is `http://127.0.0.1:8787/ui/`; port `0` and HTTPS use the actual port and scheme. It has no window of its own — **the console is the interface**.
+On launch the gateway starts **in the same process**, the console opens as the app's own native window, and an icon appears in the tray. The default listener is `http://127.0.0.1:8787`; port `0` and HTTPS use the actual port and scheme. **No browser is involved**, and there is no web page.
 
-On Linux, `literouter-tray` is a launcher using the matching loader and shared libraries under `lib/tray/`; keep the entire extracted directory. A StatusNotifierWatcher is required (KDE, GNOME AppIndicator, or a tray-enabled panel). The standalone CLI requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
+**Closing the window does not stop the gateway**: the window hides and the gateway keeps serving, so clients stay connected. To really stop it, use **Quit** in the tray menu.
+
+On Linux, `literouter-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
 `v0.5.1` repairs desktop packaging and runtime boundaries; the [pre-release platform CI matrix passed](https://github.com/YangQi0408/literouter/actions/runs/40286684160). It does not replace historical v0.5.0 assets or auto-upgrade a running service. Native desktop behavior still depends on the target environment. See [v0.5.1 upgrade notes](docs/release-notes/v0.5.1.md) and the [packaging guide](scripts/README.md).
 
-The tray menu has two entries (a limit of the underlying tray library):
+The tray menu has two entries:
 
-- **Show** — open the console
-- **Exit** — stop the gateway and quit
+- **Show window** — bring the console window back
+- **Quit** — stop the gateway and exit the process
 
 > **First run** writes a config template to the default location; there is nothing to create by hand.
 >
-> **If a gateway is already running** (say you started `literouter serve` yourself), the app **adopts** it: it opens that instance's console, keeps the icon, and on exit leaves alone a gateway it did not start.
+> **If a gateway is already running** (say you started `literouter serve` yourself), point `--port` at it: the app then acts as a client only and on exit leaves alone a gateway it did not start.
 
 #### Start at login (optional, off by default)
 
 The app **never registers itself**. Ask explicitly:
 
 ```bash
-literouter-tray --autostart         # add the login entry, then keep running
-literouter-tray --no-autostart      # remove it
-literouter-tray --autostart-status  # report it
+literouter-desktop --autostart         # add the login entry, then keep running
+literouter-desktop --no-autostart      # remove it
+literouter-desktop --autostart-status  # report it
 ```
 
-Login entries use `--quiet` to start the tray and gateway silently; choose
-**Show** when you need the console. Manual launch opens the browser, and closing
-it keeps the gateway running. The entry retains absolute config and state paths;
-use `--config PATH --state-dir PATH` to choose them. No system service is needed.
+Login entries use `--quiet` to start the gateway and tray without a window; use
+**Show window** when you need the console. Manual launch shows the window, and
+closing it only hides — the gateway keeps running. The entry retains absolute
+config and state paths; use `--config PATH --state-dir PATH` to choose them. No
+system service is needed.
 
 The entry goes in a **user-scoped** location you can delete by hand, no elevation needed:
 
@@ -145,13 +148,13 @@ mcpp build --workspace --release
 mcpp build -p core -p cli --release
 ```
 
-> The desktop app depends on EUI-NEO, which pulls in GLFW, OpenGL, freetype, libpng and glib — several minutes on a cold cache. Use the second command if you only need the gateway.
+> The desktop app depends on HuxerUI, which pulls in GLFW, OpenGL, freetype, libpng and glib — several minutes on a cold cache. Use the second command if you only need the gateway; `core` and `cli` link no graphics library at all.
 
 Where the build lands:
 
 ```text
-target/<triple>/<build-hash>/bin/cli/literouter          # command line
-target/<triple>/<build-hash>/bin/tray/literouter-tray    # desktop app
+target/<triple>/<build-hash>/bin/cli/literouter                # command line
+target/<triple>/<build-hash>/bin/desktop/literouter-desktop  # desktop app
 ```
 
 ---
@@ -160,7 +163,7 @@ target/<triple>/<build-hash>/bin/tray/literouter-tray    # desktop app
 
 ### Step 1: Start the Gateway
 
-**With the desktop app**: just double-click it. The gateway starts in the same process, the browser opens the console, and the icon appears in the tray — skip to step 2.
+**With the desktop app**: just double-click it. The gateway starts in the same process, the console window opens, and the icon appears in the tray — skip to step 2.
 
 **With the command-line build**:
 ```bash
@@ -168,10 +171,11 @@ literouter serve
 ```
 > The gateway will listen on `http://127.0.0.1:8787`. On its first run, it automatically creates a default seed config file (`~/.config/literouter/config.json` on Linux/macOS, `%APPDATA%\literouter\config.json` on Windows).
 
-### Step 2: Configure Providers in the Web Console
-Open in your browser: **`http://127.0.0.1:8787/ui/`**
+### Step 2: Configure Providers in the Desktop Console
 
-In the modern, embedded Web Console, you can:
+With the desktop app the console window is already open. If you only run the CLI, everything below is available as commands (see the note at the end of this section).
+
+In the native console you can:
 - ➕ **Add Providers visually**: Configure provider name, Base URL, API Key (supports `${VAR}` placeholders), and protocol (`openai`, `anthropic`, `gemini`, `azure`, `vertex`, `bedrock`, `ollama`);
 - 💰 **Set Default & Per-Model Pricing**: Configure general input/output prices and **override prices for specific models**;
 - 🔄 **Manage Routes & Aliasing**: Define primary and fallback chains for client models (e.g. `gpt-4o`);
@@ -249,7 +253,7 @@ Pricing often differs significantly across providers and among different models 
 - **Per-Model Overrides (`model_prices`)**: Override input/output rates for specific models; unlisted models fall back to the provider default;
 - **Cheapest Routing Policy (`routing_policy: "cheapest"`)**: Orders candidates by their configured rates for this model, not a synchronized bill; session affinity still takes precedence;
 - **Balanced Round-Robin (`routing_policy: "round_robin"`)**: Rotates the first relay; explicitly authored same-provider model fallbacks stay together. `providers[].models` is a directory and never implicitly replaces the requested model.
-- **Visual Management**: Configure model rates in `/ui` and estimate spend from reported usage; unreported or unpriced portions are not included.
+- **Visual Management**: Configure model rates in the desktop app's relays page and estimate spend from reported usage; unreported or unpriced portions are not included.
 
 ---
 
@@ -262,7 +266,7 @@ Pricing often differs significantly across providers and among different models 
 - 🔐 **Secret References & Redaction**: Store `${OPENAI_API_KEY}` references; saves preserve them and management responses hide dedicated stored credentials. Literal keys remain a supported user choice, so this is not an absolute zero-leak guarantee. Upstream redirects are refused; configure the final Base URL.
 - 💻 **Two Frontends in Harmony**:
   - **CLI**: Foreground server, `tail -f` live log streaming, status dashboards, and health diagnostics (`doctor`);
-  - **Web Console**: An embedded modern React + Vite + Tailwind + shadcn/ui `/ui` console served directly on the same port with zero extra deployment.
+  - **Desktop Console**: A native HuxerUI window covering overview, providers, routes, logs, plugins and settings; it talks to the gateway in-process, with no browser in the path.
 
 ---
 
@@ -299,7 +303,7 @@ literouter config validate       # Deep validation of configuration syntax and s
 
 ## Building and Contributing
 
-This project is built with C++23 and [mcpp](https://github.com/mcpp-community/mcpp). The virtual workspace has three members: `core` (library), `cli` (command line), `tray` (desktop app).
+This project is built with C++23 and [mcpp](https://github.com/mcpp-community/mcpp). The virtual workspace has three members: `core` (library), `cli` (command line), `desktop` (desktop app).
 
 ```bash
 # Full build (all three)
@@ -308,12 +312,13 @@ mcpp build --workspace
 # Headless only — skips the graphics dependencies
 mcpp build -p core -p cli
 
-# Run the core and CLI test suites
+# Run the test suites
 mcpp test -p core
 mcpp test -p cli
+mcpp test -p desktop
 ```
 
-> `tray` depends on EUI-NEO, which brings in GLFW / OpenGL / freetype / libpng / glib. Use `-p core -p cli` when you are only touching core logic; it saves several minutes.
+> `desktop` depends on HuxerUI, which brings in GLFW / OpenGL / freetype / libpng / glib. Use `-p core -p cli` when you are only touching core logic; it saves several minutes.
 
 ## License
 

@@ -30,7 +30,7 @@ jobs:
           gh release view "$VERSION"
           # Packaging-only repairs must not silently ship changed core sources.
           git fetch origin "refs/tags/$VERSION:refs/tags/$VERSION"
-          git diff --exit-code "$VERSION" HEAD -- core cli tray web mcpp.toml mcpp.lock
+          git diff --exit-code "$VERSION" HEAD -- core cli desktop mcpp.toml mcpp.lock
       - name: Install mcpp
         run: |
           curl -fsSL https://github.com/mcpp-community/mcpp/releases/latest/download/install.sh | MCPP_NO_PATH=1 bash
@@ -57,7 +57,7 @@ jobs:
           package="literouter-${VERSION}-linux-x86_64"
           python3 scripts/stage_linux_release.py \
             --cli "$(python3 scripts/find_program.py)" \
-            --tray "$(python3 scripts/find_program.py --member tray --name literouter-tray)" \
+            --desktop "$(python3 scripts/find_program.py --member desktop --name literouter-desktop)" \
             --output "staging/$package"
           python3 scripts/check_cli_smoke.py --binary "staging/$package/literouter"
           mkdir -p dist-release

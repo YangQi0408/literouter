@@ -1,0 +1,50 @@
+# literouter-desktop — the desktop app, and the only GUI in the product.
+#
+# One process hosts everything: literouter.core runs the gateway in a worker,
+# and the same process owns the window and the tray icon. That is what removes
+# the platform-specific process layer a spawned-child design needs on every
+# platform (posix_spawn/CreateProcessW, kill/GenerateConsoleCtrlEvent,
+# waitpid/WaitForSingleObject, pipe/CreatePipe) — and it is why closing the
+# window can hide it while the gateway keeps answering.
+#
+# A workspace member because core's manifest pins its dependencies with
+# `workspace = true`, which mcpp only resolves for packages inside the
+# workspace that declares them.
+[package]
+namespace = "literouter"
+name = "desktop"
+version = "0.5.1"
+standard = "c++23"
+license = "Apache-2.0"
+mcpp = ">=2026.11.27.1"
+
+[toolchain]
+default = "llvm@22.1.8"
+
+[dependencies]
+# Pinned to a commit rather than a tag: the tray and window APIs this drives are
+# the parts still moving in 0.5.x, and a floating tag would make a build
+# unreproducible without warning.
+huxerui = { git = "https://github.com/HuxerUI/HuxerUI.git", rev = "f52ce2e05427740d3348ccb21885c50ad290370d" }
+nlohmann.json = "3.12.0"
+
+[dependencies.literouter]
+core = { path = "../core" }
+
+[targets.literouter-desktop]
+kind = "bin"
+main = "src/main.cpp"
+
+# The HuxerUI rules register transformed sources; do not also compile the originals.
+[build]
+sources = []
+dialect_cxxflags = ["-pthread"]
+# DT_RUNPATH, not DT_RPATH. The linker here writes the toolchain's library
+# directories as DT_RPATH, which is inherited by every object the process loads
+# later — including GIO's TLS module, which is dlopen()ed and then cannot find
+# the system libgnutls because the inherited path does not contain /usr/lib.
+# RUNPATH is not inherited, so the module resolves against the system again.
+ldflags = ["-Wl,--enable-new-dtags"]
+# `tests/test_console.cpp` includes `console_logic.hpp` from `src/` and the
+# core assertion macros, which live in exactly one place in this repository.
+include_dirs = ["src", "../core/tests"]

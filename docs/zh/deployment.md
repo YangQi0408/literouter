@@ -71,9 +71,9 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/
 |---|---|---|
 | **macOS** | `literouter-<版本>-macos-arm64-app.zip` | `.app` 应用包，解压后拖进「应用程序」即可。双击启动，有独立的 Dock 图标与 Gatekeeper 身份 |
 | **Windows** | `literouter-<版本>-windows-x86_64-setup.exe` | 安装程序。装到 `Program Files`、生成开始菜单项、可在「应用和功能」里卸载 |
-| **Linux** | `literouter-<版本>-linux-x86_64.tar.gz` | 归档内含 `literouter`（命令行）与 `literouter-tray`（桌面应用）两个可执行文件（AppImage 不再提供） |
+| **Linux** | `literouter-<版本>-linux-x86_64.tar.gz` | 归档内含 `literouter`（命令行）与 `literouter-desktop`（桌面应用）两个可执行文件（AppImage 不再提供） |
 
-macOS 与 Windows 的安装形态装的是**桌面应用**（托盘 + 内嵌网关）；归档里的裸 `literouter` 二进制供安装脚本与容器镜像使用。
+macOS 与 Windows 的安装形态装的是**桌面应用**（原生窗口 + 托盘 + 进程内网关）；归档里的裸 `literouter` 二进制供安装脚本与容器镜像使用。
 
 #### macOS：使用 `.app`
 
@@ -82,13 +82,12 @@ macOS 与 Windows 的安装形态装的是**桌面应用**（托盘 + 内嵌网�
    ```bash
    xattr -dr com.apple.quarantine /Applications/literouter.app
    ```
-3. 双击后：网关在应用进程内启动，浏览器自动打开 `http://127.0.0.1:8787/ui/`，图标进入系统托盘。应用**没有自己的窗口**，控制台就是它的界面；
-4. 托盘菜单两项：**Show** 打开控制台，**Exit** 停止网关并退出。
+3. 双击后：网关在应用进程内启动，控制台窗口直接出现，图标同时进入系统托盘。**不需要浏览器**；
+4. 托盘菜单两项：**显示窗口** 把窗口调回前台，**退出** 停止网关并退出进程。关窗只是隐藏，网关继续服务。
 
-关闭浏览器后中转继续运行。`literouter-tray --autostart` 只注册用户登录自启，
-自启时以 `--quiet` 静默启动托盘与网关，并保留配置和状态目录的绝对路径。
-可用 `--config 路径 --state-dir 路径` 指定目录。Linux 登录时最多等待托盘面板 30 秒；
-niri 等桌面会话需支持 XDG desktop autostart。手动启动默认打开浏览器。
+关闭窗口后中转继续运行。`literouter-desktop --autostart` 只注册用户登录自启，
+自启时以 `--quiet` 静默启动网关与托盘、不弹窗口，并保留配置和状态目录的绝对路径。
+可用 `--config 路径 --state-dir 路径` 指定目录。桌面会话需支持 XDG desktop autostart。
 
 若从系统服务迁移，先把服务使用的配置和所需遥测复制到用户可读写的位置并验证；
 待托盘程序就绪，再停用旧服务并启动托盘。这样 **Exit** 会同时停止托盘拥有的中转。
@@ -109,7 +108,7 @@ niri 等桌面会话需支持 XDG desktop autostart。手动启动默认打开�
 
 如果你偏好手动管理：
 
-1. **解压产物**：每个发布包仅包含一个独立的 `literouter`（Windows 上为 `literouter.exe`）二进制文件。内置 Web 控制台所有静态资源已在编译期内嵌（`#embed`），无需 Node.js 或任何前端依赖；
+1. **解压产物**：每个发布包仅包含一个独立的 `literouter`（Windows 上为 `literouter.exe`）二进制文件。它不链接任何图形库，无需 Node.js 或任何前端依赖；界面在桌面应用里，命令行只提供网关与终端输出；
 2. **放置到 PATH**：
    - **Linux / macOS**：
      ```bash
@@ -133,7 +132,7 @@ niri 等桌面会话需支持 XDG desktop autostart。手动启动默认打开�
 **构建前置依赖**：
 - 现代 C++ 构建工具 [mcpp](https://github.com/mcpp-community/mcpp)；
 - 编译器：LLVM/Clang（支持 C++23 modules，mcpp 会自动引导或管理工具链）；
-- （可选）若修改了内置 Web 控制台源码，需要 Node.js 22+ 预先执行 `npm --prefix web run build`。
+- 桌面应用另需 HuxerUI 的图形依赖（GLFW / OpenGL / freetype / libpng / glib），由 mcpp 自动拉取；只构建 `-p core -p cli` 时不涉及这些。
 
 **编译步骤**：
 ```bash
@@ -195,11 +194,11 @@ mcpp build --workspace --release
 
 **安全特性**：
 - `User=literouter`：以专用的低权限账户运行；
-- `ProtectSystem=strict` 与 `ProtectHome=true`：将整机文件系统挂载为只读，仅放行两条写路径——`/var/lib/literouter` 遥测状态目录，以及 `/etc/literouter` 配置目录（Web 控制台「保存配置」依赖它）。配置目录仍由 `root` 拥有，仅对服务组可写（`0770`）；
+- `ProtectSystem=strict` 与 `ProtectHome=true`：将整机文件系统挂载为只读，仅放行两条写路径——`/var/lib/literouter` 遥测状态目录，以及 `/etc/literouter` 配置目录（桌面控制台「保存配置」依赖它）。配置目录仍由 `root` 拥有，仅对服务组可写（`0770`）；
 - `NoNewPrivileges=true` / `PrivateTmp=true`：彻底杜绝提权隐患；
 - 采用 `SIGTERM` 优雅停机（超时 30 秒），确保正在进行的流式应答平稳输出完毕，并将最新遥测计数完整刷写至磁盘。
 
-> **想改成「配置对服务只读」？** 这是可选的强化姿态：在单元里把 `ReadWritePaths` 中的 `/etc/literouter` 去掉、再加回 `ReadOnlyPaths=/etc/literouter`（目录权限也回到 `0750 root:literouter`）。此时 Web 控制台的「保存配置」会返回 `write_failed`，请改用 `sudo` 编辑 `/etc/literouter/config.json`，再执行 `POST /__literouter/reload`、或重启服务、或开启 `server.reload_on_change` 来生效。
+> **想改成「配置对服务只读」？** 这是可选的强化姿态：在单元里把 `ReadWritePaths` 中的 `/etc/literouter` 去掉、再加回 `ReadOnlyPaths=/etc/literouter`（目录权限也回到 `0750 root:literouter`）。此时桌面控制台的「保存配置」会返回 `write_failed`，请改用 `sudo` 编辑 `/etc/literouter/config.json`，再执行 `POST /__literouter/reload`、或重启服务、或开启 `server.reload_on_change` 来生效。
 
 > **已经在跑旧版部署？** 配置目录的可写权限与单元都不会被自动更新，需要手动补齐一次：
 > ```bash
@@ -207,7 +206,7 @@ mcpp build --workspace --release
 > sudo cp deploy/literouter.service /etc/systemd/system/
 > sudo systemctl daemon-reload && sudo systemctl restart literouter
 > ```
-> 之后 Web 控制台的「保存配置」即可用。
+> 之后桌面控制台的「保存配置」即可用。
 
 ---
 
@@ -417,8 +416,7 @@ docker compose logs -f
 容器不会替你创建 `config.json`。第一次启动时配置卷是空的，`literouter serve` 会用内置的 seed 配置跑起来（监听 `0.0.0.0:8787`、只带一个指向 `api.openai.com` 的示例中转站），并打印一条 `config … does not exist; running with the built-in seed` 提示。接着任选一种方式把它写成真正的配置：
 
 ```bash
-# 方式一：在浏览器里打开 http://127.0.0.1:8787/ui 添加中转站与路由。
-# 控制台保存时会自动把配置写入卷，不需要任何命令行操作。
+# 方式一：用桌面应用的「中转站」「路由」页添加，保存即写入配置卷。
 
 # 方式二：用命令行写入 seed 配置，再用 providers/routes 子命令补齐
 docker compose exec literouter literouter config init
@@ -436,7 +434,7 @@ docker compose exec literouter literouter providers add --help
    - `/var/lib/literouter`：存放运行时生成的遥测统计与环形请求日志文件。
    *若将其置于匿名卷，每次 `docker compose down -v` 都会意外抹除全部历史遥测数据。*
 2. **端口映射建议绑定回环（`127.0.0.1`）**：
-   容器内部服务默认监听 `0.0.0.0:8787`。内置的 Web 控制台与管理接口默认能读取请求日志（包含提示词）。若映射为 `0.0.0.0:8787`，请务必在 `config.json` 中配置强密码 `server.api_key`！
+   容器内部服务默认监听 `0.0.0.0:8787`。管理接口能读取请求日志（包含提示词）。若映射为 `0.0.0.0:8787`，请务必在 `config.json` 中配置强密码 `server.api_key`！
 3. **改端口请修改配置文件**：
    容器 `CMD` 默认指定了 `--host 0.0.0.0`，实际监听端口跟随 `config.json` 中的 `server.port`。修改端口时只需更改配置并相应更改宿主机端口映射（例如 `-p 127.0.0.1:9000:9000`）。
 4. **健康检查机制**：

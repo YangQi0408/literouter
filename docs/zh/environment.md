@@ -15,7 +15,6 @@
 | `LITEROUTER_PROXY` | 指定上游请求经过的 HTTP 代理，优先级高于 `HTTPS_PROXY` / `HTTP_PROXY` | 未设置 (直连) | 核心 |
 | `HTTPS_PROXY` / `HTTP_PROXY` 等 | 标准代理环境变量，`https` 上游走 `HTTPS_PROXY`，未设时回退 `HTTP_PROXY` | 未设置 (直连) | 核心 |
 | `NO_PROXY` / `no_proxy` | 逗号分隔的直连名单（域名后缀、IP、CIDR），命中者不经过代理 | 未设置 (全部走代理) | 核心 |
-| `LITEROUTER_WEB_DIR` | 指定内置 Web 控制台的产物目录，改为运行时按请求读取而不是编译期 `#embed` | 未设置 (使用编译期内嵌产物) | 核心 |
 | `NO_COLOR` | 遵循 no-color.org 规范，设为非空值时禁用终端彩色输出 | 未设置 (开启彩色) | CLI |
 
 ---
@@ -96,18 +95,7 @@ export NO_PROXY="localhost,127.0.0.1,.corp.example"
 - **代理配置变更需要重启**：连接池按代理配置分桶，但只在建立连接时读取；改完环境变量请重启 `literouter`。
 - **值非法时直连并告警**：无法解析的代理值（例如 `socks5://...`、端口非法）不会被猜测使用，而是回退直连并在 stderr 打印一条说明，避免把请求悄悄送到非预期的代理上。
 
-### 6. `LITEROUTER_WEB_DIR`
-指定内置 Web 控制台的产物目录。
-
-正常构建下 `web/dist`（`index.html` / `app.css` / `app.js` / `favicon.svg`）会在**编译期**通过 `#embed` 嵌进 `core`，运行时不需要任何外部文件。当 `#embed` 不可用时（例如 ISO 严格模式的 GCC 尚未实现该特性），构建会跳过内嵌，此时用这个变量指向磁盘上的产物目录，服务端改为按请求读取：
-
-```bash
-export LITEROUTER_WEB_DIR=/opt/literouter/web-dist
-```
-
-目录必须包含 `index.html`，否则控制台页面无法加载。改前端后仍需 `npm --prefix web run build` 重新生成产物。
-
-### 7. 上游密钥环境变量
+### 6. 上游密钥环境变量
 任何在配置文件中以 `${VAR_NAME}` 或 `${VAR:-fallback}` 声明的环境变量，均应在运行 `literouter` 之前在系统或 Shell 中导出：
 
 ```bash

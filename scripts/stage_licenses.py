@@ -16,8 +16,8 @@ def stage(output: Path, runtime_sources: Path | None = None):
     output.mkdir(parents=True, exist_ok=True)
     # Scan only license/notice files in the pinned dependencies, never copy
     # arbitrary cached application data or secrets into a release archive.
-    packages = ['compat-x-eui-neo/0.6.0', 'compat-x-freetype/2.13.3',
-        'compat-x-libpng/1.6.43', 'compat-x-yyjson/0.12.0', 'compat-x-tray/0.0.0-8dd1358',
+    packages = ['compat-x-huxerui/0.5.5', 'compat-x-freetype/2.13.3',
+        'compat-x-libpng/1.6.43', 'compat-x-yyjson/0.12.0',
         'compat-x-glfw/3.4', 'compat-x-glad/0.0.0-651a425', 'compat-x-khrplatform/2026.05.31',
         'compat-x-opengl/2026.05.31', 'compat-x-x11/1.8.13', 'compat-x-xcb/1.17.0',
         'compat-x-xorgproto/2025.1', 'compat-x-zlib/1.3.2', 'xim-x-zlib/1.3.1',
@@ -59,17 +59,11 @@ def stage(output: Path, runtime_sources: Path | None = None):
                     with archive.extractfile(entry) as source, target.open('wb') as file:
                         shutil.copyfileobj(source, file)
                     record(target)
-    # Header-only codecs carry their notices inside the header, rather than a
-    # standalone LICENSE file. Include complete pinned headers as source/notice
-    # material so no contributor attribution is synthesized or accidentally lost.
-    for name in ['stb_image.h', 'nanosvg.h', 'nanosvgrast.h', 'miniaudio.h']:
-        source = next((store / 'compat-x-eui-neo/0.6.0/eui-neo-0.6.0/3rd' / name
-                       for store in stores if (store / 'compat-x-eui-neo/0.6.0/eui-neo-0.6.0/3rd' / name).is_file()), None)
-        if source is not None:
-            target = output / 'eui-vendored-headers' / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            record(target)
+    # The eui-neo tray this used to cover vendored header-only codecs
+    # (stb_image, nanosvg, miniaudio) whose notices live inside the header.
+    # HuxerUI takes image and font decoding from normal packages instead
+    # (libpng, freetype, libjpeg-turbo), and those are collected above by their
+    # own LICENSE files, so there is nothing left to copy header by header.
     if not upstream_count:
         raise RuntimeError('no installed third-party license notices were found')
     manifest.sort(key=lambda entry: entry['path'])

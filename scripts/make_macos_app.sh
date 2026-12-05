@@ -66,7 +66,7 @@ mkdir -p "$MACOS" "$RESOURCES"
 
 install -m 0755 "$BINARY" "$MACOS/literouter"
 mkdir -p "$MACOS/assets"
-install -m 0644 "$REPO_ROOT/tray/assets/literouter-tray.png" "$MACOS/assets/literouter-tray.png"
+install -m 0644 "$REPO_ROOT/desktop/assets/literouter.png" "$MACOS/assets/literouter.png"
 for doc in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
     install -m 0644 "$REPO_ROOT/$doc" "$RESOURCES/$doc"
 done

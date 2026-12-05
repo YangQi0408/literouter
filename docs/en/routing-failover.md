@@ -35,11 +35,11 @@ In `literouter`, **decision logic is strictly decoupled from network I/O**:
 
 ## Automatic Model Mapping
 
-The web console's **Routes → Auto-map models** action generates explicit routes in bulk:
+The desktop console's **Routes → Automatic model mapping** action generates explicit routes in bulk:
 
 1. Open it to preview mappings from enabled providers' configured models. **Discover and match models** supplements these with model lists fetched using saved connections.
 2. Review public names and targets; rename or deselect entries as needed. For example, `openai/gpt-4o` and `gpt-4o` become a public `gpt-4o` route, while each target retains its original upstream model ID.
-3. Choose **Add N routes to draft**, then **Save changes** to activate them.
+3. Keep the entries you want and choose **Apply** to write and save them in one request.
 
 Matching recognizes known vendor namespaces, case, underscores/hyphens, and dots/hyphens. Unknown namespaces require exact names. Dates, versions, and suffixes such as `thinking`, `preview`, `mini`, or quantization labels are retained. These are name-based suggestions, not verification that capabilities or actual model versions are identical; review them before applying.
 

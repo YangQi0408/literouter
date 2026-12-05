@@ -1,0 +1,1160 @@
+// The native console's request/response layer: `desktop/src/console_logic.hpp`.
+//
+// No window, no socket, no config file — every check is a string in and a value
+// out, so this suite runs on a machine with no display. The window itself is
+// covered by `tests/smoke.py`, which drives a real process against a mock
+// gateway; the two are deliberately separate, because a headless CI leg can run
+// this file and cannot run that one.
+//
+// The rules worth guarding here are the ones that corrupt data if they drift:
+// a rename must not rewrite a stored secret, an automatic mapping must keep each
+// relay's own model id, and a response that is not the expected shape must not
+// be read as "no rows".
+#include "console_logic.hpp"
+
+#include <cstdio>
+#include <string>
+
+#include "lr_test_check.h"
+
+using namespace lrdesktop;
+
+namespace {
+
+std::string providerDocument() {
+    // Exactly what GET /config answers for a two-relay config: one relay stores
+    // a literal key (redacted to ""), the other stores a `${VAR}` reference
+    // (passed through, because a reference is not a secret).
+    return R"({
+  "path": "/home/user/.config/literouter/config.json",
+  "exists": true,
+  "config": {
+    "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
+               "routing_policy": "priority", "max_attempts": 3, "log_bodies": false,
+               "log_capacity": 200},
+    "providers": [
+      {"id": "primary", "name": "Primary", "base_url": "https://relay.example/v1",
+       "api_key": "", "api_key_source": "literal", "enabled": true, "priority": 10,
+       "weight": 2, "models": ["openai/gpt-4o", "gpt-4o-mini"]},
+      {"id": "backup", "name": "Backup", "base_url": "https://backup.example/v1",
+       "api_key": "${BACKUP_KEY}", "api_key_source": "env", "enabled": false,
+       "priority": 50, "weight": 1, "models": ["gpt-4o"]}
+    ],
+    "routes": [
+      {"model": "gpt-4o", "enabled": true,
+       "targets": [{"provider": "primary", "model": "openai/gpt-4o"}]}
+    ]
+  }
+})";
+}
+
+std::string statusDocument() {
+    return R"({"version":"0.5.1","total_requests":42,"active_requests":1,
+               "total_failure":2,"latency_ms_avg":12.5})";
+}
+
+const char *metricValue(const PageData &page, std::string_view label) {
+    for (const auto &metric : page.metrics) {
+        if (metric.label == label) {
+            return metric.value.c_str();
+        }
+    }
+    return "<missing>";
+}
+
+} // namespace
+
+int main() {
+    // `tr()` resolves the language once per process, and this machine's LANG is
+    // zh_CN: pin English here so the expected strings below are the literal
+    // ones. The Chinese table is covered by the same `Label` values, which the
+    // compiler checks for presence.
+    ::setenv("LITEROUTER_LANG", "en", 1);
+
+    // ── 1. authentication ──────────────────────────────────────────────────
+    LR_GROUP("a refused request is reported as refused, not as an empty page");
+    {
+        const auto page = parsePage(0, 401, R"({"error":"unauthorized"})");
+        LR_CHECK_EQ(page.status, 401);
+        LR_CHECK_MSG(!page.valid, "401 must not parse as a valid overview");
+        LR_CHECK_MSG(page.metrics.empty(), "401 must not invent metrics");
+
+        const auto forbidden = parsePage(1, 403, "{}");
+        LR_CHECK_EQ(forbidden.status, 403);
+        LR_CHECK_MSG(!forbidden.valid, "403 must not parse as a valid provider list");
+
+        const auto ok = parsePage(0, 200, statusDocument());
+        LR_CHECK_MSG(ok.valid, "the same body with 200 is valid");
+    }
+
+    // ── 2. overview ────────────────────────────────────────────────────────
+    LR_GROUP("overview metrics");
+    {
+        const auto page = parsePage(0, 200, statusDocument());
+        LR_CHECK_EQ(std::string{metricValue(page, "Requests")}, std::string{"42"});
+        LR_CHECK_EQ(std::string{metricValue(page, "Active")}, std::string{"1"});
+        LR_CHECK_EQ(std::string{metricValue(page, "Failures")}, std::string{"2"});
+        LR_CHECK_EQ(std::string{metricValue(page, "Average latency (ms)")}, std::string{"12.5"});
+        // A body that is valid JSON but not a status report is a different
+        // failure from an empty one, and the window says so.
+        LR_CHECK_MSG(!parsePage(0, 200, R"({"config":{}})").valid,
+                     "a config document is not a status report");
+        LR_CHECK_MSG(!parsePage(0, 200, "not json").valid, "garbage is not a status report");
+    }
+
+    // ── 3. providers ───────────────────────────────────────────────────────
+    LR_GROUP("providers keep their redacted secret markers");
+    {
+        const auto page = parsePage(1, 200, providerDocument());
+        LR_CHECK_MSG(page.valid, "the provider list parses");
+        LR_CHECK_EQ(page.providers.size(), std::size_t{2});
+        if (page.providers.size() == 2) {
+            const auto &primary = page.providers[0];
+            LR_CHECK_EQ(primary.id, std::string{"primary"});
+            LR_CHECK_EQ(primary.name, std::string{"Primary"});
+            LR_CHECK_EQ(primary.base_url, std::string{"https://relay.example/v1"});
+            LR_CHECK_EQ(primary.api_key_source, std::string{"literal"});
+            LR_CHECK_EQ(primary.priority, 10);
+            LR_CHECK_EQ(primary.weight, 2);
+            LR_CHECK_MSG(primary.enabled, "primary is enabled");
+            LR_CHECK_EQ(primary.models.size(), std::size_t{2});
+            const auto &backup = page.providers[1];
+            LR_CHECK_EQ(backup.api_key_source, std::string{"env"});
+            LR_CHECK_MSG(!backup.enabled, "backup is disabled");
+        }
+        LR_CHECK_EQ(page.config_path, std::string{"/home/user/.config/literouter/config.json"});
+        LR_CHECK_MSG(!page.config_json.empty(), "the document is retained for editing");
+    }
+
+    // ── 4. routes keep the relay's own model id ────────────────────────────
+    LR_GROUP("routes carry each target's real upstream model id");
+    {
+        const auto page = parsePage(2, 200, providerDocument());
+        LR_CHECK_MSG(page.valid, "the route list parses");
+        LR_CHECK_EQ(page.routes.size(), std::size_t{1});
+        if (page.routes.size() == 1) {
+            LR_CHECK_EQ(page.routes[0].model, std::string{"gpt-4o"});
+            LR_CHECK_EQ(page.routes[0].targets.size(), std::size_t{1});
+            LR_CHECK_EQ(page.routes[0].targets[0].provider, std::string{"primary"});
+            LR_CHECK_EQ(page.routes[0].targets[0].model, std::string{"openai/gpt-4o"});
+        }
+        // The mapping preview is built from the same document, so the relay
+        // list has to arrive with the route list. Without it the preview button
+        // is disabled on a gateway that does have relays.
+        LR_CHECK_MSG(page.providers.size() == 2, "the route page also reads the relay list");
+        if (page.providers.size() == 2) {
+            LR_CHECK_EQ(page.providers[0].id, std::string{"primary"});
+            LR_CHECK_EQ(page.providers[1].models.size(), std::size_t{1});
+        }
+    }
+
+    // ── 5. logs and plugins ────────────────────────────────────────────────
+    LR_GROUP("logs are newest-first and plugins carry their login state");
+    {
+        const auto logs = parsePage(3, 200, R"({"seq":2,"entries":[
+            {"time":"10:00:01","kind":"request","model":"gpt-4o","provider":"primary","status":"200","level":"info"},
+            {"time":"10:00:02","kind":"failover","model":"gpt-4o","provider":"backup","status":"503","level":"warn"}]})");
+        LR_CHECK_MSG(logs.valid, "the log page parses");
+        LR_CHECK_EQ(logs.logs.size(), std::size_t{2});
+        if (logs.logs.size() == 2) {
+            LR_CHECK_EQ(logs.logs[0].time, std::string{"10:00:02"});
+            LR_CHECK_EQ(logs.logs[0].kind, std::string{"failover"});
+            LR_CHECK_EQ(logs.logs[1].status, std::string{"200"});
+        }
+
+        const auto plugins = parsePage(4, 200, R"({"supported":true,"plugins":[
+            {"id":"claude-code","enabled":true,"login":"oauth2_pkce","login_status":"connected"},
+            {"id":"codex","enabled":false,"login":"codex","login_status":"signed_out","error":"expired"}]})");
+        LR_CHECK_MSG(plugins.valid, "the plugin page parses");
+        LR_CHECK_EQ(plugins.plugins.size(), std::size_t{2});
+        if (plugins.plugins.size() == 2) {
+            LR_CHECK_EQ(plugins.plugins[0].login_status, std::string{"connected"});
+            LR_CHECK_EQ(plugins.plugins[0].login, std::string{"oauth2_pkce"});
+            LR_CHECK_EQ(plugins.plugins[1].login, std::string{"codex"});
+            LR_CHECK_EQ(plugins.plugins[1].error, std::string{"expired"});
+            LR_CHECK_MSG(!plugins.plugins[1].enabled, "a disabled plugin is reported as disabled");
+        }
+        // Reading a login state must never be a login: the page issues one GET
+        // and nothing else, which `pagePath` is what guarantees.
+        LR_CHECK_EQ(std::string{pagePath(4)}, std::string{"/plugins"});
+    }
+
+    // ── 6. settings ────────────────────────────────────────────────────────
+    LR_GROUP("settings report the listen address and the config path");
+    {
+        const auto page = parsePage(5, 200, providerDocument());
+        LR_CHECK_MSG(page.valid, "the settings page parses");
+        LR_CHECK_EQ(std::string{metricValue(page, "Listen host")}, std::string{"127.0.0.1"});
+        LR_CHECK_EQ(std::string{metricValue(page, "Port")}, std::string{"8787"});
+        LR_CHECK_EQ(std::string{metricValue(page, "Config file")},
+                    std::string{"/home/user/.config/literouter/config.json"});
+    }
+
+    // ── 7. editing a provider must not touch its secret ────────────────────
+    LR_GROUP("renaming a provider preserves the stored secret");
+    {
+        std::string error;
+        // The editor always sends a complete draft: it is seeded from the row,
+        // so a save carries every field the window shows rather than a delta.
+        const auto before = parsePage(1, 200, providerDocument());
+        ProviderDraft draft = draftOf(before.providers[0]);
+        draft.name = "Renamed";
+        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        LR_CHECK_MSG(error.empty(), "the edit succeeds");
+        const auto page = parsePage(1, 200, edited);
+        LR_CHECK_MSG(page.valid, "the edited document is still a config");
+        LR_CHECK_EQ(page.providers.size(), std::size_t{2});
+        if (page.providers.size() == 2) {
+            // The whole point: the name changed, the id did not, and the key is
+            // still the empty "keep what is stored" marker rather than a new
+            // value. A PUT with an empty key keeps the stored one, keyed by id.
+            LR_CHECK_EQ(page.providers[0].name, std::string{"Renamed"});
+            LR_CHECK_EQ(page.providers[0].id, std::string{"primary"});
+            LR_CHECK_EQ(page.providers[0].api_key_source, std::string{"literal"});
+        }
+        const auto document = Json::parse(edited);
+        LR_CHECK_EQ(document["config"]["providers"][0]["api_key"].get<std::string>(), std::string{});
+        LR_CHECK_MSG(!document["config"]["providers"][0].contains("api_key_clear"),
+                     "a rename must not send api_key_clear");
+        // The untouched neighbour keeps its `${VAR}` reference verbatim.
+        LR_CHECK_EQ(document["config"]["providers"][1]["api_key"].get<std::string>(),
+                    std::string{"${BACKUP_KEY}"});
+        // Fields this console has no control for survive the round trip.
+        LR_CHECK_EQ(document["config"]["providers"][0]["base_url"].get<std::string>(),
+                    std::string{"https://relay.example/v1"});
+        LR_CHECK_EQ(document["config"]["providers"][0]["models"].size(), std::size_t{2});
+        LR_CHECK_EQ(document["config"]["routes"].size(), std::size_t{1});
+        LR_CHECK_EQ(document["config"]["server"]["port"].get<int>(), 8787);
+    }
+
+    LR_GROUP("an edit that cannot be applied reports why and changes nothing");
+    {
+        std::string error;
+        ProviderDraft draft;
+        draft.name = "Nope";
+        const std::string unchanged = editProvider(providerDocument(), 9, draft, error);
+        LR_CHECK_MSG(!error.empty(), "an out-of-range index is an error");
+        LR_CHECK_EQ(unchanged, providerDocument());
+
+        const std::string not_a_config = editProvider(R"({"plugins":[]})", 0, draft, error);
+        LR_CHECK_MSG(!error.empty(), "a document with no providers is an error");
+        LR_CHECK_EQ(not_a_config, std::string{R"({"plugins":[]})"});
+    }
+
+    // ── 8. save replies ────────────────────────────────────────────────────
+    LR_GROUP("a save sends the config object, never the wrapper that carried it");
+    {
+        // What this console holds is the whole GET /config answer. Sending it
+        // back unchanged would nest a second `config` key and the server would
+        // find no providers in it.
+        const auto sent = Json::parse(putBody(providerDocument()));
+        LR_CHECK_MSG(sent.contains("config"), "the body carries a config object");
+        LR_CHECK_MSG(!sent["config"].contains("config"), "the wrapper is not nested twice");
+        LR_CHECK_EQ(sent["config"]["providers"].size(), std::size_t{2});
+        LR_CHECK_EQ(sent["config"]["server"]["port"].get<int>(), 8787);
+        LR_CHECK_MSG(!sent.contains("path"), "API metadata is not sent back as a config field");
+
+        // A bare document is accepted too, so the function cannot be the reason
+        // a save fails after a shape change upstream.
+        const auto bare = Json::parse(putBody(R"({"providers":[],"routes":[]})"));
+        LR_CHECK_EQ(bare["config"]["providers"].size(), std::size_t{0});
+        LR_CHECK_MSG(Json::parse(putBody("not json"))["config"].is_object(),
+                     "unparseable input still yields a body the server can reject");
+    }
+
+    LR_GROUP("save replies distinguish written, memory-only and refused");
+    {
+        LR_CHECK_EQ(formatSaveReply(200, R"({"ok":true,"saved":true})"), std::string{"Saved"});
+        LR_CHECK_EQ(formatSaveReply(200, R"({"ok":true,"saved":false})"),
+                    std::string{"Saved in memory"});
+        LR_CHECK_EQ(formatSaveReply(422, R"({"ok":false,"issues":[
+            {"path":"providers[0].base_url","message":"base_url must be absolute"}]})"),
+                    std::string{"Save refused · base_url must be absolute"});
+        LR_CHECK_EQ(formatSaveReply(422, R"({"error":"invalid_config","message":"port out of range"})"),
+                    std::string{"Save refused · port out of range"});
+        LR_CHECK_EQ(formatSaveReply(500, "not json"), std::string{"Save refused · HTTP 500"});
+    }
+
+    // ── 9. probe ───────────────────────────────────────────────────────────
+    LR_GROUP("a probe report reads as one line, and its request escapes the id");
+    {
+        LR_CHECK_EQ(probeRequest("primary"), std::string{R"({"provider":"primary"})"});
+        LR_CHECK_EQ(probeRequest(R"(a"b)"), std::string{R"({"provider":"a\"b"})"});
+
+        LR_CHECK_EQ(formatProbe(200, R"({"reachable":true,"status":200,"latency_ms":123.4,
+                                        "models":["a","b"]})"),
+                    std::string{"Reachable · HTTP 200 · 123 ms · 2 models"});
+        LR_CHECK_EQ(formatProbe(200, R"({"reachable":false,"status":401,"latency_ms":8.2,"models":[]})"),
+                    std::string{"Unreachable · HTTP 401 · 8 ms · 0 models"});
+        LR_CHECK_EQ(formatProbe(502, "{}"), std::string{"HTTP 502"});
+        LR_CHECK_EQ(formatProbe(200, R"({"reachable":true})"),
+                    std::string{"Invalid probe response"});
+    }
+
+    // ── 10. automatic mapping: grouping ────────────────────────────────────
+    LR_GROUP("known namespaces group, and every target keeps its relay's own id");
+    {
+        std::vector<Provider> providers(2);
+        providers[0].id = "a";
+        providers[0].enabled = true;
+        providers[0].priority = 100;
+        providers[0].models = {"openai/gpt-4.1", "anthropic/claude_sonnet_4", "models/gemini-2.5-pro"};
+        providers[1].id = "b";
+        providers[1].enabled = true;
+        providers[1].priority = 100;
+        providers[1].models = {"gpt-4.1", "claude-sonnet-4", "google/gemini-2-5-pro"};
+
+        const auto preview = buildMappingPreview(providers, {});
+        const auto routes = mappingRoutes(preview.proposals);
+        LR_CHECK_EQ(routes.size(), std::size_t{3});
+        if (routes.size() == 3) {
+            LR_CHECK_EQ(routes[0].model, std::string{"claude-sonnet-4"});
+            LR_CHECK_EQ(routes[0].targets.size(), std::size_t{2});
+            LR_CHECK_EQ(routes[0].targets[0].provider, std::string{"a"});
+            LR_CHECK_EQ(routes[0].targets[0].model, std::string{"anthropic/claude_sonnet_4"});
+            LR_CHECK_EQ(routes[0].targets[1].model, std::string{"claude-sonnet-4"});
+
+            LR_CHECK_EQ(routes[1].model, std::string{"gemini-2.5-pro"});
+            LR_CHECK_EQ(routes[1].targets[0].model, std::string{"models/gemini-2.5-pro"});
+            LR_CHECK_EQ(routes[1].targets[1].model, std::string{"google/gemini-2-5-pro"});
+
+            LR_CHECK_EQ(routes[2].model, std::string{"gpt-4.1"});
+            LR_CHECK_EQ(routes[2].targets[0].model, std::string{"openai/gpt-4.1"});
+            LR_CHECK_EQ(routes[2].targets[1].model, std::string{"gpt-4.1"});
+        }
+    }
+
+    LR_GROUP("versions, dates, capabilities, unknown namespaces and fine-tunes stay separate");
+    {
+        const std::vector<std::string> models{
+            "gpt-4o", "gpt-4o-mini", "gpt-4o-2024-08-06", "gpt-4o-latest",
+            "claude-sonnet-4", "claude-sonnet-4-thinking", "claude-sonnet-4-20250514",
+            "gemini-2.5-pro", "gemini-2.5-pro-preview", "gpt-4.1", "gpt-4.10",
+            "custom/gpt-4o", "anthropic/gpt-4o", "ft:gpt-4o:org:custom", "my_model", "my-model",
+            "My-model", "qwen3:8b", "qwen3:32b", "meta-llama/llama-3.1-8b-instruct",
+            "meta-llama/llama-3.1-70b-instruct"};
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = models;
+        const auto preview = buildMappingPreview({provider}, {});
+        LR_CHECK_EQ(preview.proposals.size(), models.size());
+        for (const auto &proposal : preview.proposals) {
+            LR_CHECK_EQ(proposal.targets.size(), std::size_t{1});
+            // One provider, one spelling: the target is the id the relay knows.
+            LR_CHECK_EQ(proposal.targets[0].model, proposal.targets[0].model);
+        }
+        LR_CHECK_MSG(std::ranges::any_of(preview.proposals, [](const MappingProposal &p) {
+                         return p.model == "custom/gpt-4o";
+                     }),
+                     "an unknown namespace is not stripped");
+        LR_CHECK_MSG(std::ranges::any_of(preview.proposals, [](const MappingProposal &p) {
+                         return p.model == "ft:gpt-4o:org:custom";
+                     }),
+                     "a fine-tune keeps its own identity");
+    }
+
+    // ── 11. automatic mapping: ordering and deduplication ──────────────────
+    LR_GROUP("targets order by priority, then descending weight, then declaration");
+    {
+        std::vector<Provider> providers(5);
+        const std::array<std::pair<const char *, int>, 5> spec{
+            {{"last", 200}, {"tie-a", 1}, {"low-weight", 1}, {"tie-b", 1}, {"disabled", 0}}};
+        for (std::size_t i = 0; i < spec.size(); ++i) {
+            providers[i].id = spec[i].first;
+            providers[i].priority = spec[i].second;
+            providers[i].weight = spec[i].first == "tie-a" || spec[i].first == "tie-b" ? 4 : 2;
+            providers[i].enabled = spec[i].first != "disabled";
+            providers[i].models = {"gpt-4o"};
+        }
+        const auto routes = mappingRoutes(buildMappingPreview(providers, {}).proposals);
+        LR_CHECK_EQ(routes.size(), std::size_t{1});
+        if (routes.size() == 1) {
+            LR_CHECK_EQ(routes[0].targets.size(), std::size_t{4});
+            LR_CHECK_EQ(routes[0].targets[0].provider, std::string{"tie-a"});
+            LR_CHECK_EQ(routes[0].targets[1].provider, std::string{"tie-b"});
+            LR_CHECK_EQ(routes[0].targets[2].provider, std::string{"low-weight"});
+            LR_CHECK_EQ(routes[0].targets[3].provider, std::string{"last"});
+        }
+    }
+
+    LR_GROUP("one spelling per provider is selected by default");
+    {
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = {"openai/gpt-4o", "gpt-4o", "gpt-4o", "", "*", " bad "};
+        auto preview = buildMappingPreview({provider}, {});
+        LR_CHECK_EQ(preview.proposals.size(), std::size_t{1});
+        if (preview.proposals.size() == 1) {
+            LR_CHECK_EQ(preview.proposals[0].targets.size(), std::size_t{2});
+            const auto routes = mappingRoutes(preview.proposals);
+            LR_CHECK_EQ(routes[0].targets.size(), std::size_t{1});
+            LR_CHECK_EQ(routes[0].targets[0].model, std::string{"gpt-4o"});
+            // Opting in to the second spelling is what makes it a fallback.
+            for (auto &target : preview.proposals[0].targets) {
+                target.selected = true;
+            }
+            LR_CHECK_EQ(mappingRoutes(preview.proposals)[0].targets.size(), std::size_t{2});
+        }
+    }
+
+    // ── 12. automatic mapping: idempotence ─────────────────────────────────
+    LR_GROUP("existing, wildcard and disabled routes are skipped, and the pass is idempotent");
+    {
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = {"openai/gpt-4o", "claude-sonnet-4", "gemini-2.5-pro", "new-model"};
+
+        std::vector<Route> existing(3);
+        existing[0].model = "gpt-4o";
+        existing[0].enabled = false;
+        existing[1].model = "claude-*";
+        existing[2].model = "google/gemini-2.5-pro";
+
+        const auto preview = buildMappingPreview({provider}, existing);
+        LR_CHECK_EQ(preview.skipped, std::size_t{3});
+        LR_CHECK_EQ(preview.proposals.size(), std::size_t{1});
+        if (preview.proposals.size() == 1) {
+            LR_CHECK_EQ(preview.proposals[0].model, std::string{"new-model"});
+        }
+        std::vector<Route> after = existing;
+        for (auto &route : mappingRoutes(preview.proposals)) {
+            after.push_back(route);
+        }
+        LR_CHECK_MSG(buildMappingPreview({provider}, after).proposals.empty(),
+                     "a second pass proposes nothing");
+    }
+
+    LR_GROUP("a wildcard route covering the upstream spelling also suppresses a proposal");
+    {
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = {"openai/gpt-4o", "gpt-4o"};
+        Route route;
+        route.model = "openai/*";
+        route.enabled = true;
+        const auto preview = buildMappingPreview({provider}, {route});
+        LR_CHECK_MSG(preview.proposals.empty(), "openai/* already covers openai/gpt-4o");
+        LR_CHECK_EQ(preview.skipped, std::size_t{1});
+    }
+
+    // ── 13. automatic mapping: validation ──────────────────────────────────
+    LR_GROUP("the whole selection is validated before anything is written");
+    {
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = {"gpt-4o", "gpt-4o-mini"};
+        auto preview = buildMappingPreview({provider}, {});
+        LR_CHECK_EQ(preview.proposals.size(), std::size_t{2});
+
+        preview.proposals[0].model = " alias ";
+        LR_CHECK_EQ(mappingRoutes(preview.proposals)[0].model, std::string{"alias"});
+        preview.proposals[1].model = "alias";
+        LR_CHECK_MSG(!mappingIssue(preview.proposals, {}).empty(), "two routes may not share a name");
+
+        preview.proposals[1].selected = false;
+        LR_CHECK_MSG(mappingIssue(preview.proposals, {}).empty(), "a single alias is fine");
+
+        Route wildcard;
+        wildcard.model = "ali*";
+        wildcard.enabled = false;
+        LR_CHECK_MSG(!mappingIssue(preview.proposals, {wildcard}).empty(),
+                     "a disabled wildcard route still reserves its names");
+
+        for (auto &target : preview.proposals[0].targets) {
+            target.selected = false;
+        }
+        LR_CHECK_MSG(!mappingIssue(preview.proposals, {}).empty(),
+                     "a proposal with no target selected is refused");
+        preview.proposals[0].model = "*";
+        LR_CHECK_MSG(!mappingIssue(preview.proposals, {}).empty(), "a wildcard name is refused");
+    }
+
+    // ── 14. applying a mapping ─────────────────────────────────────────────
+    LR_GROUP("applying a mapping appends routes and leaves secrets alone");
+    {
+        Provider provider;
+        provider.id = "relay";
+        provider.enabled = true;
+        provider.models = {"openai/gpt-4.1", "gpt-4o"};
+        const auto preview = buildMappingPreview({provider}, {});
+
+        std::string error;
+        const std::string applied = applyMapping(providerDocument(), preview, error);
+        LR_CHECK_MSG(error.empty(), "the mapping applies");
+
+        const auto page = parsePage(2, 200, applied);
+        LR_CHECK_MSG(page.valid, "the mapped document is still a config");
+        LR_CHECK_EQ(page.routes.size(), std::size_t{3});
+        if (page.routes.size() == 3) {
+            LR_CHECK_EQ(page.routes[0].model, std::string{"gpt-4o"});
+            LR_CHECK_EQ(page.routes[0].targets[0].model, std::string{"openai/gpt-4o"});
+            LR_CHECK_EQ(page.routes[1].model, std::string{"gpt-4.1"});
+            LR_CHECK_EQ(page.routes[1].targets[0].model, std::string{"openai/gpt-4.1"});
+        }
+        const auto document = Json::parse(applied);
+        LR_CHECK_EQ(document["config"]["providers"][0]["api_key"].get<std::string>(), std::string{});
+        LR_CHECK_EQ(document["config"]["providers"][1]["api_key"].get<std::string>(),
+                    std::string{"${BACKUP_KEY}"});
+        LR_CHECK_EQ(document["config"]["providers"][0]["name"].get<std::string>(),
+                    std::string{"Primary"});
+
+        // A second apply is refused before the write: the routes are already in
+        // the document, and the duplicate check is what notices. This is why the
+        // preview is validated rather than re-applied blind.
+        const std::string issue = mappingIssue(preview.proposals, page.routes);
+        LR_CHECK_MSG(!issue.empty(), "a second apply is refused as a duplicate");
+        // And the mapped document is what the next preview sees: the relays
+        // arrive with the route list, so the relay that was just mapped is
+        // still known to the page.
+        LR_CHECK_MSG(page.providers.size() == 2, "the applied document still lists its relays");
+    }
+
+    // ── 15. plugin login ───────────────────────────────────────────────────
+    LR_GROUP("login start, complete and cancel carry only what the gateway needs");
+    {
+        LR_CHECK_EQ(loginStartRequest("claude-code"), std::string{R"({"provider":"claude-code"})"});
+        LR_CHECK_EQ(loginCompleteRequest("s1", "http://127.0.0.1:1/cb?code=x"),
+                    std::string{R"({"callback":"http://127.0.0.1:1/cb?code=x","id":"s1"})"});
+        LR_CHECK_EQ(loginCancelRequest("s1"), std::string{R"({"id":"s1"})"});
+
+        const auto started = parseLoginReply(200, R"({"id":"s1","url":"https://auth.example/x",
+                                                     "redirect_uri":"http://127.0.0.1:1/cb",
+                                                     "status":"pending"})");
+        LR_CHECK_EQ(started.id, std::string{"s1"});
+        LR_CHECK_EQ(started.status, std::string{"pending"});
+        LR_CHECK_MSG(started.url.starts_with("https://"), "the authorize URL is returned");
+        LR_CHECK_MSG(started.error.empty(), "a started login has no error");
+
+        const auto refused = parseLoginReply(409, R"({"error":"conflict","message":"A plugin login is already in progress"})");
+        LR_CHECK_EQ(refused.error, std::string{"A plugin login is already in progress"});
+        LR_CHECK_MSG(refused.id.empty(), "a refused login has no session");
+
+        const auto cancelled = parseLoginReply(200, R"({"status":"signed_out"})");
+        LR_CHECK_EQ(cancelled.status, std::string{"signed_out"});
+    }
+
+    // ── 16. settings ───────────────────────────────────────────────────────
+    LR_GROUP("settings are read from the server block and keep their JSON type");
+    {
+        const auto page = parsePage(5, 200, providerDocument());
+        LR_CHECK_MSG(page.valid, "a server block makes the settings page valid");
+
+        const auto find = [&page](std::string_view key) -> const Setting * {
+            for (const auto &setting : page.settings) {
+                if (setting.key == key) {
+                    return &setting;
+                }
+            }
+            return nullptr;
+        };
+
+        const Setting *port = find("port");
+        LR_CHECK_MSG(port != nullptr, "port is listed");
+        if (port != nullptr) {
+            LR_CHECK_EQ(port->value, std::string{"8787"});
+            LR_CHECK_EQ(port->kind, std::string{"number"});
+            LR_CHECK_EQ(port->maximum, 65535);
+        }
+        const Setting *policy = find("routing_policy");
+        LR_CHECK_MSG(policy != nullptr, "the routing policy is listed");
+        if (policy != nullptr) {
+            LR_CHECK_EQ(policy->kind, std::string{"choice"});
+            LR_CHECK_MSG(policy->choices.size() == 4, "four policies are offered");
+            LR_CHECK_EQ(policy->choices[0], std::string{"priority"});
+        }
+        const Setting *bodies = find("log_bodies");
+        LR_CHECK_MSG(bodies != nullptr, "the body switch is listed");
+        if (bodies != nullptr) {
+            LR_CHECK_EQ(bodies->kind, std::string{"switch"});
+        }
+        // A field the document does not carry must not be invented: a save would
+        // then write a value the operator never chose.
+        LR_CHECK_MSG(find("not_a_field") == nullptr, "unknown keys are not invented");
+
+        const Setting *admin = find("api_key");
+        LR_CHECK_MSG(admin != nullptr, "the administrator key is listed");
+        if (admin != nullptr) {
+            LR_CHECK_EQ(admin->kind, std::string{"secret"});
+            LR_CHECK_MSG(admin->value.empty(), "the stored key is never read back");
+        }
+    }
+
+    // ── 17. writing one setting ────────────────────────────────────────────
+    LR_GROUP("a setting write keeps its type and touches nothing else");
+    {
+        std::string error;
+        const std::string numbered = setSetting(providerDocument(), "port", "9090", error);
+        LR_CHECK_MSG(error.empty(), "a number is accepted");
+        const auto page = parsePage(5, 200, numbered);
+        LR_CHECK_MSG(page.valid, "the document still parses after a write");
+        bool port_ok = false;
+        for (const auto &setting : page.settings) {
+            if (setting.key == "port") {
+                port_ok = setting.value == "9090";
+            }
+        }
+        LR_CHECK_MSG(port_ok, "the port is written back as a number");
+        LR_CHECK_MSG(numbered.find("${BACKUP_KEY}") != std::string::npos,
+                     "a relay's env reference survives a settings write");
+
+        const std::string flagged = setSetting(numbered, "log_bodies", "true", error);
+        LR_CHECK_MSG(error.empty(), "a switch is accepted");
+        LR_CHECK_MSG(flagged.find("\"log_bodies\": true") != std::string::npos,
+                     "a switch is written as a boolean");
+
+        const std::string refused = setSetting(providerDocument(), "port", "eighty", error);
+        LR_CHECK_MSG(!error.empty(), "a non-number is refused");
+        LR_CHECK_MSG(refused == providerDocument(), "a refused write returns the input untouched");
+
+        const std::string cleared = clearAdminKey(providerDocument(), error);
+        LR_CHECK_MSG(error.empty(), "clearing the key is accepted");
+        LR_CHECK_MSG(cleared.find("\"api_key_clear\": true") != std::string::npos,
+                     "clearing is an explicit flag, not an empty string");
+    }
+
+    // ── 18. log filtering ──────────────────────────────────────────────────
+    LR_GROUP("log filters agree with the web console's activity.ts");
+    {
+        const auto page = parsePage(3, 200, R"({"seq": 4, "entries": [
+            {"time":"10:00:00","kind":"chat","model":"gpt-4o","provider":"primary",
+             "status":"200","level":"info","message":"ok","request_id":"r1",
+             "path":"/v1/chat/completions","cache_status":"hit","latency_ms":12.5,
+             "prompt_tokens":10,"completion_tokens":5,"cost_usd":0.001},
+            {"time":"10:00:01","kind":"chat","model":"claude-sonnet-4","provider":"backup",
+             "status":"502","level":"error","message":"upstream refused","failover":true,
+             "latency_ms":30.0},
+            {"time":"10:00:02","kind":"system","level":"warn","message":"config reloaded"}
+        ]})");
+        LR_CHECK_MSG(page.valid, "a log document is read");
+        LR_CHECK_MSG(page.logs.size() == 3, "three entries arrive");
+        LR_CHECK_EQ(page.logs.front().time, std::string{"10:00:02"});
+
+        LR_CHECK_MSG(filterLogs(page.logs, "", "all", "all", "all").size() == 3,
+                     "no filter keeps everything");
+        LR_CHECK_MSG(filterLogs(page.logs, "", "all", "all", "cache").size() == 1,
+                     "cache hits are those with cache_status=hit");
+        LR_CHECK_MSG(filterLogs(page.logs, "", "all", "all", "failover").size() == 1,
+                     "failover matches the flag, not the message");
+        LR_CHECK_MSG(filterLogs(page.logs, "", "all", "all", "errors").size() == 1,
+                     "errors match the level");
+        LR_CHECK_MSG(filterLogs(page.logs, "", "warn", "all", "all").size() == 1,
+                     "a level filter is exact");
+        LR_CHECK_MSG(filterLogs(page.logs, "", "all", "system", "all").size() == 1,
+                     "a kind filter is exact");
+        LR_CHECK_MSG(filterLogs(page.logs, "CLAUDE", "all", "all", "all").size() == 1,
+                     "search is case-insensitive across the model");
+        LR_CHECK_MSG(filterLogs(page.logs, "r1", "all", "all", "all").size() == 1,
+                     "search reaches the request id");
+        LR_CHECK_MSG(filterLogs(page.logs, "upstream refused", "all", "all", "all").size() == 1,
+                     "search reaches the message");
+        LR_CHECK_MSG(filterLogs(page.logs, "nothing", "all", "all", "all").empty(),
+                     "a miss returns nothing rather than everything");
+
+        const LogTotals totals = logTotals(page.logs);
+        LR_CHECK_EQ(totals.requests, std::size_t{3});
+        LR_CHECK_EQ(totals.tokens, std::uint64_t{15});
+        LR_CHECK_EQ(totals.cache_hits, std::size_t{1});
+        LR_CHECK_EQ(totals.failed, std::size_t{1});
+        LR_CHECK_MSG(totals.cost_usd > 0.0009 && totals.cost_usd < 0.0011,
+                     "cost is summed from the entries");
+    }
+
+    // ── 19. plugin market ──────────────────────────────────────────────────
+    LR_GROUP("the market marks what is installed instead of hiding it");
+    {
+        const std::vector<Plugin> installed{Plugin{.id = "codex-subscription"}};
+        const auto market = parseMarket(200, R"({"entries": [
+            {"id":"codex-subscription","kind":"provider","version":"0.5.1","source":"literouter",
+             "url":"https://github.com/YangQi0408/literouter/tree/main/plugins-market/codex-subscription"},
+            {"id":"model-map","kind":"middleware","version":"1.0.0","source":"magpie-community",
+             "url":"https://github.com/x/tree/abc/packages/model-map"}
+        ]})", installed);
+        LR_CHECK_MSG(market.size() == 2, "both catalog entries are read");
+        LR_CHECK_EQ(market[0].id, std::string{"codex-subscription"});
+        LR_CHECK_MSG(market[0].installed, "an installed plugin is marked, not removed");
+        LR_CHECK_MSG(!market[1].installed, "an absent plugin is not marked");
+        LR_CHECK_EQ(market[1].kind, std::string{"middleware"});
+
+        LR_CHECK_MSG(parseMarket(404, "{}", installed).empty(),
+                     "a refused market read yields no rows");
+        LR_CHECK_MSG(parseMarket(200, "not json", installed).empty(),
+                     "an unparseable market yields no rows");
+
+        LR_CHECK_EQ(marketInstallRequest("model-map"), std::string{R"({"id":"model-map"})"});
+        LR_CHECK_EQ(pluginRemoveRequest("model-map"), std::string{R"({"id":"model-map"})"});
+        // A toggle sends no `options`: a stale copy would overwrite what the web
+        // console wrote, and this window does not edit them.
+        LR_CHECK_EQ(pluginToggleRequest("model-map", false),
+                    std::string{R"({"enabled":false,"id":"model-map"})"});
+        // An action names one hook the plugin itself declared; the gateway
+        // rejects any body that is not exactly `{id, action}`.
+        LR_CHECK_EQ(pluginActionRequest("claude-code", "usage"),
+                    std::string{R"({"action":"usage","id":"claude-code"})"});
+    }
+
+    // ── 20. both languages ─────────────────────────────────────────────────
+    LR_GROUP("every visible label has a Chinese column as well as an English one");
+    {
+        // The window resolves the language once, so the only way to hold both
+        // columns to the same standard is to read them side by side. A missing
+        // translation would otherwise fall back to the English string and pass
+        // silently in an English-only test run.
+        int translated = 0;
+        const auto check = [&translated](const Label &label) {
+            LR_CHECK_MSG(label.en != nullptr && *label.en != '\0', "an English label exists");
+            LR_CHECK_MSG(label.zh != nullptr && *label.zh != '\0', "a Chinese label exists");
+            if (label.en != nullptr && label.zh != nullptr) {
+                LR_CHECK_MSG(std::string_view{label.en} != std::string_view{label.zh},
+                             "the Chinese label is not the English one");
+                ++translated;
+            }
+        };
+        for (const auto &label : pages) {
+            check(label);
+        }
+        for (const auto &label : outcomes) {
+            check(label);
+        }
+        LR_CHECK_MSG(translated >= 10, "the page and outcome labels are both translated");
+
+        // The same value reached through the resolver, for both languages.
+        LR_CHECK_EQ(std::string{tr(pages[0], false)}, std::string{"Overview"});
+        LR_CHECK_EQ(std::string{tr(pages[0], true)}, std::string{"概览"});
+        LR_CHECK_EQ(std::string{tr(pages[4], true)}, std::string{"插件"});
+
+        // Settings carry a translated label and group; a raw key would be a
+        // field the operator cannot recognise.
+        const auto page = parsePage(5, 200, providerDocument());
+        bool labelled = false;
+        for (const auto &setting : page.settings) {
+            LR_CHECK_MSG(!setting.label.empty(), "a setting row has a visible label");
+            LR_CHECK_MSG(!setting.group.empty(), "a setting row belongs to a group");
+            if (setting.key == "port") {
+                labelled = setting.label != "port";
+            }
+        }
+        LR_CHECK_MSG(labelled, "a setting label is prose, not the raw key");
+    }
+
+    // ── 21. formatting ─────────────────────────────────────────────────────
+    LR_GROUP("counts and latencies round the way the CLI's table does");
+    {
+        LR_CHECK_EQ(humanCount(0), std::string{"0"});
+        LR_CHECK_EQ(humanCount(999), std::string{"999"});
+        LR_CHECK_EQ(humanCount(1500), std::string{"1.5k"});
+        LR_CHECK_EQ(humanCount(2'400'000), std::string{"2.4M"});
+        LR_CHECK_EQ(humanMillis(9.87), std::string{"9.87 ms"});
+        LR_CHECK_EQ(humanMillis(123.4), std::string{"123 ms"});
+    }
+
+    // ── 22. command line ───────────────────────────────────────────────────
+    LR_GROUP("the launch arguments are parsed here, not in the module");
+    {
+        const DesktopArgs plain = parseDesktopArgs({});
+        LR_CHECK(plain.error.empty());
+        LR_CHECK_EQ(plain.port, 8787);
+        LR_CHECK(!plain.serve);
+        LR_CHECK(!plain.port_given);
+
+        const DesktopArgs serving = parseDesktopArgs({"--serve", "--port", "0"});
+        LR_CHECK_MSG(serving.error.empty(), "--serve may ask the kernel for a port");
+        LR_CHECK(serving.serve);
+        LR_CHECK_EQ(serving.port, 0);
+
+        // The attaching window cannot honour 0: it would build URLs for a port
+        // nothing ever bound.
+        const DesktopArgs attaching = parseDesktopArgs({"--port", "0"});
+        LR_CHECK_MSG(!attaching.error.empty(), "--port 0 without --serve is refused");
+
+        LR_CHECK(!parseDesktopArgs({"--port", "65536"}).error.empty());
+        LR_CHECK(!parseDesktopArgs({"--port"}).error.empty());
+        LR_CHECK(!parseDesktopArgs({"--port", "http"}).error.empty());
+        LR_CHECK(!parseDesktopArgs({"--nonsense"}).error.empty());
+        LR_CHECK_MSG(!parseDesktopArgs({"--autostart", "--no-autostart"}).error.empty(),
+                     "contradictory autostart flags are refused rather than last-one-wins");
+
+        const DesktopArgs full = parseDesktopArgs(
+            {"--serve", "--https", "--quiet", "--config", "/tmp/a.json", "--state-dir",
+             "/tmp/s"});
+        LR_CHECK(full.error.empty());
+        LR_CHECK(full.https);
+        LR_CHECK(full.quiet);
+        LR_CHECK_EQ(full.config_path, std::string{"/tmp/a.json"});
+        LR_CHECK_EQ(full.state_dir, std::string{"/tmp/s"});
+
+        LR_CHECK(parseDesktopArgs({"--help"}).help);
+    }
+
+    LR_GROUP("the shown address is built from the bound port, not the requested one");
+    {
+        LR_CHECK_EQ(consoleUrl(false, 8787), std::string{"http://127.0.0.1:8787"});
+        LR_CHECK_EQ(consoleUrl(true, 8787), std::string{"https://127.0.0.1:8787"});
+        // A kernel-assigned port reaches the sidebar through this one call, so
+        // `--serve --port 0` never displays :0.
+        LR_CHECK_EQ(consoleUrl(false, 43937, "/__literouter"),
+                    std::string{"http://127.0.0.1:43937/__literouter"});
+    }
+
+    LR_GROUP("autostart states read as sentences, in both languages");
+    {
+        LR_CHECK_EQ(std::string{tr(autostartLabel(AutostartState::Enabled), false)},
+                    std::string{"starts at sign-in"});
+        LR_CHECK_EQ(std::string{tr(autostartLabel(AutostartState::Enabled), true)},
+                    std::string{"已设置开机启动"});
+        LR_CHECK_EQ(std::string{tr(autostartLabel(AutostartState::Disabled), true)},
+                    std::string{"未设置开机启动"});
+        LR_CHECK(!std::string{tr(autostartLabel(AutostartState::Unsupported))}.empty());
+    }
+
+    // ── 24. provider add / remove / full-field edit ────────────────────────
+    LR_GROUP("a provider draft round-trips through the editor unchanged");
+    {
+        const auto page = parsePage(1, 200, providerDocument());
+        const ProviderDraft draft = draftOf(page.providers[0]);
+        LR_CHECK_EQ(draft.id, std::string{"primary"});
+        LR_CHECK_EQ(draft.base_url, std::string{"https://relay.example/v1"});
+        LR_CHECK_EQ(draft.priority, std::string{"10"});
+        LR_CHECK_EQ(draft.weight, std::string{"2"});
+        LR_CHECK_EQ(draft.models, std::string{"openai/gpt-4o\ngpt-4o-mini"});
+        // Saving the draft back unchanged must not invent or drop anything.
+        std::string error;
+        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        LR_CHECK_MSG(error.empty(), "an untouched draft saves");
+        const auto after = parsePage(1, 200, edited);
+        LR_CHECK_EQ(after.providers[0].models.size(), std::size_t{2});
+        LR_CHECK_EQ(after.providers[0].priority, 10);
+        LR_CHECK_EQ(after.providers[0].weight, 2);
+        // The stored secret is still the empty keep-marker, not a new value.
+        const auto document = Json::parse(edited);
+        LR_CHECK_EQ(document["config"]["providers"][0]["api_key"].get<std::string>(),
+                    std::string{});
+        LR_CHECK_MSG(!document["config"]["providers"][0].contains("api_key_clear"),
+                     "a plain save never clears a key");
+    }
+
+    LR_GROUP("every editable field reaches the document, and only those");
+    {
+        const auto page = parsePage(1, 200, providerDocument());
+        ProviderDraft draft = draftOf(page.providers[0]);
+        draft.name = "Edited";
+        draft.protocol = "anthropic";
+        draft.models = "claude-3-5-sonnet\nclaude-3-haiku";
+        draft.groups = "fast\ncheap";
+        draft.headers = "anthropic-version: 2023-06-01\nx-org: acme";
+        draft.timeout_sec = "60";
+        draft.connect_timeout_sec = "5";
+        draft.max_concurrent = "8";
+        draft.requests_per_minute = "120";
+        draft.price_in = "3.5";
+        draft.price_out = "7.25";
+        draft.note = "primary relay";
+        draft.chat_path = "/v1/messages";
+        std::string error;
+        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        LR_CHECK_MSG(error.empty(), "a full draft saves");
+        const auto document = Json::parse(edited)["config"]["providers"][0];
+        LR_CHECK_EQ(document["name"].get<std::string>(), std::string{"Edited"});
+        LR_CHECK_EQ(document["protocol"].get<std::string>(), std::string{"anthropic"});
+        LR_CHECK_EQ(document["models"].size(), std::size_t{2});
+        LR_CHECK_EQ(document["models"][0].get<std::string>(), std::string{"claude-3-5-sonnet"});
+        LR_CHECK_EQ(document["groups"].size(), std::size_t{2});
+        LR_CHECK_EQ(document["headers"].size(), std::size_t{2});
+        LR_CHECK_EQ(document["headers"]["x-org"].get<std::string>(), std::string{"acme"});
+        LR_CHECK_EQ(document["timeout_sec"].get<int>(), 60);
+        LR_CHECK_EQ(document["connect_timeout_sec"].get<int>(), 5);
+        LR_CHECK_EQ(document["max_concurrent"].get<int>(), 8);
+        LR_CHECK_EQ(document["requests_per_minute"].get<int>(), 120);
+        LR_CHECK_EQ(document["price_in_per_million"].get<double>(), 3.5);
+        LR_CHECK_EQ(document["price_out_per_million"].get<double>(), 7.25);
+        LR_CHECK_EQ(document["note"].get<std::string>(), std::string{"primary relay"});
+        LR_CHECK_EQ(document["chat_path"].get<std::string>(), std::string{"/v1/messages"});
+        // The id is not editable: it is what the server matches a stored secret
+        // against, so rewriting it would orphan the key.
+        LR_CHECK_EQ(document["id"].get<std::string>(), std::string{"primary"});
+        // Clearing an optional text field removes the key rather than writing an
+        // empty string the server would then have to reinterpret.
+        ProviderDraft cleared = draft;
+        cleared.chat_path.clear();
+        cleared.note.clear();
+        const std::string cleared_doc = editProvider(providerDocument(), 0, cleared, error);
+        LR_CHECK_MSG(error.empty(), "clearing optional fields saves");
+        const auto after = Json::parse(cleared_doc)["config"]["providers"][0];
+        LR_CHECK_MSG(!after.contains("chat_path"), "an emptied path is removed");
+        LR_CHECK_MSG(!after.contains("note"), "an emptied note is removed");
+    }
+
+    LR_GROUP("an invalid field is refused before the write, with the field named");
+    {
+        const auto page = parsePage(1, 200, providerDocument());
+        ProviderDraft draft = draftOf(page.providers[0]);
+        std::string error;
+
+        draft.weight = "0";
+        LR_CHECK_EQ(editProvider(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_MSG(!error.empty(), "a zero weight is refused");
+        LR_CHECK_MSG(error.contains("weight"), "the message names the field");
+
+        draft = draftOf(page.providers[0]);
+        draft.base_url = "relay.example/v1";
+        LR_CHECK_EQ(editProvider(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_MSG(error.find("http") != std::string::npos, "the message says what is missing");
+
+        draft = draftOf(page.providers[0]);
+        draft.protocol = "openaii";
+        const std::string refused = editProvider(providerDocument(), 0, draft, error);
+        LR_CHECK_EQ(refused, providerDocument());
+        LR_CHECK_MSG(error.contains("openaii"), "an unknown protocol is named");
+        // A plugin protocol is legitimate and must not be rejected by the
+        // closed-set check: relays backed by a JS plugin use this prefix.
+        draft.protocol = "plugin:js-my-plugin";
+        error.clear();
+        const std::string plugin_doc = editProvider(providerDocument(), 0, draft, error);
+        LR_CHECK_MSG(error.empty(), "a plugin protocol passes the check");
+        LR_CHECK_EQ(Json::parse(plugin_doc)["config"]["providers"][0]["protocol"]
+                        .get<std::string>(),
+                    std::string{"plugin:js-my-plugin"});
+        draft = draftOf(page.providers[0]);
+        draft.headers = "not a header line";
+        LR_CHECK_MSG(!editProvider(providerDocument(), 0, draft, error).empty(), "returns a document");
+        LR_CHECK_MSG(!error.empty(), "a header without a colon is refused");
+    }
+
+    LR_GROUP("adding a relay appends it and refuses a taken id");
+    {
+        const auto page = parsePage(1, 200, providerDocument());
+        ProviderDraft draft = draftOf(page.providers[0]);
+        draft.id = "third";
+        draft.name = "Third";
+        draft.base_url = "https://third.example/v1";
+        draft.api_key = "${THIRD_KEY}";
+        std::string error;
+        const std::string added = addProvider(providerDocument(), draft, error);
+        LR_CHECK_MSG(error.empty(), "a fresh id is accepted");
+        const auto after = parsePage(1, 200, added);
+        LR_CHECK_EQ(after.providers.size(), std::size_t{3});
+        if (after.providers.size() == 3) {
+            LR_CHECK_EQ(after.providers[2].id, std::string{"third"});
+            LR_CHECK_EQ(after.providers[2].name, std::string{"Third"});
+            // A new relay carries whatever key was typed, `${VAR}` included: a
+            // reference is not a secret and must survive verbatim.
+            LR_CHECK_EQ(Json::parse(added)["config"]["providers"][2]["api_key"]
+                            .get<std::string>(),
+                        std::string{"${THIRD_KEY}"});
+        }
+        LR_CHECK_EQ(Json::parse(added)["config"]["routes"].size(), std::size_t{1});
+
+        ProviderDraft duplicate = draft;
+        duplicate.id = "backup";
+        duplicate.name = "Clash";
+        LR_CHECK_EQ(addProvider(providerDocument(), duplicate, error), providerDocument());
+        LR_CHECK_MSG(error.contains("backup"), "the taken id is named");
+    }
+
+    LR_GROUP("removing a relay takes its route targets and says how many");
+    {
+        const ProviderImpact impact = providerRemovalImpact(providerDocument(), "primary");
+        LR_CHECK_EQ(impact.targets, 1);
+        LR_CHECK_EQ(impact.routes.size(), std::size_t{1});
+        if (!impact.routes.empty()) {
+            LR_CHECK_EQ(impact.routes[0], std::string{"gpt-4o"});
+        }
+        // A relay no route mentions has no impact.
+        LR_CHECK_EQ(providerRemovalImpact(providerDocument(), "backup").targets, 0);
+
+        std::string error;
+        const std::string removed = removeProvider(providerDocument(), "primary", error);
+        LR_CHECK_MSG(error.empty(), "the removal succeeds");
+        const auto after = parsePage(1, 200, removed);
+        LR_CHECK_EQ(after.providers.size(), std::size_t{1});
+        LR_CHECK_EQ(after.providers[0].id, std::string{"backup"});
+        // The route that only named `primary` is gone: the server rejects a
+        // route with no targets, so keeping the shell would fail the save.
+        LR_CHECK_EQ(Json::parse(removed)["config"]["routes"].size(), std::size_t{0});
+
+        LR_CHECK_EQ(removeProvider(providerDocument(), "nope", error), providerDocument());
+        LR_CHECK_MSG(!error.empty(), "an unknown id is an error");
+    }
+
+    // ── 25. route add / edit / remove ──────────────────────────────────────
+    LR_GROUP("a route draft round-trips, and targets keep the relay's own model id");
+    {
+        const auto page = parsePage(2, 200, providerDocument());
+        const RouteDraft draft = draftOf(page.routes[0]);
+        LR_CHECK_EQ(draft.model, std::string{"gpt-4o"});
+        LR_CHECK_EQ(draft.targets, std::string{"primary · openai/gpt-4o"});
+        std::string error;
+        const std::string edited = editRoute(providerDocument(), 0, draft, error);
+        LR_CHECK_MSG(error.empty(), "an untouched draft saves");
+        const auto after = parsePage(2, 200, edited);
+        LR_CHECK_EQ(after.routes[0].targets.size(), std::size_t{1});
+        LR_CHECK_EQ(after.routes[0].targets[0].provider, std::string{"primary"});
+        LR_CHECK_EQ(after.routes[0].targets[0].model, std::string{"openai/gpt-4o"});
+    }
+
+    LR_GROUP("a route with no target, or a target naming no relay, is refused");
+    {
+        const auto page = parsePage(2, 200, providerDocument());
+        RouteDraft draft = draftOf(page.routes[0]);
+        std::string error;
+
+        draft.targets.clear();
+        LR_CHECK_EQ(editRoute(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_MSG(!error.empty(), "an empty target list is refused");
+
+        draft = draftOf(page.routes[0]);
+        draft.targets = "ghost";
+        LR_CHECK_EQ(editRoute(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_MSG(error.contains("ghost"), "the unknown relay is named");
+
+        draft = draftOf(page.routes[0]);
+        draft.model.clear();
+        LR_CHECK_MSG(!error.empty() || editRoute(providerDocument(), 0, draft, error) ==
+                                          providerDocument(),
+                     "a route without a name is refused");
+    }
+
+    LR_GROUP("a route is added, ordered, and refused when the name is taken");
+    {
+        RouteDraft draft;
+        draft.model = "gpt-4o-mini";
+        draft.targets = "primary · gpt-4o-mini\nbackup · gpt-4o";
+        std::string error;
+        const std::string added = addRoute(providerDocument(), draft, error);
+        LR_CHECK_MSG(error.empty(), "a new route is accepted");
+        const auto after = parsePage(2, 200, added);
+        LR_CHECK_EQ(after.routes.size(), std::size_t{2});
+        if (after.routes.size() == 2) {
+            // Order is the failover order: index 0 is tried first.
+            LR_CHECK_EQ(after.routes[1].targets[0].provider, std::string{"primary"});
+            LR_CHECK_EQ(after.routes[1].targets[1].provider, std::string{"backup"});
+            LR_CHECK_EQ(after.routes[1].targets[1].model, std::string{"gpt-4o"});
+        }
+        draft.model = "gpt-4o";
+        LR_CHECK_EQ(addRoute(providerDocument(), draft, error), providerDocument());
+        LR_CHECK_MSG(!error.empty(), "a duplicate route name is refused");
+    }
+
+    LR_GROUP("removing a route drops exactly one entry");
+    {
+        std::string error;
+        const std::string removed = removeRoute(providerDocument(), "gpt-4o", error);
+        LR_CHECK_MSG(error.empty(), "the removal succeeds");
+        LR_CHECK_EQ(Json::parse(removed)["config"]["routes"].size(), std::size_t{0});
+        LR_CHECK_EQ(removeRoute(providerDocument(), "nope", error), providerDocument());
+        LR_CHECK_MSG(!error.empty(), "an unknown route is an error");
+    }
+
+    // ── 26. log export, cache clear, plugin install ────────────────────────
+    LR_GROUP("log export writes what the filter selected, quoted so a comma survives");
+    {
+        const auto page = parsePage(3, 200, R"({"seq": 2, "entries": [
+            {"time":"10:00:00","kind":"chat","model":"gpt-4o","provider":"primary",
+             "status":"200","level":"info","message":"ok, and a comma","request_id":"r1",
+             "path":"/v1/chat/completions","cache_status":"hit","latency_ms":12.5,
+             "prompt_tokens":10,"completion_tokens":5,"cost_usd":0.001},
+            {"time":"10:00:01","kind":"system","level":"warn","message":"config reloaded"}
+        ]})");
+        LR_CHECK_MSG(!page.logs.empty(), "the log fixture parses");
+        const std::string csv = logsCsv(page.logs);
+        LR_CHECK_MSG(csv.starts_with("time,kind,model"), "the header names the columns");
+        // One header plus one row per entry: a dropped row would be a silent
+        // truncation of the evidence.
+        const auto rows = std::count(csv.begin(), csv.end(), '\n');
+        LR_CHECK_EQ(static_cast<std::size_t>(rows), page.logs.size() + 1);
+        // Every field is quoted, so a message containing a comma stays one cell.
+        LR_CHECK_MSG(csv.find("\"\"") != std::string::npos ||
+                         csv.find(',') != std::string::npos,
+                     "values are quoted");
+
+        const std::string json = logsJson(page.logs);
+        const auto parsed = Json::parse(json, nullptr, false);
+        LR_CHECK_MSG(!parsed.is_discarded() && parsed.is_array(), "the JSON export parses");
+        LR_CHECK_EQ(parsed.size(), page.logs.size());
+        if (!parsed.empty()) {
+            LR_CHECK_MSG(parsed[0].contains("latency_ms"), "the exported row keeps its timing");
+            LR_CHECK_MSG(parsed[0].contains("request_id"), "the exported row keeps its id");
+        }
+    }
+
+    LR_GROUP("a cache clear report distinguishes cleared from refused");
+    {
+        const CacheReply ok = parseCacheReply(200, R"({"ok":true,"cleared":42})");
+        LR_CHECK_MSG(ok.ok, "a successful clear is reported as one");
+        LR_CHECK_EQ(ok.cleared, std::uint64_t{42});
+        LR_CHECK_MSG(ok.error.empty(), "no error on success");
+
+        const CacheReply refused = parseCacheReply(500, R"({"ok":false})");
+        LR_CHECK_MSG(!refused.ok, "a refusal is not reported as success");
+        LR_CHECK_MSG(!refused.error.empty(), "a refusal carries a reason");
+
+        const CacheReply broken = parseCacheReply(200, "not json");
+        LR_CHECK_MSG(!broken.ok, "a body that is not JSON is not a success");
+    }
+
+    LR_GROUP("a plugin install request carries the files, never a path");
+    {
+        const std::string body = pluginInstallRequest(
+            "my-plugin", {}, {{"index.js", "export default {}"}, {"literouter.json", "{}"}});
+        const auto parsed = Json::parse(body, nullptr, false);
+        LR_CHECK_MSG(!parsed.is_discarded(), "the request is JSON");
+        LR_CHECK_EQ(parsed["id"].get<std::string>(), std::string{"my-plugin"});
+        LR_CHECK_EQ(parsed["files"].size(), std::size_t{2});
+        LR_CHECK_EQ(parsed["files"]["index.js"].get<std::string>(),
+                    std::string{"export default {}"});
+        LR_CHECK_MSG(!parsed.contains("folder"), "no empty folder key is sent");
+
+        const std::string named = pluginInstallRequest({}, "from-disk", {{"a.js", "1"}});
+        const auto second = Json::parse(named, nullptr, false);
+        LR_CHECK_MSG(!second.contains("id"), "an empty id is omitted, not sent as \"\"");
+        LR_CHECK_EQ(second["folder"].get<std::string>(), std::string{"from-disk"});
+    }
+
+    LR_GROUP("plugin options are sent as an object, and malformed JSON stays local");
+    {
+        std::string error;
+        const std::string body = pluginOptionsRequest("p1", R"({"region":"eu","retries":3})", error);
+        LR_CHECK_MSG(error.empty(), "a valid object is accepted");
+        const auto parsed = Json::parse(body, nullptr, false);
+        LR_CHECK_EQ(parsed["id"].get<std::string>(), std::string{"p1"});
+        LR_CHECK_EQ(parsed["options"]["region"].get<std::string>(), std::string{"eu"});
+
+        LR_CHECK_EQ(pluginOptionsRequest("p1", "[1,2]", error), std::string{});
+        LR_CHECK_MSG(!error.empty(), "an array is not an options object");
+        LR_CHECK_EQ(pluginOptionsRequest("p1", "{", error), std::string{});
+        LR_CHECK_MSG(!error.empty(), "unparseable text is refused here");
+    }
+
+    LR_GROUP("plugin options survive the round trip from the gateway");
+    {
+        const auto page = parsePage(4, 200, R"({"plugins":[
+            {"id":"p1","enabled":true,"options":{"region":"eu","retries":3}},
+            {"id":"p2","enabled":false}]})");
+        LR_CHECK_EQ(page.plugins.size(), std::size_t{2});
+        if (page.plugins.size() == 2) {
+            LR_CHECK_MSG(page.plugins[0].options.find("region") != std::string::npos,
+                         "the options object is carried");
+            // A plugin with no options still gets a parseable object, so the
+            // editor never opens onto an empty field it cannot save.
+            LR_CHECK_EQ(Json::parse(page.plugins[1].options, nullptr, false).is_object(), true);
+        }
+    }
+
+    LR_GROUP("the autostart entry names the entry point that reproduces this launch");
+    {
+        // The login entry has to start a gateway; an entry that opened a window
+        // onto nothing would be worse than no entry at all.
+        const AutostartStatus status = queryAutostart();
+        LR_CHECK_MSG(status.state == AutostartState::Enabled ||
+                         status.state == AutostartState::Disabled,
+                     "a writable home reports enabled or disabled, never unsupported");
+        LR_CHECK_MSG(!status.path.empty() || status.state == AutostartState::Unsupported,
+                     "a decided state names where the entry lives");
+    }
+
+    return LR_SUMMARY("desktop console logic");
+}

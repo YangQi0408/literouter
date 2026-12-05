@@ -71,7 +71,6 @@ You can override the default configuration path at any time via:
     "log_bodies": false,          // Capture request/response bodies in logs (disabled by default for prompt privacy)
     "log_body_limit": 2048,       // Maximum body bytes recorded when log_bodies is true
     "persist_telemetry": true,    // Persist counters and the request log to the state dir (see "Telemetry Persistence")
-    "web_ui": true,               // Serve the built-in web console at /ui (a non-loopback host without api_key warns)
     "reload_on_change": false,    // Apply the config file when it changes on disk (off by default)
     "traffic_bucket_sec": 3600,   // Width of one traffic-trend bucket in seconds; 60 watches the last minutes
     "traffic_bucket_count": 24,   // Buckets kept; 3600 x 24 is "the last day, hourly"
@@ -160,8 +159,8 @@ You can override the default configuration path at any time via:
 | `host` | `string` | `"127.0.0.1"` | IP address to bind to. Set to `"0.0.0.0"` for LAN access, but ensure `api_key` is configured. |
 | `port` | `uint16` | `8787` | Port to bind to. Set to `0` to let OS pick an available ephemeral port. |
 | `tls_cert_file` | `string` | `""` | Absolute PEM certificate chain path. Set together with `tls_key_file` for HTTPS; keep both empty for HTTP. Startup validates files, certificate dates, and key matching. Listener changes require restart. |
-| `tls_key_file` | `string` | `""` | Absolute path to the matching unencrypted PEM private key. Its contents are never written into the config or returned to the web console. |
-| `api_key` | `string` | `""` | Access credential for the model endpoints and the management API, supporting environment references. Authentication is disabled only while it is empty. A non-loopback `host` and the web console both warn when it is empty, because either would otherwise expose the request log. |
+| `tls_key_file` | `string` | `""` | Absolute path to the matching unencrypted PEM private key. Its contents are never written into the config and never returned by the management API. |
+| `api_key` | `string` | `""` | Access credential for the model endpoints and the management API, supporting environment references. Authentication is disabled only while it is empty. A non-loopback `host` warns when it is empty, because that would otherwise expose the request log. |
 | `pass_through_unknown` | `bool` | `true` | If client requests an unrouted model, pass through to providers advertising that model. |
 | `max_attempts` | `size_t` | `0` | Upper limit of candidate providers to try per request. `0` means try all candidates. |
 | `routing_policy` | `string` | `"priority"` | How the **candidate chain is ordered before the first attempt**: `priority` (the default — the declared `priority`/`weight` order), `fastest` (relays with a measurement first, by p95, because a relay that is usually fast and occasionally terrible should not be tried first), `cheapest` (priced relays first, by input + output price per million; an unpriced relay sorts last because its cost is unknown rather than zero), `round_robin` (rotate the first relay between requests so equal relays share traffic; a relay's model fallback chain stays together). Ties keep the priority order, and **session affinity still wins over every policy**: which relay has already seen this conversation is the more specific fact. |
@@ -175,7 +174,6 @@ You can override the default configuration path at any time via:
 | `log_bodies` | `bool` | `false` | Whether to record request and response bodies in the log buffer. **Obvious credentials are still masked** (the known `sk-`/`AIza`/`ghp_` prefixes, `Bearer <token>`, JWTs, private-key blocks, `api_key: <long value>`), because prompts are where people paste them; masking happens before truncation, so a partial key is never left behind. |
 | `log_body_limit` | `size_t` | `2048` | Maximum bytes stored per body when `log_bodies` is true. |
 | `persist_telemetry` | `bool` | `true` | Whether counters, per-relay stats and the request log are persisted to the state directory and read back at startup. See "Telemetry Persistence" below. |
-| `web_ui` | `bool` | `true` | Whether to enable the built-in web console. Takes effect immediately; a non-loopback host without an `api_key` emits a security warning. |
 | `traffic_bucket_sec` | `int` | `3600` | Width of one **traffic-trend bucket**, in seconds; values below 60 are raised to 60. The default `3600 × 24` is the historical "last day, hourly" chart; `60 × 120` is the last two hours at minute resolution, which is what debugging a relay right now wants. Each bucket carries its own `bucket_sec`, so a history restored from an older telemetry file is never relabelled at the new width. |
 | `traffic_bucket_count` | `int` | `24` | How many buckets the trend keeps. Lowering it trims what is already held immediately rather than at the next bucket boundary. |
 | `response_cache_ttl_sec` | `int` | `0` | TTL of the **local response cache**, in seconds; `0` disables it (the default). When on, an identical **non-streaming** request (same protocol, model and body) is answered from memory until the TTL expires instead of being sent upstream — the most direct way to stop paying twice for the same question. Streaming requests are never cached: replaying a stored body as an event stream would mean inventing chunk boundaries and timing, and a client that measures time-to-first-token would be lied to. |
@@ -186,7 +184,7 @@ You can override the default configuration path at any time via:
 
 The default is `http://127.0.0.1:8787`. To serve the listener over HTTPS, set `server.tls_cert_file` to the absolute path of a PEM chain (leaf certificate first, followed by intermediates), and `server.tls_key_file` to its matching unencrypted PEM private key. The certificate SAN must cover the hostname or IP clients connect to. Missing, expired, not-yet-valid, or mismatched credentials prevent startup, even with `serve --force`.
 
-All model, health, and `/ui/` management endpoints on the listener then use HTTPS. Host, port, TLS paths, and replacement certificates at the same paths take effect after restarting the listener; saving or hot reload keeps active requests intact. Status always advertises the actual running scheme and address.
+All model, health and management endpoints on the listener then use HTTPS. Host, port, TLS paths, and replacement certificates at the same paths take effect after restarting the listener; saving or hot reload keeps active requests intact. Status always advertises the actual running scheme and address.
 
 Public CA certificates use the system trust store. For a private CA, set `LITEROUTER_CA_BUNDLE=/absolute/path/ca-bundle.pem` in the CLI environment; `status`, `logs`, and management commands verify the chain and hostname. This bundle also applies to upstream requests, so include system roots when needed. Browsers and other clients must trust that CA independently. When binding `0.0.0.0` or `::`, remote clients connect using the actual service hostname covered by the certificate; CLI management can use a local config with `server.host` set to that hostname. Certificate issuance and renewal are managed externally.
 
@@ -247,7 +245,7 @@ Setting `server.otlp_endpoint` (for example `http://127.0.0.1:4318`) makes liter
 
 ### Telemetry Persistence
 
-With `persist_telemetry` on (the default), the server writes the following to `telemetry-<port>.json` in the **state directory** (the port being the one the instance actually bound) (see the [Environment Variables Reference](environment.md)) and reads it back on the next start, so `literouter status` and the `/ui` console do not reset to zero across a restart:
+With `persist_telemetry` on (the default), the server writes the following to `telemetry-<port>.json` in the **state directory** (the port being the one the instance actually bound) (see the [Environment Variables Reference](environment.md)) and reads it back on the next start, so `literouter status` and the desktop console do not reset to zero across a restart:
 
 - Global counters: `total_requests` / `total_success` / `total_failure` / `bytes_out` / `tokens_*` / average latency;
 - Per-relay stats: requests, successes/failures/aborts, absorbed retries, bytes in and out, tokens and latency;
@@ -333,7 +331,7 @@ Secret references are preserved and dedicated management fields are redacted;
 this is not an absolute guarantee for arbitrary text, logs or custom headers:
 
 1. **Resolved at invocation time**: The configuration holds raw placeholder strings in memory. Secrets are resolved into plaintext by `resolveSecret()` **strictly at the moment of issuing the network request**.
-2. **Never persist resolved references**: `/ui`, CLI edits and `config export` preserve `${VAR}` references rather than writing their resolved value. User-entered literal credentials are still saved as literals.
+2. **Never persist resolved references**: desktop console saves, CLI edits and `config export` preserve `${VAR}` references rather than writing their resolved value. User-entered literal credentials are still saved as literals.
 3. **Hardened file permissions**: every save clamps the file to its owner — `0600` on POSIX, and on Windows the DACL is replaced with a single ACE for the current user, since the config can hold a literal key and `%APPDATA%` is not the only place it may live.
 
 Automatic upstream redirects are refused: configure the final Base URL instead
@@ -359,7 +357,7 @@ Before loading or saving, the validation engine checks the configuration for iss
   - Route target `group` has no member providers, only disabled members, or declares `models` that none match the requested model;
   - Route candidate chain includes a disabled provider;
   - Server listens on non-loopback (`0.0.0.0`) without `server.api_key`;
-  - The web console is served on a non-loopback address without `server.api_key`, so anyone
+  - The listener is bound to a non-loopback address without `server.api_key`, so anyone
     who can reach the port can read the request log.
 - 🔵 **Info** (Informational notifications):
   - Provider has an empty models list (can only be reached via explicit routes);

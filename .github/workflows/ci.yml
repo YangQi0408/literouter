@@ -75,25 +75,6 @@ jobs:
           mcpp --version
           mcpp self env
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'npm'
-          cache-dependency-path: 'web/package-lock.json'
-
-      - name: Build web console
-        run: |
-          npm ci --prefix web
-          npm run build --prefix web
-
-      - name: Test web console
-        run: npm test --prefix web
-
-      - name: Verify web dist is in sync (Linux)
-        if: runner.os == 'Linux'
-        run: git diff --exit-code -- web/dist
-
       - name: Build core
         run: mcpp build -p core
 
@@ -101,10 +82,10 @@ jobs:
         run: mcpp build -p cli
 
       # The desktop app links core, so it builds after it. Kept as its own step
-      # so a failure in eui-neo's graphics closure reads as that and not as a
+      # so a failure in HuxerUI's graphics closure reads as that and not as a
       # failure of the product's own code.
-      - name: Build tray
-        run: mcpp build -p tray
+      - name: Build desktop
+        run: mcpp build -p desktop
 
       - name: Test packaging helpers
         run: python3 -m unittest discover -s scripts/tests -v

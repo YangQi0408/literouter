@@ -121,7 +121,6 @@ AppConfig fullyPopulated() {
     config.server.log_bodies = true;
     config.server.log_body_limit = 512;
     config.server.persist_telemetry = false;
-    config.server.web_ui = false;
     config.server.traffic_bucket_sec = 60;
     config.server.traffic_bucket_count = 120;
     config.server.response_cache_ttl_sec = 300;
@@ -237,7 +236,6 @@ void checkServerEqual(const literouter::ServerConfig &actual,
     LR_CHECK_EQ(actual.log_bodies, expected.log_bodies);
     LR_CHECK_EQ(actual.log_body_limit, expected.log_body_limit);
     LR_CHECK_EQ(actual.persist_telemetry, expected.persist_telemetry);
-    LR_CHECK_EQ(actual.web_ui, expected.web_ui);
     LR_CHECK_EQ(actual.traffic_bucket_sec, expected.traffic_bucket_sec);
     LR_CHECK_EQ(actual.traffic_bucket_count, expected.traffic_bucket_count);
     LR_CHECK_EQ(actual.response_cache_ttl_sec, expected.response_cache_ttl_sec);

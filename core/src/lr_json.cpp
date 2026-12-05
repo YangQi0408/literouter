@@ -378,7 +378,6 @@ ServerConfig serverFromJson(const json &node) {
     out.log_bodies = readBool(node, "log_bodies", out.log_bodies);
     out.log_body_limit = readInt(node, "log_body_limit", out.log_body_limit);
     out.persist_telemetry = readBool(node, "persist_telemetry", out.persist_telemetry);
-    out.web_ui = readBool(node, "web_ui", out.web_ui);
     out.traffic_bucket_sec = readInt(node, "traffic_bucket_sec", out.traffic_bucket_sec);
     out.traffic_bucket_count = readInt(node, "traffic_bucket_count", out.traffic_bucket_count);
     out.response_cache_ttl_sec = readInt(node, "response_cache_ttl_sec", out.response_cache_ttl_sec);
@@ -408,7 +407,6 @@ json serverToJson(const ServerConfig &value) {
     node["log_bodies"] = value.log_bodies;
     node["log_body_limit"] = value.log_body_limit;
     node["persist_telemetry"] = value.persist_telemetry;
-    node["web_ui"] = value.web_ui;
     node["traffic_bucket_sec"] = value.traffic_bucket_sec;
     node["traffic_bucket_count"] = value.traffic_bucket_count;
     node["response_cache_ttl_sec"] = value.response_cache_ttl_sec;

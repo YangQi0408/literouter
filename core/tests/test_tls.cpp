@@ -540,8 +540,6 @@ void testHttpsListener() {
     client.set_read_timeout(2);
     const auto health = client.Get("/health");
     LR_CHECK(health && health->status == 200);
-    const auto console = client.Get("/ui/");
-    LR_CHECK(console && console->status == 200);
     const auto unauthorized = client.Get("/__literouter/status");
     LR_CHECK(unauthorized && unauthorized->status == 401);
     const auto status = literouter::fetchStatus(base, config.server.api_key);

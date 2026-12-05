@@ -24,7 +24,7 @@ usage() {
 Build literouter-<version>-windows-x86_64-setup.exe.
 
   --binary PATH      the built literouter.exe (required)
-  --app PATH         the built literouter-tray.exe (optional; the desktop app)
+  --app PATH         the built literouter-desktop.exe (optional; the desktop app)
   --version VERSION  version string for the installer (required)
   -h, --help         show this message
 EOF
@@ -83,10 +83,10 @@ cp "$BINARY" "$STAGE/literouter.exe"
 trap 'rm -rf "$STAGE"' EXIT
 if [ -n "$APP_BINARY" ]; then
     [ -f "$APP_BINARY" ] || { echo "error: $APP_BINARY does not exist" >&2; exit 1; }
-    cp "$APP_BINARY" "$STAGE/literouter-tray.exe"
+    cp "$APP_BINARY" "$STAGE/literouter-desktop.exe"
     mkdir -p "$STAGE/assets"
-    cp "$REPO_ROOT/tray/assets/literouter-tray.png" "$STAGE/assets/"
-    cp "$REPO_ROOT/tray/assets/literouter-tray.ico" "$STAGE/assets/"
+    cp "$REPO_ROOT/desktop/assets/literouter.png" "$STAGE/assets/"
+    cp "$REPO_ROOT/desktop/assets/literouter.ico" "$STAGE/assets/"
 fi
 for doc in README.md README_en.md LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
     [ -f "$REPO_ROOT/$doc" ] && cp "$REPO_ROOT/$doc" "$STAGE/"
@@ -107,7 +107,7 @@ sed -i 's|^OutputDir=\.\.\\dist-release|OutputDir=dist-release|' "$STAGE/install
 mkdir -p "$STAGE/dist-release"
 iscc_args=(//Q //DAppVersion="${VERSION#v}" //DReleaseTag="$VERSION")
 if [ -n "$APP_BINARY" ]; then
-    iscc_args+=(//DSourceApp="literouter-tray.exe")
+    iscc_args+=(//DSourceApp="literouter-desktop.exe")
 fi
 "$ISCC" "${iscc_args[@]}" "$STAGE/installer.iss"
 

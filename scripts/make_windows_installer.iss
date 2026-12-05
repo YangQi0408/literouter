@@ -67,7 +67,7 @@ WizardStyle=modern
 ; data. An uninstall that removed them would delete relays the user typed in by
 ; hand; the [UninstallDelete] section below is explicit about what it touches.
 #if SourceApp != ""
-UninstallDisplayIcon={app}\literouter-tray.exe
+UninstallDisplayIcon={app}\literouter-desktop.exe
 #else
 UninstallDisplayIcon={app}\{#AppExeName}
 #endif
@@ -98,7 +98,7 @@ Source: "{#SourceBinary}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: i
 ; Optional for a manually assembled CLI-only installer; required by the release
 ; workflow. When passed, a missing app fails packaging rather than being hidden.
 #if SourceApp != ""
-Source: "{#SourceApp}"; DestDir: "{app}"; DestName: "literouter-tray.exe"; Flags: ignoreversion
+Source: "{#SourceApp}"; DestDir: "{app}"; DestName: "literouter-desktop.exe"; Flags: ignoreversion
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs
 #endif
 Source: "..\README.md";      DestDir: "{app}"; Flags: ignoreversion isreadme
@@ -111,7 +111,7 @@ Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesub
 [Icons]
 ; The app first, because that is what most users want to click.
 #if SourceApp != ""
-Name: "{group}\literouter";                 Filename: "{app}\literouter-tray.exe"; WorkingDir: "{app}"
+Name: "{group}\literouter";                 Filename: "{app}\literouter-desktop.exe"; WorkingDir: "{app}"
 #endif
 Name: "{group}\literouter (headless gateway)"; Filename: "{app}\{#AppExeName}"; Parameters: "serve"; WorkingDir: "{app}"
 Name: "{group}\literouter (status)";           Filename: "{app}\{#AppExeName}"; Parameters: "status"; WorkingDir: "{app}"

@@ -68,7 +68,6 @@ literouter serve [OPTIONS]
 - `--host <ip>`：临时覆盖配置文件中的监听地址（例如 `0.0.0.0`）；
 - `--port <port>`：临时覆盖监听端口（例如 `9000`）；
 - `--tls-cert <path>` / `--tls-key <path>`：临时覆盖 HTTPS 证书链与未加密私钥绝对路径；两项必须同时有效。
-- `--web-ui` / `--no-web-ui`：本次运行是否在 `/ui` 提供内置 Web 控制台（不指定则沿用配置文件）；
 - `--persist` / `--no-persist`：本次运行是否将计数器与请求日志持久化到状态目录（不指定则沿用配置文件）；
 - `--force`：即使配置校验存在错误也强制启动；
 - `--print-config`：启动前在控制台打印解析后的配置结构；
@@ -99,7 +98,7 @@ literouter status [OPTIONS]
 ```
 
 ### 选项
-- `--json`：输出完整状态快照，并附 `reachable` / `url` 管理字段。动态看板请使用 Web 控制台；CLI 没有 `--live` / `--interval`。
+- `--json`：输出完整状态快照，并附 `reachable` / `url` 管理字段。动态看板请使用桌面控制台 `literouter-desktop`；CLI 没有 `--live` / `--interval`。
 
 **控制台展示信息**：
 - 运行时间 (Uptime)、活动请求数 (Active Requests)；

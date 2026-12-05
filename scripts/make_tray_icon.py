@@ -7,7 +7,7 @@ import struct
 def make_icon(source: Path, output: Path):
     png = source.read_bytes()
     if not png.startswith(b'\x89PNG\r\n\x1a\n'):
-        raise ValueError('tray icon is not PNG')
+        raise ValueError('the icon is not PNG')
     width, height = struct.unpack_from('>II', png, 16)
     if not (1 <= width <= 256 and 1 <= height <= 256):
         raise ValueError('ICO source must be no larger than 256 pixels')
@@ -18,4 +18,4 @@ def make_icon(source: Path, output: Path):
 
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[1]
-    make_icon(root / 'tray/assets/literouter-tray.png', root / 'tray/assets/literouter-tray.ico')
+    make_icon(root / 'desktop/assets/literouter.png', root / 'desktop/assets/literouter.ico')

@@ -71,7 +71,7 @@ For manual installation, head over to the [GitHub Releases](https://github.com/Y
 |---|---|---|
 | **macOS** | `literouter-<version>-macos-arm64-app.zip` | A `.app` bundle: unzip, drag to Applications, double-click. Gets its own Dock icon and Gatekeeper identity |
 | **Windows** | `literouter-<version>-windows-x86_64-setup.exe` | An installer: installs to `Program Files`, adds Start-menu entries, uninstalls from Apps & features |
-| **Linux** | `literouter-<version>-linux-x86_64.tar.gz` | Contains both `literouter` (command line) and `literouter-tray` (desktop app); no AppImage |
+| **Linux** | `literouter-<version>-linux-x86_64.tar.gz` | Contains both `literouter` (command line) and `literouter-desktop` (desktop app); no AppImage |
 
 The macOS and Windows install forms install the **desktop app** (tray icon with an embedded gateway). The bare `literouter` binaries inside the archives are what the install scripts and the container image consume.
 
@@ -82,10 +82,10 @@ The macOS and Windows install forms install the **desktop app** (tray icon with 
    ```bash
    xattr -dr com.apple.quarantine /Applications/literouter.app
    ```
-3. Double-clicking starts the gateway inside the app's own process, opens `http://127.0.0.1:8787/ui/` in your browser, and puts an icon in the system tray. The app has **no window of its own** — the console is the interface;
+3. Double-clicking starts the gateway inside the app's own process, opens the console as the app's own native window, and puts an icon in the system tray. **No browser is involved**;
 4. The tray menu has two entries: **Show** opens the console, **Exit** stops the gateway and quits.
 
-Closing the browser keeps the gateway running. `literouter-tray --autostart`
+Closing the window keeps the gateway running. `literouter-desktop --autostart`
 registers a user login entry with `--quiet`, retaining absolute config and state
 paths. Use `--config PATH --state-dir PATH` to choose them. Linux quiet launch
 waits up to 30 seconds for the tray panel; compositor sessions such as niri must
@@ -111,7 +111,7 @@ and disable the service and launch the tray. **Exit** then stops its own gateway
 
 If you would rather manage it yourself:
 
-1. **Standalone Binaries**: Each release package contains a self-contained `literouter` executable (`literouter.exe` on Windows). All Web Console frontend assets are embedded into the binary at compile time (`#embed`) — zero Node.js, Python, or external runtime dependencies needed;
+1. **Standalone Binaries**: Each release package contains a self-contained `literouter` executable (`literouter.exe` on Windows). It links no graphics library and needs no Node.js, Python, or external runtime dependencies; the interface lives in the desktop app, and the command line serves the gateway and terminal output;
 2. **Move to PATH**:
    - **Linux / macOS**:
      ```bash
@@ -135,7 +135,7 @@ Developers or users on specialized architectures (like Linux arm64) can build fr
 **Prerequisites**:
 - Modern C++ build system [mcpp](https://github.com/mcpp-community/mcpp);
 - Compiler: LLVM/Clang with C++23 modules support (mcpp automatically manages this);
-- (Optional) If editing the Web Console frontend, Node.js 22+ is required to run `npm --prefix web run build`.
+- The desktop app additionally needs HuxerUI's graphics dependencies (GLFW / OpenGL / freetype / libpng / glib), which mcpp fetches automatically; `-p core -p cli` avoids them entirely.
 
 **Build Steps**:
 ```bash
@@ -400,8 +400,7 @@ docker compose logs -f
 The container does not create `config.json` for you. On the first start the config volume is empty, so `literouter serve` comes up on the built-in seed config (listening on `0.0.0.0:8787`, with a single example relay pointing at `api.openai.com`) and prints `config … does not exist; running with the built-in seed`. Turn that into a real config with either of these:
 
 ```bash
-# Option 1: open http://127.0.0.1:8787/ui and add relays and routes there.
-# Saving from the console writes the config into the volume, no CLI needed.
+# Option 1: add relays and routes from the desktop app; saving writes the config volume.
 
 # Option 2: write the seed config from the CLI, then fill it in
 docker compose exec literouter literouter config init
@@ -419,7 +418,7 @@ docker compose exec literouter literouter providers add --help
    - `/var/lib/literouter` contains rotating metrics and request logs.
    *Avoid putting state on an anonymous volume, otherwise `docker compose down -v` wipes all historical metrics.*
 2. **Bind Port to Loopback (`127.0.0.1`)**:
-   The Web Console and management APIs expose request logs (which contain user prompts). When mapping port 8787, bind to `127.0.0.1:8787:8787` unless you configured a strong `server.api_key`.
+   The management APIs expose request logs (which contain user prompts). When mapping port 8787, bind to `127.0.0.1:8787:8787` unless you configured a strong `server.api_key`.
 3. **Changing Ports**:
    Change `server.port` in `config.json` and adjust the host port mapping (e.g. `-p 127.0.0.1:9000:9000`). The container command defaults to `--host 0.0.0.0`.
 4. **Health Check**:

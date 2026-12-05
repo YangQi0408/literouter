@@ -50,10 +50,9 @@ FROM ${RUNTIME_BASE} AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 
 # `python3` is for scripts/patch_elf_interp.py, which rewrites the interpreter
-# path away from the build machine's toolchain directory. Node is NOT installed:
-# web/dist is committed, so the console is embedded from the checked-in bundle.
-# Rebuilding the front end is a separate step (`npm --prefix web run build`)
-# whose output is committed, which is what keeps this image build offline-safe.
+# path away from the build machine's toolchain directory. Node is NOT installed,
+# and the image builds `core` and `cli` only: the GUI is a separate download,
+# so the container has no graphics toolkit in it at all.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git xz-utils build-essential python3 \
