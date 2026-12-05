@@ -301,6 +301,24 @@ class X11:
         self.xlib.XFlush(self._display())
         time.sleep(0.4)
 
+    def mouse_wheel(self, x, y, notches, down=True):
+        """Scroll the pane under (x, y) by `notches` wheel clicks.
+
+        Buttons 4 and 5 are the wheel on an X11 core pointer. One notch per
+        flush, with a pause between: this toolkit coalesces a burst of wheel
+        events into a single scroll step, so firing twenty at once scrolls one
+        line and the assertion lands on the wrong row.
+        """
+        self.move(x, y)
+        time.sleep(0.15)
+        button = 5 if down else 4
+        for _ in range(notches):
+            self.xtst.XTestFakeButtonEvent(self._display(), button, True, 0)
+            self.xtst.XTestFakeButtonEvent(self._display(), button, False, 0)
+            self.xlib.XFlush(self._display())
+            time.sleep(0.12)
+        time.sleep(0.4)
+
     def key(self, name):
         keysym = self.xlib.XStringToKeysym(name.encode())
         keycode = self.xlib.XKeysymToKeycode(self._display(), keysym)
@@ -314,16 +332,42 @@ class X11:
         An uppercase letter is a shifted lowercase keysym: `XStringToKeysym("R")`
         returns the keysym `R`, but no keycode maps to it unshifted, so typing it
         without Shift produces `r`. The shift is held around that one keystroke.
+        The same holds for every symbol on the shifted half of a US layout: a
+        colon is Shift+semicolon, so typing the `colon` keysym unshifted lands a
+        semicolon and a URL silently becomes unparseable.
         """
-        names = {" ": "space", "-": "minus", ".": "period", "_": "underscore",
-                 "/": "slash", ":": "colon", "@": "at", "!": "exclam"}
+        # XStringToKeysym resolves keysym *names*, not characters: it returns 0
+        # for every punctuation mark, and a zero keysym is a zero keycode that
+        # XTest silently drops. A colon vanished this way once and turned
+        # `https://` into `https//`, which the app rejected without a word.
+        # Every printable ASCII symbol therefore needs its name here.
+        names = {" ": "space", "-": "minus", ".": "period", "/": "slash",
+                 "=": "equal", ",": "comma", ";": "semicolon", "'": "apostrophe",
+                 "[": "bracketleft", "]": "bracketright", "\\": "backslash",
+                 "`": "grave", "\n": "Return",
+                 # the shifted half of a US layout
+                 "!": "exclam", "@": "at", "#": "numbersign", "$": "dollar",
+                 "%": "percent", "^": "asciicircum", "&": "ampersand",
+                 "*": "asterisk", "(": "parenleft", ")": "parenright",
+                 "_": "underscore", "+": "plus", "{": "braceleft",
+                 "}": "braceright", "|": "bar", ":": "colon",
+                 "\"": "quotedbl", "<": "less", ">": "greater",
+                 "?": "question", "~": "asciitilde"}
+        # Characters whose keysym only exists on the shifted half of the layout.
+        shifted_symbols = set("!@#$%^&*()_+{}|:\"<>?~")
         for character in text:
-            shifted = character.isupper()
-            keysym = names.get(character, character.lower() if shifted else character)
+            shifted = character.isupper() or character in shifted_symbols
+            keysym = names.get(character, character.lower() if character.isupper() else character)
+            # The modifier has to be on the server's books before the key event
+            # that uses it. Firing all three through one flush races: the same
+            # call produced `https://` on one run and `https//` on the next, so
+            # each edge is flushed and allowed to land on its own.
             if shifted:
                 self._press("Shift_L", down=True)
+                time.sleep(0.05)
             self.key(keysym)
             if shifted:
+                time.sleep(0.05)
                 self._press("Shift_L", down=False)
             # Each keystroke re-composes the field; typing faster than it can
             # re-render drops characters.

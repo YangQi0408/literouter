@@ -295,9 +295,15 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
 
     // The draft is seeded once from the row being edited. A new relay starts
     // from the values the server would default to, so an untouched save still
-    // produces a valid document.
-    const Provider seed = creating || index >= data.providers.size() ? Provider{}
-                                                                    : data.providers[index];
+    // produces a valid document — except for `enabled`: the parsed default is
+    // false because a row the server never sent cannot be serving, but a relay
+    // somebody is adding right now is meant to start serving. Seeding it off
+    // would let the operator add a relay, save, and watch it never be tried.
+    Provider seed = creating || index >= data.providers.size() ? Provider{}
+                                                              : data.providers[index];
+    if (creating || index >= data.providers.size()) {
+        seed.enabled = true;
+    }
     const ProviderDraft initial = draftOf(seed);
     auto id = UseState(TextEditingValue::FromText(initial.id));
     auto name = UseState(TextEditingValue::FromText(initial.name));
@@ -508,7 +514,7 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
 
 [[huxerui::composable]]
 View ProviderRow(const Provider &provider, std::size_t index, PageData data, State<std::string> key,
-                 State<ProviderEditor> editor) {
+                 State<ProviderEditor> editor, std::function<void()> on_removed) {
     auto http = UseService<HttpClient>();
     auto busy = UseState(false);
     auto report = UseState(std::string{});
@@ -545,6 +551,11 @@ View ProviderRow(const Provider &provider, std::size_t index, PageData data, Sta
             report = reply.ok() ? std::string{}
                                 : reply.reachable() ? formatSaveReply(reply.status, reply.body)
                                                     : reply.transport_error;
+            if (reply.ok()) {
+                // The row it belonged to is gone; without this the list keeps
+                // showing a relay the gateway no longer has.
+                on_removed();
+            }
         });
     };
 
@@ -699,7 +710,13 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
     auto tasks = UseTaskScope();
     const std::string credential = key;
 
-    const Route seed = creating || index >= data.routes.size() ? Route{} : data.routes[index];
+    // Same asymmetry as the relay editor: the parsed default is `false`
+    // because a route the server never sent is not serving, but a route being
+    // created now is. Seeding it off would add a route that never matches.
+    Route seed = creating || index >= data.routes.size() ? Route{} : data.routes[index];
+    if (creating || index >= data.routes.size()) {
+        seed.enabled = true;
+    }
     const RouteDraft initial = draftOf(seed);
     auto model = UseState(TextEditingValue::FromText(initial.model));
     auto policy = UseState(TextEditingValue::FromText(initial.policy));
@@ -776,7 +793,7 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
 
 [[huxerui::composable]]
 View RouteRow(const Route &route, std::size_t index, PageData data, State<std::string> key,
-              State<RouteEditor> editor) {
+              State<RouteEditor> editor, std::function<void()> on_removed) {
     auto http = UseService<HttpClient>();
     auto busy = UseState(false);
     auto report = UseState(std::string{});
@@ -814,6 +831,9 @@ View RouteRow(const Route &route, std::size_t index, PageData data, State<std::s
             report = reply.ok() ? std::string{}
                                 : reply.reachable() ? formatSaveReply(reply.status, reply.body)
                                                     : reply.transport_error;
+            if (reply.ok()) {
+                on_removed();
+            }
         });
     };
 
@@ -1506,7 +1526,8 @@ View PageView(std::size_t index, State<std::string> key) {
                               ForEach(data->providers, [=](const Provider &provider) {
                                   const auto position =
                                       static_cast<std::size_t>(&provider - data->providers.data());
-                                  return ProviderRow(provider, position, data.Get(), key, edit)
+                                  return ProviderRow(provider, position, data.Get(), key, edit,
+                                                     saved)
                                       .Key(provider.id);
                               }),
                           }.With(Spacing(14.0F), CrossAlign(CrossAxisAlignment::Stretch)),
@@ -1537,7 +1558,8 @@ View PageView(std::size_t index, State<std::string> key) {
                               ForEach(data->routes, [=](const Route &route) {
                                   const auto position = static_cast<std::size_t>(
                                       &route - data->routes.data());
-                                  return RouteRow(route, position, data.Get(), key, route_edit)
+                                  return RouteRow(route, position, data.Get(), key, route_edit,
+                                                  saved)
                                       .Key(route.model);
                               }),
                           }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)),

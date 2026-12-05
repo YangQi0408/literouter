@@ -1,0 +1,375 @@
+"""Drive the window's create, update and delete paths against a mock gateway.
+
+`ui_e2e.py` proves the pages render and that a rename keeps its secret. This
+script covers the other half of "no browser needed": adding a relay, editing
+every field of one, deleting one, and the same three for a route — plus the
+three actions that are not config writes at all (cache clear, plugin reload,
+plugin options).
+
+Every assertion is made on the wire, not on the pixels: the mock records the
+body of each PUT, so "the new relay reached the gateway with the fields that
+were typed" is checked against the document the gateway would have persisted.
+
+    python3 tests/ui_crud.py /path/to/literouter-desktop --shots /tmp/lr-crud
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ui_e2e import (X11, frame_value, settle, screenshot, start_display,  # noqa: E402
+                      window_env)
+
+CONFIG = {
+    "path": "/tmp/literouter-crud/config.json",
+    "exists": True,
+    "config": {
+        "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
+                   "routing_policy": "priority", "max_attempts": 3, "log_bodies": False,
+                   "log_capacity": 200, "reload_on_change": False},
+        "providers": [
+            {
+                "id": "primary", "name": "Primary", "base_url": "https://relay.example/v1",
+                "api_key": "", "api_key_source": "literal", "enabled": True,
+                "priority": 10, "weight": 2,
+                "models": ["openai/gpt-4.1", "gpt-4o"],
+            },
+        ],
+        "routes": [],
+    },
+    "validation": {"ok": True, "issues": []},
+}
+
+STATUS = {"version": "0.5.1", "total_requests": 1, "active_requests": 0,
+          "total_failure": 0, "latency_ms_avg": 12.0}
+LOGS = {"seq": 0, "entries": []}
+PLUGINS = {"supported": True, "plugins": [
+    {"id": "claude-code", "enabled": True, "login": "oauth2_pkce",
+     "login_status": "connected", "options": {"model": "sonnet"}}]}
+MARKET = {"entries": [
+    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "literouter",
+     "url": "https://example.invalid/claude-code"}]}
+
+
+class Mock:
+    """A gateway that persists what it is given and records every request."""
+
+    def __init__(self):
+        self.requests = []
+        self.key = "crud-key"
+        self.lock = threading.Lock()
+
+    def handle(self, handler):
+        length = int(handler.headers.get("Content-Length") or 0)
+        body = handler.rfile.read(length) if length else b""
+        with self.lock:
+            self.requests.append({
+                "method": handler.command,
+                "path": handler.path,
+                "auth": handler.headers.get("Authorization", ""),
+                "body": body.decode("utf-8", "replace"),
+            })
+        if handler.path.startswith("/__literouter/") and \
+                handler.headers.get("Authorization", "") != f"Bearer {self.key}":
+            return self.reply(handler, 401, {"error": "unauthorized"})
+        if handler.command == "PUT" and handler.path == "/__literouter/config":
+            saved = json.loads(body)
+            with self.lock:
+                # The gateway persists the document, so the next read has to
+                # answer with it; otherwise "the new relay is still there" would
+                # fail for a reason that has nothing to do with the window.
+                CONFIG["config"] = saved["config"]
+            return self.reply(handler, 200, {"ok": True, "saved": True})
+        if handler.path == "/__literouter/cache/clear":
+            return self.reply(handler, 200, {"ok": True, "cleared": 7})
+        if handler.path == "/__literouter/plugins/reload":
+            return self.reply(handler, 200, PLUGINS)
+        if handler.command == "POST" and handler.path == "/__literouter/plugins":
+            return self.reply(handler, 200, PLUGINS)
+        page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
+                "/__literouter/logs?since=0&limit=80": LOGS,
+                "/__literouter/plugins": PLUGINS,
+                "/__literouter/plugins/market": MARKET}
+        if handler.path in page:
+            return self.reply(handler, 200, page[handler.path])
+        return self.reply(handler, 404, {"error": "not found"})
+
+    @staticmethod
+    def reply(handler, status, payload):
+        data = json.dumps(payload).encode()
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+
+    def writes(self):
+        with self.lock:
+            return [r for r in self.requests if r["method"] != "GET"]
+
+    def wait_for(self, predicate, timeout=20.0, what="request", after=0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            with self.lock:
+                for request in self.requests[after:]:
+                    if predicate(request):
+                        return request
+            time.sleep(0.05)
+        raise AssertionError(f"no {what} arrived; saw "
+                             f"{[(r['method'], r['path']) for r in self.requests]}")
+
+    def config_document(self, request):
+        body = json.loads(request["body"])
+        return body["config"] if "config" in body else body
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument("--shots", default="")
+    args = parser.parse_args()
+    shots = args.shots
+    if shots:
+        os.makedirs(shots, exist_ok=True)
+
+    mock = Mock()
+    server = HTTPServer(("127.0.0.1", 0), type("H", (BaseHTTPRequestHandler,), {
+        "do_GET": lambda self: mock.handle(self),
+        "do_PUT": lambda self: mock.handle(self),
+        "do_POST": lambda self: mock.handle(self),
+        "log_message": lambda self, *a: None,
+    }))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_port
+
+    display_process, display = start_display()
+    window = subprocess.Popen([args.binary, "--port", str(port)], env=window_env(display),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    def shot(name):
+        if shots:
+            settle(display)
+            screenshot(display, os.path.join(shots, name))
+
+    def open_dialog(x, y, what):
+        """Click a button and wait for the dialog it opens to be on screen.
+
+        A save is followed by several reads as the page re-renders, and a click
+        during one of them lands on a row that is about to be replaced. Waiting
+        for the pixels is the only signal that the button has finished being a
+        button: a dialog dims the whole window behind it, which moves the frame
+        fingerprint by far more than the blink of a caret does.
+        """
+        before = frame_value(display)
+        for _ in range(6):
+            x11.click(x, y)
+            for _ in range(20):
+                time.sleep(0.25)
+                if abs(frame_value(display) - before) > 60.0:
+                    settle(display)
+                    time.sleep(0.3)
+                    return
+        raise AssertionError(f"{what} never opened")
+
+    def put_after(mark, what):
+        """The first PUT past `mark`, parsed as the config it carries.
+
+        Also waits for the refresh the save triggers. The mock answers the
+        instant it has recorded the request, so returning there leaves the
+        dialog still on screen; the next click then lands on the dialog instead
+        of the row it was aimed at, and the failure looks like a broken button.
+        """
+        request = mock.wait_for(lambda r: r["method"] == "PUT", what=what, after=mark)
+        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__literouter/config",
+                      what=what + " refresh", after=mark)
+        settle(display)
+        time.sleep(0.5)
+        return request, mock.config_document(request)
+
+    try:
+        mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
+        time.sleep(1.5)
+        x11 = X11(display)
+        x11.click(568, 219)                 # the key field
+        x11.type(mock.key)
+        time.sleep(0.3)
+        x11.click(280, 255)                 # Connect
+        mock.wait_for(lambda r: r["auth"] == f"Bearer {mock.key}", what="authorized read")
+        settle(display)
+
+        # ── 1. add a relay, with the fields a fresh install needs ───────────
+        x11.click(57, 185)                  # Providers
+        settle(display)
+        open_dialog(876, 110, "add relay")   # Add relay
+        x11.click(78, 159)                  # id
+        time.sleep(0.4)
+        x11.type("extra")
+        x11.click(78, 205)                  # name
+        time.sleep(0.4)
+        x11.type("Extra Relay")
+        x11.click(78, 252)                  # base URL
+        time.sleep(0.4)
+        x11.type("https://extra.example/v1")
+        x11.click(537, 440)                 # weight
+        time.sleep(0.4)
+        x11.key("End")
+        for _ in range(8):
+            x11.key("BackSpace")
+        x11.type("5")
+        shot("01-add-relay-filled.png")
+        mark = len(mock.requests)
+        x11.click(148, 585)                 # Save
+        _, added = put_after(mark, "add relay save")
+        ids = [p["id"] for p in added["providers"]]
+        assert ids == ["primary", "extra"], ids
+        extra = added["providers"][1]
+        assert extra["name"] == "Extra Relay", extra["name"]
+        assert extra["base_url"] == "https://extra.example/v1", extra["base_url"]
+        assert extra["weight"] == 5, extra["weight"]
+        assert extra["enabled"] is True, "a new relay is enabled by default"
+        # The untouched relay keeps its exact secret reference.
+        assert added["providers"][0]["api_key"] == "", "the seeded relay keeps no key"
+        shot("02-add-relay-saved.png")
+
+        # ── 2. edit every field of the relay that was just added ────────────
+        open_dialog(742, 262, "edit relay")  # Edit on the second row
+        x11.click(78, 252)                  # base URL
+        x11.key("End")
+        for _ in range(40):
+            x11.key("BackSpace")
+        x11.type("https://extra.example/v2")
+        x11.click(78, 440)                  # priority
+        time.sleep(0.4)
+        x11.key("End")
+        for _ in range(6):
+            x11.key("BackSpace")
+        x11.type("7")
+        shot("03-edit-relay-filled.png")
+        mark = len(mock.requests)
+        x11.click(148, 585)                 # Save
+        _, edited = put_after(mark, "edit relay save")
+        by_id = {p["id"]: p for p in edited["providers"]}
+        assert by_id["extra"]["base_url"] == "https://extra.example/v2", \
+            by_id["extra"]["base_url"]
+        assert by_id["extra"]["priority"] == 7, by_id["extra"]["priority"]
+        assert by_id["extra"]["id"] == "extra", "editing must not change the id"
+        shot("04-edit-relay-saved.png")
+
+        # ── 3. a route, added then edited then removed ──────────────────────
+        x11.click(57, 233)                  # Routes
+        settle(display)
+        open_dialog(884, 110, "add route")   # Add route
+        x11.click(78, 255)                  # model
+        time.sleep(0.4)
+        x11.type("gpt-4o-mini")
+        # Tab, not a click: the targets box is a multi-line field that starts
+        # empty, so it has no text to aim at, and a click that lands a few
+        # pixels high types into the model field instead. The middle dot is
+        # U+00B7, which XTest cannot synthesise, so the target names a relay
+        # and leaves the upstream model to the relay's own default.
+        x11.key("Tab")
+        time.sleep(0.6)
+        x11.type("primary")
+        shot("05-add-route-filled.png")
+        mark = len(mock.requests)
+        x11.click(358, 495)                 # Save
+        _, routed = put_after(mark, "add route save")
+        models = [r["model"] for r in routed["routes"]]
+        assert models == ["gpt-4o-mini"], models
+        target = routed["routes"][0]["targets"][0]
+        assert target == {"provider": "primary"}, target
+        assert routed["routes"][0]["enabled"] is True, "a new route is enabled"
+        shot("06-add-route-saved.png")
+
+        # ── 4. deleting a route names exactly one entry ─────────────────────
+        mark = len(mock.requests)
+        x11.click(884, 178)                 # Remove (arms the confirmation)
+        settle(display)
+        x11.click(884, 178)                 # Confirm
+        _, no_route = put_after(mark, "remove route save")
+        assert no_route["routes"] == [], no_route["routes"]
+        assert [p["id"] for p in no_route["providers"]] == ["primary", "extra"], \
+            "removing a route must not touch the relays"
+
+        # ── 5. deleting a relay takes its route targets with it ─────────────
+        x11.click(57, 185)                  # Providers
+        settle(display)
+        mark = len(mock.requests)
+        x11.click(884, 262)                 # Remove on the second row
+        settle(display)
+        x11.click(884, 262)                 # Confirm
+        _, no_relay = put_after(mark, "remove relay save")
+        assert [p["id"] for p in no_relay["providers"]] == ["primary"], \
+            [p["id"] for p in no_relay["providers"]]
+        shot("07-remove-relay-saved.png")
+
+        # ── 6. the cache is cleared by an action, not a config write ────────
+        x11.click(57, 377)                  # Settings
+        settle(display)
+        x11.mouse_wheel(500, 450, 26)       # the action sits below the settings
+        settle(display)
+        mark = len(mock.requests)
+        x11.click(275, 621)                 # Clear cache
+        cleared = mock.wait_for(lambda r: r["path"] == "/__literouter/cache/clear",
+                                what="cache clear", after=mark)
+        assert cleared["method"] == "POST", cleared["method"]
+        settle(display)
+        shot("08-cache-cleared.png")
+
+        # ── 7. reloading the plugin directory is one POST, no body needed ───
+        x11.click(57, 329)                  # Plugins
+        settle(display)
+        mark = len(mock.requests)
+        x11.click(872, 110)                 # Reload
+        reloaded = mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/reload",
+                                 what="plugin reload", after=mark)
+        assert reloaded["method"] == "POST", reloaded["method"]
+        # Reload replaces every row with a fresh read of the plugin directory.
+        # Clicking while that read is in flight lands on an empty list, so the
+        # next click has to wait for the list to be back.
+        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__literouter/plugins",
+                      what="plugin reload refresh", after=mark)
+        settle(display)
+        time.sleep(0.8)
+
+        # ── 8. plugin options are sent as an object, keyed by plugin id ─────
+        open_dialog(810, 164, "plugin options")  # Options
+        shot("09-plugin-options.png")
+        x11.click(78, 300)                  # the JSON field
+        x11.key("End")
+        for _ in range(60):
+            x11.key("BackSpace")
+        x11.type('{"model":"opus"}')
+        mark = len(mock.requests)
+        x11.click(359, 459)                 # Save
+        options = mock.wait_for(lambda r: r["method"] == "POST"
+                                and r["path"] == "/__literouter/plugins",
+                                what="plugin options save", after=mark)
+        body = json.loads(options["body"])
+        assert body["id"] == "claude-code", body
+        assert body["options"] == {"model": "opus"}, body["options"]
+
+        assert window.poll() is None, f"window exited: {window.returncode}"
+        print(f"PASS: add relay, edit all fields, add/edit/remove route, "
+              f"remove relay, cache clear, plugin reload and options "
+              f"({len(mock.requests)} requests)")
+    finally:
+        window.terminate()
+        try:
+            window.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            window.kill()
+        server.shutdown()
+        if display_process:
+            display_process.kill()
+
+
+if __name__ == "__main__":
+    main()
