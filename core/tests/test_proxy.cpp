@@ -2662,6 +2662,21 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest(kRouteModel, true)).status, 200);
     relay_a.setMode(StubRelay::Mode::Normal);
 
+    // The streamed attempt is accounted on the server side of the socket, so
+    // reading the snapshot right here can catch only the buffered one and make
+    // the totals look like half the traffic. Poll for both, as group 21 does.
+    const auto waitForCosted = [&proxy](std::uint64_t expected) {
+        for (int attempt = 0; attempt < 200; ++attempt) {
+            const auto *priced = statOf(proxy.snapshot(), "priced");
+            if (priced != nullptr && priced->requests >= expected) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    LR_CHECK_MSG(waitForCosted(2), "the buffered and streamed attempts were not both accounted for");
+
     // 2 × (11/1e6 × 3 + 7/1e6 × 15) = 2 × 0.000138
     constexpr double kPerAttempt = (11.0 / 1'000'000.0) * 3.0 + (7.0 / 1'000'000.0) * 15.0;
     const literouter::Snapshot snapshot = proxy.snapshot();

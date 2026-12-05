@@ -39,12 +39,18 @@ main = "src/main.cpp"
 [build]
 sources = []
 dialect_cxxflags = ["-pthread"]
-# DT_RUNPATH, not DT_RPATH. The linker here writes the toolchain's library
-# directories as DT_RPATH, which is inherited by every object the process loads
-# later — including GIO's TLS module, which is dlopen()ed and then cannot find
-# the system libgnutls because the inherited path does not contain /usr/lib.
-# RUNPATH is not inherited, so the module resolves against the system again.
-ldflags = ["-Wl,--enable-new-dtags"]
+# No ldflags here. This binary wants DT_RPATH, which is what mcpp's
+# loader_contract already gives an executable, and it appends that decision
+# last: nothing a manifest adds can outrank it. It is also the right answer.
+# DT_RUNPATH is consulted only for the object carrying it and for that
+# object's own dlopen; DT_RPATH is consulted for every dlopen in the process
+# at any depth. A GL program reaches its driver through dlopen calls made on
+# its behalf by libGLX/libEGL, so an executable tagged DT_RUNPATH has the
+# path and cannot reach through it. The GIO TLS module resolves either way,
+# because the toolchain's directories are not where libgnutls lives.
+# `-Wl,--enable-new-dtags` used to sit here. It never took effect (mcpp wins
+# the ordering), and on macOS ld64.lld rejects it outright, so it is gone.
+
 # `tests/test_console.cpp` includes `console_logic.hpp` from `src/` and the
 # core assertion macros, which live in exactly one place in this repository.
 include_dirs = ["src", "../core/tests"]
