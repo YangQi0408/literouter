@@ -11,8 +11,11 @@
 // relay's own model id, and a response that is not the expected shape must not
 // be read as "no rows".
 #include "console_logic.hpp"
+#include "gtk_transform_fix.hpp"
 
+#include <array>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include "lr_test_check.h"
@@ -1441,6 +1444,74 @@ int main() {
         LR_CHECK_MSG(Json::parse(imported) == Json::parse(bare), imported);
         LR_CHECK_MSG(Json::parse(configImport(putBody(bare), error)) == Json::parse(bare), error);
         LR_CHECK_MSG(error.empty(), error);
+    }
+
+    LR_GROUP("2D transform decomposition avoids GTK Cairo matrix fallback while preserving 3D");
+    {
+        using lrdesktop::gtkfix::Matrix2D;
+        using lrdesktop::gtkfix::TransformKind;
+        using lrdesktop::gtkfix::classifyMatrix2D;
+
+        auto make2d = [](float xx, float yx, float xy, float yy, float x0, float y0) {
+            return std::array<float, 16>{
+                xx, yx, 0.0F, 0.0F,
+                xy, yy, 0.0F, 0.0F,
+                0.0F, 0.0F, 1.0F, 0.0F,
+                x0, y0, 0.0F, 1.0F,
+            };
+        };
+
+        Matrix2D out;
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(nullptr, out)),
+                    static_cast<int>(TransformKind::Fallback3D));
+
+        const auto id = make2d(1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F);
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(id.data(), out)),
+                    static_cast<int>(TransformKind::Identity));
+
+        const auto scroll = make2d(1.0F, 0.0F, 0.0F, 1.0F, 0.0F, -40.0F);
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(scroll.data(), out)),
+                    static_cast<int>(TransformKind::Translate2D));
+        LR_CHECK_EQ(out.x0, 0.0F);
+        LR_CHECK_EQ(out.y0, -40.0F);
+
+        const auto scale = make2d(1.25F, 0.0F, 0.0F, -0.75F, 12.0F, -8.5F);
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(scale.data(), out)),
+                    static_cast<int>(TransformKind::ScaleTranslate2D));
+        LR_CHECK_EQ(out.xx, 1.25F);
+        LR_CHECK_EQ(out.yy, -0.75F);
+        LR_CHECK_EQ(out.x0, 12.0F);
+        LR_CHECK_EQ(out.y0, -8.5F);
+
+        const auto zero_scale = make2d(0.0F, 0.0F, 0.0F, 1.0F, 5.0F, 6.0F);
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(zero_scale.data(), out)),
+                    static_cast<int>(TransformKind::Affine2D));
+
+        const auto rotated = make2d(0.8F, 0.6F, -0.6F, 0.8F, 10.0F, 20.0F);
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(rotated.data(), out)),
+                    static_cast<int>(TransformKind::Affine2D));
+        LR_CHECK_EQ(out.yx, 0.6F);
+        LR_CHECK_EQ(out.xy, -0.6F);
+
+        auto perspective = scroll;
+        perspective[11] = -0.002F;
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(perspective.data(), out)),
+                    static_cast<int>(TransformKind::Fallback3D));
+
+        auto z_rotate = scroll;
+        z_rotate[8] = 0.5F;
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(z_rotate.data(), out)),
+                    static_cast<int>(TransformKind::Fallback3D));
+
+        auto non_finite = scroll;
+        non_finite[13] = std::numeric_limits<float>::quiet_NaN();
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(non_finite.data(), out)),
+                    static_cast<int>(TransformKind::Fallback3D));
+
+        auto inf_val = scroll;
+        inf_val[0] = std::numeric_limits<float>::infinity();
+        LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(inf_val.data(), out)),
+                    static_cast<int>(TransformKind::Fallback3D));
     }
     return LR_SUMMARY("desktop console logic");
 }

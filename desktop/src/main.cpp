@@ -1,3 +1,8 @@
+#if defined(__linux__)
+#define LR_GTK_TRANSFORM_HOOK 1
+#endif
+#include "gtk_transform_fix.hpp"
+
 import huxerui;
 import literouter.desktop;
 

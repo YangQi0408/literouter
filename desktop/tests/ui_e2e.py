@@ -496,6 +496,21 @@ def frame_value(display):
     return float(out.stdout.decode().strip())
 
 
+def assert_no_fallback_paint(display, what):
+    """Fail if GTK4's GskCairoRenderer drew its #FF69B4 fallback rectangle."""
+    raw = subprocess.run(["magick", "import", "-display", display, "-window", _target(display),
+                          "png:-"], check=True, capture_output=True).stdout
+    out = subprocess.run(
+        ["magick", "-", "-fuzz", "2%", "-fill", "black", "+opaque", "rgb(255,105,180)",
+         "-format", "%[fx:mean]", "info:"],
+        input=raw, check=True, capture_output=True,
+    )
+    ratio = float(out.stdout.decode().strip())
+    assert ratio <= 0.001, (
+        f"{what}: detected GTK fallback hotpink (#FF69B4) area ratio={ratio:.4f}"
+    )
+
+
 # A text field draws a blinking caret. That repaint is a few pixels of a
 # 936x660 window, so it moves the frame mean by well under two units while a page
 # change moves it by hundreds. `settle` therefore compares with a tolerance:
@@ -624,6 +639,7 @@ def main():
         x11.mouse_wheel(500, 450, 34)
         wait_frame_change(display, lower_base)
         settle(display)
+        assert_no_fallback_paint(display, "overview scrolled down")
         if shots:
             screenshot(display, os.path.join(shots, "03b-overview-lower.png"))
         top_base = frame_value(display)
@@ -873,6 +889,15 @@ def main():
         time.sleep(0.4)
         assert len(writes()) == writes_before_draft, \
             f"discard must not write: {[r['path'] for r in writes()[writes_before_draft:]]}"
+
+        # Scrolling the settings page must also render cleanly without GTK fallback.
+        settings_scroll_base = frame_value(display)
+        x11.mouse_wheel(500, 450, 20)
+        wait_frame_change(display, settings_scroll_base)
+        settle(display)
+        assert_no_fallback_paint(display, "settings scrolled down")
+        x11.mouse_wheel(500, 450, 26, down=False)
+        settle(display)
 
         # 13. The window is still alive: closing it is the operator's decision,
         #    and nothing here restarts or stops a gateway.
