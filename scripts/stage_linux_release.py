@@ -109,6 +109,11 @@ def stage(cli: Path, desktop: Path, output: Path):
 set -eu
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 runtime="$app_dir/lib/desktop"
+# HuxerUI resolves resources next to /proc/self/exe. The real executable here
+# is runtime/literouter-desktop.bin, while the staged resource package sits at
+# the launcher root; point the framework at it explicitly.
+HUXERUI_RESOURCES_DIR="$app_dir/literouter-desktop.resources"
+export HUXERUI_RESOURCES_DIR
 exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
   --argv0 "$app_dir/literouter-desktop" "$runtime/literouter-desktop.bin" "$@"
 ''')
@@ -122,6 +127,16 @@ exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
     assets.mkdir(exist_ok=True)
     for name in ['literouter.png', 'literouter.ico']:
         shutil.copy2(root / 'desktop/assets' / name, assets / name)
+    # HuxerUI looks up its built-in strings at runtime beside the executable in
+    # `<program>.resources/huxerui/resources.bin`. Build trees have this edge
+    # output; a staged release needs it copied explicitly or the first window
+    # composition fails with a missing `huxerui:strings/...` resource.
+    resources = output / f'{desktop.name}.resources' / 'huxerui'
+    resources.mkdir(parents=True, exist_ok=True)
+    compiled = desktop.parent / f'{desktop.name}.resources' / 'huxerui' / 'resources.bin'
+    if not compiled.is_file():
+        raise RuntimeError(f'HuxerUI built-in resources are missing: {compiled}')
+    shutil.copy2(compiled, resources / 'resources.bin')
     (output / 'RUNTIME-LIBRARIES.json').write_text(json.dumps(provenance, indent=2) + '\n')
     print(f'Staged Linux CLI + desktop and {len(libraries)} shared runtime libraries at {output}')
 
