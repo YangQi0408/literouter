@@ -89,7 +89,7 @@ Closing the window keeps the gateway running. `literouter-desktop --autostart`
 registers a user login entry with `--quiet`, retaining absolute config and state
 paths. Use `--config PATH --state-dir PATH` to choose them. Linux quiet launch
 waits up to 30 seconds for the tray panel; compositor sessions such as niri must
-support XDG desktop autostart. Manual launch opens the browser by default.
+support XDG desktop autostart. Manual launch opens the console window by default.
 
 To migrate from a system service, copy and validate its active configuration and
 desired telemetry in user-owned locations first. Once the tray is ready, stop
@@ -166,7 +166,7 @@ The repository provides a hardened systemd unit file [deploy/literouter.service]
 
    # 2. Prepare directories with secure permissions
    #    The config directory is group-writable by the service (0770): saving from
-   #    the Web console writes a temp file next to the config and renames it, so
+   #    the management console writes a temp file next to the config and renames it, so
    #    the directory itself must be writable, not just the file.
    sudo install -d -o root -g literouter -m 0770 /etc/literouter
    sudo install -d -o literouter -g literouter -m 0750 /var/lib/literouter
@@ -192,11 +192,11 @@ The repository provides a hardened systemd unit file [deploy/literouter.service]
 
 **Security Hardening Highlights**:
 - Runs under dedicated unprivileged user `User=literouter`;
-- `ProtectSystem=strict` and `ProtectHome=true`: the file system is mounted read-only except for two paths — the state directory `/var/lib/literouter` and the config directory `/etc/literouter` (the Web console's "save configuration" needs it). The config directory stays owned by `root` and is only group-writable by the service (`0770`);
+- `ProtectSystem=strict` and `ProtectHome=true`: the file system is mounted read-only except for two paths — the state directory `/var/lib/literouter` and the config directory `/etc/literouter` (the management console's "save configuration" needs it). The config directory stays owned by `root` and is only group-writable by the service (`0770`);
 - `NoNewPrivileges=true` and `PrivateTmp=true` block privilege escalation;
 - Uses graceful `SIGTERM` stop with 30s timeout to allow in-flight streaming requests to finish cleanly.
 
-> **Prefer the config read-only to the service?** That is an optional hardened posture: drop `/etc/literouter` from `ReadWritePaths` in the unit, add back `ReadOnlyPaths=/etc/literouter` (and set the directory back to `0750 root:literouter`). The Web console's "save configuration" then returns `write_failed`; edit `/etc/literouter/config.json` with `sudo` and apply it with `POST /__literouter/reload`, a service restart, or `server.reload_on_change`.
+> **Prefer the config read-only to the service?** That is an optional hardened posture: drop `/etc/literouter` from `ReadWritePaths` in the unit, add back `ReadOnlyPaths=/etc/literouter` (and set the directory back to `0750 root:literouter`). The management console's "save configuration" then returns `write_failed`; edit `/etc/literouter/config.json` with `sudo` and apply it with `POST /__literouter/reload`, a service restart, or `server.reload_on_change`.
 
 > **Already running an older deployment?** Neither the directory mode nor the unit updates itself, so apply the change once by hand:
 > ```bash
@@ -204,7 +204,7 @@ The repository provides a hardened systemd unit file [deploy/literouter.service]
 > sudo cp deploy/literouter.service /etc/systemd/system/
 > sudo systemctl daemon-reload && sudo systemctl restart literouter
 > ```
-> The Web console's "save configuration" then works.
+> The management console's "save configuration" then works.
 
 ---
 

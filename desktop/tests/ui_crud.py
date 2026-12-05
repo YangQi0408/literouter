@@ -63,6 +63,7 @@ class Mock:
 
     def __init__(self):
         self.requests = []
+        self.probes = []
         self.key = "crud-key"
         self.lock = threading.Lock()
 
@@ -87,9 +88,22 @@ class Mock:
                 # fail for a reason that has nothing to do with the window.
                 CONFIG["config"] = saved["config"]
             return self.reply(handler, 200, {"ok": True, "saved": True})
+        if handler.command == "POST" and handler.path == "/__literouter/probe":
+            probe = json.loads(body)
+            self.probes.append(probe)
+            # A probe the window shows has to be distinguishable from a
+            # successful read that returned nothing: this answers with two
+            # models and a latency so the row prints a count and a duration.
+            return self.reply(handler, 200, {"reachable": True, "status": 200,
+                                             "latency_ms": 42.0,
+                                             "models": ["gpt-4o", "gpt-4o-mini"]})
         if handler.path == "/__literouter/cache/clear":
             return self.reply(handler, 200, {"ok": True, "cleared": 7})
         if handler.path == "/__literouter/plugins/reload":
+            return self.reply(handler, 200, PLUGINS)
+        if handler.command == "POST" and handler.path == "/__literouter/plugins/install":
+            # A local install uploads file contents; the mock does not need a
+            # real plugin directory, only a successful answer to assert the wire.
             return self.reply(handler, 200, PLUGINS)
         if handler.command == "POST" and handler.path == "/__literouter/plugins":
             return self.reply(handler, 200, PLUGINS)
@@ -262,6 +276,32 @@ def main():
         assert by_id["extra"]["id"] == "extra", "editing must not change the id"
         shot("04-edit-relay-saved.png")
 
+        # ── 2b. probing a relay is a POST that reads nothing and writes
+        #        nothing; the answer stays on the row ─────────────────────────
+        mark = len(mock.requests)
+        x11.click(810, 262)                 # Probe on the second row
+        probed = mock.wait_for(lambda r: r["path"] == "/__literouter/probe",
+                               what="relay probe", after=mark)
+        assert probed["method"] == "POST", probed["method"]
+        assert json.loads(probed["body"]) == {"provider": "extra"}, probed["body"]
+        settle(display)
+        # The result is on screen, not just in the mock: the row prints
+        # "Reachable · HTTP 200 · 42 ms · 2 models", and that text only exists
+        # if the reply was parsed and composed.
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if any(r["method"] == "POST" and r["path"] == "/__literouter/probe"
+                   for r in mock.requests[mark:]):
+                break
+            time.sleep(0.1)
+        time.sleep(1.0)
+        shot("04b-probe-result.png")
+        assert mock.probes and mock.probes[-1] == {"provider": "extra"}, mock.probes
+        # A probe must not write: no PUT, no POST /plugins, nothing persisted.
+        after_probe = [r for r in mock.requests[mark:]
+                       if r["method"] != "GET" and r["path"] != "/__literouter/probe"]
+        assert not after_probe, f"a probe wrote something: {after_probe}"
+
         # ── 3. a route, added then edited then removed ──────────────────────
         x11.click(57, 233)                  # Routes
         settle(display)
@@ -357,9 +397,9 @@ def main():
         assert body["options"] == {"model": "opus"}, body["options"]
 
         assert window.poll() is None, f"window exited: {window.returncode}"
-        print(f"PASS: add relay, edit all fields, add/edit/remove route, "
-              f"remove relay, cache clear, plugin reload and options "
-              f"({len(mock.requests)} requests)")
+        print(f"PASS: add relay, probe relay, edit all fields, "
+              f"add/edit/remove route, remove relay, cache clear, plugin reload "
+              f"and options ({len(mock.requests)} requests)")
     finally:
         window.terminate()
         try:

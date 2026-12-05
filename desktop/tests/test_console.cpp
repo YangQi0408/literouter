@@ -53,6 +53,49 @@ std::string statusDocument() {
                "total_failure":2,"latency_ms_avg":12.5})";
 }
 
+// A status report with every panel the overview draws filled in. The plain
+// `statusDocument()` above stays minimal on purpose: the server omits what sits
+// at a default, and the reader has to survive that.
+std::string fullStatusDocument() {
+    return R"({
+  "version": "0.5.1", "running": true, "uptime_sec": 93784.0,
+  "total_requests": 1200, "total_success": 1150, "total_failure": 50,
+  "active_requests": 3, "bytes_out": 5242880,
+  "tokens_prompt": 40000, "tokens_completion": 12000,
+  "latency_ms_avg": 84.5, "cost_usd": 1.2345, "breakers_open": 1,
+  "traffic_bucket_sec": 3600, "cache_enabled": true,
+  "cache_hits": 700, "cache_entries": 12,
+  "hourly": [
+    {"hour_unix": 1000.0, "bucket_sec": 3600, "requests": 10, "successes": 9,
+     "failures": 1, "bytes_out": 1024, "cost_usd": 0.01},
+    {"hour_unix": 4600.0, "bucket_sec": 3600, "requests": 30, "successes": 30,
+     "failures": 0, "bytes_out": 2048, "cost_usd": 0.02}
+  ],
+  "model_stats": [
+    {"model": "gpt-4o", "requests": 5, "successes": 5, "failures": 0,
+     "tokens_prompt": 100, "tokens_completion": 50, "cost_usd": 0.5,
+     "latency_ms_avg": 120.0, "last_used_unix": 9000.0},
+    {"model": "claude-sonnet-4", "requests": 40, "successes": 38, "failures": 2,
+     "tokens_prompt": 900, "tokens_completion": 300, "cost_usd": 0.9,
+     "latency_ms_avg": 220.0, "last_used_unix": 9100.0}
+  ],
+  "providers": [
+    {"provider": "primary", "requests": 100, "successes": 98, "failures": 2,
+     "aborted": 0, "bytes_out": 4096, "latency_ms_avg": 90.0, "cost_usd": 0.4},
+    {"provider": "idle", "requests": 0, "successes": 0, "failures": 0}
+  ],
+  "health": [
+    {"provider": "primary", "state": "healthy", "consecutive_failures": 0,
+     "total_failures": 2},
+    {"provider": "idle", "state": "healthy", "consecutive_failures": 0,
+     "total_failures": 0},
+    {"provider": "broken", "state": "open", "consecutive_failures": 5,
+     "total_failures": 9, "last_error": "connection refused",
+     "cooldown_remaining": 12.0}
+  ]
+})";
+}
+
 const char *metricValue(const PageData &page, std::string_view label) {
     for (const auto &metric : page.metrics) {
         if (metric.label == label) {
@@ -102,7 +145,92 @@ int main() {
         LR_CHECK_MSG(!parsePage(0, 200, "not json").valid, "garbage is not a status report");
     }
 
-    // ── 3. providers ───────────────────────────────────────────────────────
+    // ── 3. overview panels ─────────────────────────────────────────────────
+    LR_GROUP("the overview reads every panel the old console drew");
+    {
+        const auto page = parsePage(0, 200, fullStatusDocument());
+        LR_CHECK_MSG(page.valid, "the full status document parses");
+        const Overview &o = page.overview;
+        LR_CHECK_EQ(o.version, std::string{"0.5.1"});
+        LR_CHECK_MSG(o.running, "running is read");
+        LR_CHECK_EQ(o.uptime_sec, 93784.0);
+        LR_CHECK_EQ(o.total_requests, std::uint64_t{1200});
+        LR_CHECK_EQ(o.total_success, std::uint64_t{1150});
+        LR_CHECK_EQ(o.bytes_out, std::uint64_t{5242880});
+        LR_CHECK_EQ(o.tokens_prompt, std::uint64_t{40000});
+        LR_CHECK_EQ(o.tokens_completion, std::uint64_t{12000});
+        LR_CHECK_EQ(o.cost_usd, 1.2345);
+        LR_CHECK_EQ(o.breakers_open, 1);
+        LR_CHECK_EQ(o.cache_hits, std::uint64_t{700});
+        LR_CHECK_EQ(o.cache_entries, std::uint64_t{12});
+        LR_CHECK_MSG(o.cache_enabled, "cache_enabled is read");
+        LR_CHECK_EQ(o.hourly.size(), std::size_t{2});
+        LR_CHECK_EQ(o.hourly[1].requests, std::uint64_t{30});
+        LR_CHECK_EQ(o.relays.size(), std::size_t{2});
+        LR_CHECK_EQ(o.health.size(), std::size_t{3});
+        LR_CHECK_EQ(o.models.size(), std::size_t{2});
+        // Busiest first, whatever order the server sent.
+        LR_CHECK_EQ(o.models[0].model, std::string{"claude-sonnet-4"});
+        LR_CHECK_EQ(o.models[0].requests, std::uint64_t{40});
+        LR_CHECK_EQ(o.models[0].latency_ms_avg, 220.0);
+        LR_CHECK_MSG(o.models[0].last_used_unix == 9100.0, "last_used is read");
+    }
+
+    LR_GROUP("an overview without history still parses");
+    {
+        // The server omits every field at its default: an older gateway sends
+        // no `hourly`, a cache-disabled one sends no `cache_hits`. A reader that
+        // insisted on them would draw nothing at all.
+        const auto page = parsePage(0, 200, statusDocument());
+        LR_CHECK_MSG(page.valid, "the minimal status document parses");
+        LR_CHECK_MSG(page.overview.hourly.empty(), "no history is an empty trend");
+        LR_CHECK_MSG(page.overview.models.empty(), "no models is an empty table");
+        LR_CHECK_MSG(page.overview.relays.empty(), "no relays is an empty table");
+        LR_CHECK_EQ(page.overview.total_requests, std::uint64_t{42});
+        LR_CHECK_EQ(page.overview.traffic_bucket_sec, 3600);
+        LR_CHECK_MSG(!page.overview.cache_enabled, "a missing cache flag reads disabled");
+    }
+
+    LR_GROUP("relay health and formatting agree with the old console");
+    {
+        // A relay with a healthy breaker that has never been asked anything has
+        // not been shown healthy.
+        LR_CHECK_EQ(std::string{healthLabel("healthy", 0)}, std::string{"unknown"});
+        LR_CHECK_EQ(std::string{healthLabel("healthy", 5)}, std::string{"healthy"});
+        LR_CHECK_EQ(std::string{healthLabel("open", 5)}, std::string{"open"});
+        LR_CHECK_EQ(std::string{healthLabel("degraded", 5)}, std::string{"degraded"});
+        LR_CHECK_EQ(std::string{healthLabel("", 5)}, std::string{"unknown"});
+
+        LR_CHECK_EQ(percentOf(0, 0), std::string{"—"});
+        LR_CHECK_EQ(percentOf(1, 2), std::string{"50.0%"});
+        LR_CHECK_EQ(usd(0.0), std::string{"—"});
+        LR_CHECK_EQ(usd(1.23456), std::string{"$1.2346"});
+        LR_CHECK_EQ(humanBytes(0), std::string{"0 B"});
+        LR_CHECK_EQ(humanBytes(1536), std::string{"1.5 KB"});
+        LR_CHECK_EQ(humanBytes(5'242'880), std::string{"5.0 MB"});
+        LR_CHECK_EQ(humanUptime(-1.0), std::string{"—"});
+        LR_CHECK_EQ(humanUptime(45.0), std::string{"45s"});
+        LR_CHECK_EQ(humanUptime(3900.0), std::string{"1h 5m"});
+        LR_CHECK_EQ(humanUptime(93784.0), std::string{"1d 2h"});
+        // 24 x 3600 is exactly a day, and the old console labelled that "1d".
+        LR_CHECK_EQ(trendWindow(24, 3600), std::string{"1d"});
+        LR_CHECK_EQ(trendWindow(2, 3600), std::string{"2h"});
+        LR_CHECK_EQ(trendWindow(2, 60), std::string{"2m"});
+
+        std::vector<TrafficBucket> buckets(3);
+        buckets[0].requests = 0;
+        buckets[1].requests = 10;
+        buckets[2].requests = 20;
+        LR_CHECK_EQ(trendPeak(buckets), std::uint64_t{20});
+        LR_CHECK_EQ(trendBar(20, 20, 10), std::string{"##########"});
+        LR_CHECK_EQ(trendBar(0, 20, 10), std::string{".........."});
+        LR_CHECK_EQ(trendBar(10, 20, 10), std::string{"#####....."});
+        LR_CHECK_EQ(trendBar(5, 0, 4), std::string{"    "});
+        LR_CHECK_EQ(trendOffsetLabel(2, 3, 3600), std::string{"now"});
+        LR_CHECK_EQ(trendOffsetLabel(1, 3, 3600), std::string{"-1h 0m"});
+    }
+
+    // ── 4. providers ───────────────────────────────────────────────────────
     LR_GROUP("providers keep their redacted secret markers");
     {
         const auto page = parsePage(1, 200, providerDocument());
@@ -1142,6 +1270,149 @@ int main() {
             // editor never opens onto an empty field it cannot save.
             LR_CHECK_EQ(Json::parse(page.plugins[1].options, nullptr, false).is_object(), true);
         }
+    }
+
+    LR_GROUP("plugin actions, panels and presets are read from what the gateway sends");
+    {
+        const auto page = parsePage(4, 200, R"({"plugins":[
+            {"id":"acct","enabled":true,"login":"oauth2_pkce","login_status":"connected",
+             "ui":{"title":{"en":"Account","zh":"账户"},"page":true,
+                   "actions":[{"key":"balance","label":{"en":"Read balance","zh":"查询余额"},
+                               "method":"GET",
+                               "results":[{"key":"balance","label":{"en":"Credits","zh":"点数"}},
+                                          {"key":"active","label":"Active"}]},
+                              {"key":"topup","method":"POST","results":[]}]}}]})");
+        LR_CHECK_EQ(page.plugins.size(), std::size_t{1});
+        if (!page.plugins.empty()) {
+            const Plugin &plugin = page.plugins[0];
+            LR_CHECK_EQ(plugin.actions.size(), std::size_t{2});
+            LR_CHECK_EQ(plugin.page, true);
+            if (plugin.actions.size() == 2) {
+                LR_CHECK_EQ(plugin.actions[0].key, std::string{"balance"});
+                LR_CHECK_MSG(!plugin.actions[0].label.empty(), "a label is resolved");
+                LR_CHECK_EQ(plugin.actions[0].method, std::string{"GET"});
+                LR_CHECK_EQ(plugin.actions[0].results.size(), std::size_t{2});
+                if (plugin.actions[0].results.size() == 2) {
+                    // Metric is {label, value}; `value` carries the wire key the
+                    // reply is looked up by, `label` is what the row prints.
+                    LR_CHECK_EQ(plugin.actions[0].results[0].value, std::string{"balance"});
+                    LR_CHECK_MSG(!plugin.actions[0].results[0].label.empty(), "field label");
+                }
+                // A declared action with no `results` still appears: the button
+                // exists, it just has nothing to print afterwards.
+                LR_CHECK_EQ(plugin.actions[1].method, std::string{"POST"});
+                LR_CHECK_EQ(plugin.actions[1].label, std::string{"topup"});
+            }
+        }
+
+        // `plugin_providers` / `plugin_panels` ride on the config document, not
+        // on the plugin list; a page that read them from `/plugins` would show
+        // neither.
+        const auto config = parsePage(1, 200, R"({"path":"/tmp/c.json",
+            "config":{"server":{"host":"127.0.0.1","port":8787},
+                      "providers":[],"routes":[]},
+            "plugin_providers":[{"key":"acct/one","id":"one","name":"One",
+                                 "base_url":"https://one.test/v1","protocol":"plugin:js-acct",
+                                 "models":["m1","m2"],"supports_stream":true}],
+            "plugin_panels":[{"id":"acct","slot":"routes","title":{"en":"Account","zh":"账户"}}]})");
+        LR_CHECK_EQ(config.presets.size(), std::size_t{1});
+        LR_CHECK_EQ(config.panels.size(), std::size_t{1});
+        if (!config.presets.empty()) {
+            const ProviderPreset &preset = config.presets[0];
+            LR_CHECK_EQ(preset.key, std::string{"acct/one"});
+            LR_CHECK_EQ(preset.protocol, std::string{"plugin:js-acct"});
+            LR_CHECK_EQ(preset.models.size(), std::size_t{2});
+            LR_CHECK_EQ(preset.supports_stream, true);
+
+            // The preset becomes a relay, and a taken id is renamed rather than
+            // refused on save.
+            std::vector<Provider> existing;
+            existing.push_back(Provider{.id = "one"});
+            const Provider fresh = presetProvider(preset, {});
+            LR_CHECK_EQ(fresh.id, std::string{"one"});
+            LR_CHECK_EQ(fresh.enabled, true);
+            LR_CHECK_EQ(fresh.models.size(), std::size_t{2});
+            LR_CHECK_EQ(presetProvider(preset, existing).id, std::string{"one-2"});
+        }
+        if (!config.panels.empty()) {
+            LR_CHECK_EQ(config.panels[0].slot, std::string{"routes"});
+            LR_CHECK_MSG(!config.panels[0].title.empty(), "the panel title is localized");
+        }
+
+        // A preset the gateway refused to project never arrives; a malformed
+        // one is dropped rather than drawn as an empty button.
+        const auto partial = parsePage(1, 200, R"({"config":{"server":{},"providers":[],"routes":[]},
+            "plugin_providers":[{"id":"","base_url":"https://x.test"},{"id":"ok"}],
+            "plugin_panels":[{"id":"p"}]})");
+        LR_CHECK_EQ(partial.presets.size(), std::size_t{0});
+        LR_CHECK_EQ(partial.panels.size(), std::size_t{0});
+    }
+
+    LR_GROUP("a plugin action prints only the fields it declared");
+    {
+        const PluginAction action{.key = "balance",
+                                  .label = "Read balance",
+                                  .method = "GET",
+                                  .results = {{"Credits", "balance"}, {"Active", "active"}}};
+        std::string error;
+        const auto values = parsePluginActionReply(
+            200, R"({"values":{"balance":12.5,"active":true,"access_token":"secret"}})", action,
+            error);
+        LR_CHECK_MSG(error.empty(), error);
+        LR_CHECK_EQ(values.size(), std::size_t{2});
+        if (values.size() == 2) {
+            LR_CHECK_EQ(values[0].label, std::string{"Credits"});
+            LR_CHECK_EQ(values[0].value, std::string{"12.5000"});
+            LR_CHECK_EQ(values[1].value, std::string{"yes"});
+        }
+        for (const auto &value : values) {
+            LR_CHECK_MSG(value.value.find("secret") == std::string::npos,
+                         "an undeclared key never reaches the window");
+        }
+
+        LR_CHECK_EQ(parsePluginActionReply(200, R"({"values":{}})", action, error).size(),
+                    std::size_t{0});
+        LR_CHECK_MSG(error.empty(), "an empty result set is not an error");
+        LR_CHECK_EQ(parsePluginActionReply(200, R"({"nope":1})", action, error).size(),
+                    std::size_t{0});
+        LR_CHECK_MSG(!error.empty(), "a reply without values is refused");
+        LR_CHECK_MSG(!parsePluginActionReply(404, R"({"error":"Unknown plugin action"})", action,
+                                             error)
+                          .empty() == false,
+                     "a refused action prints nothing");
+        LR_CHECK_MSG(error.find("Unknown plugin action") != std::string::npos,
+                     "the server's reason survives: " + error);
+    }
+
+    LR_GROUP("the model-map preview mirrors the plugin's own rules");
+    {
+        std::string error;
+        const auto rules = R"({"mapping":{"gpt-4o":"big","big":"huge"},
+                               "keep_upstream_name":false})";
+        LR_CHECK_EQ(previewMapping("gpt-4o", rules, error), std::string{"huge"});
+        LR_CHECK_MSG(error.empty(), error);
+        LR_CHECK_EQ(previewMapping("unknown", rules, error), std::string{"unknown"});
+
+        // Two rules pointing at each other must stop, not spin.
+        LR_CHECK_EQ(previewMapping("a", R"({"mapping":{"a":"b","b":"a"}})", error),
+                    std::string{"b"});
+        LR_CHECK_MSG(error.empty(), error);
+
+        // A `/regex/flags` key is a pattern, not an exact name.
+        LR_CHECK_EQ(previewMapping("gpt-4o-mini", R"({"mapping":{"/^gpt-/":"openai/"}})", error),
+                    std::string{"openai/4o-mini"});
+        // A pattern rewrites the span it matched, exactly as the plugin's own
+        // `String.replace` does; `/i` makes it case-insensitive.
+        LR_CHECK_EQ(previewMapping("GPT-4O", R"({"mapping":{"/gpt/i":"claude"}})", error),
+                    std::string{"claude-4O"});
+        // A flat map is accepted too: the plugin's own options are flat until
+        // somebody edits them with the structured form.
+        LR_CHECK_EQ(previewMapping("x", R"({"x":"y"})", error), std::string{"y"});
+
+        LR_CHECK_EQ(previewMapping("x", "[1]", error), std::string{});
+        LR_CHECK_MSG(!error.empty(), "a non-object is refused");
+        LR_CHECK_EQ(previewMapping("x", R"({"mapping":{"/[a-/":"z"}})", error), std::string{});
+        LR_CHECK_MSG(!error.empty(), "an invalid pattern is refused: " + error);
     }
 
     LR_GROUP("the autostart entry names the entry point that reproduces this launch");

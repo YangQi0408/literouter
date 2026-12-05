@@ -2,7 +2,7 @@
 
 `literouter plugin list` shows hook failure counts and distinguishes load errors from disabled plugins. These counters describe the currently loaded instance and reset on reload. In the desktop console, use **Refresh status** to fetch current diagnostics without reloading plugins.
 
-The `model-map` options editor supports **Preview mapping** for unsaved rules, including exact names, regular expressions, captures, chains and cycles (up to 16 steps). It follows the pinned marketplace version; locally modified plugin code may behave differently. Preview runs locally in a worker with a one-second limit and sends no inference request.
+The `model-map` options editor supports **Preview mapping** for unsaved rules, including exact names, regular expressions, captures, chains and cycles (up to 16 steps). It follows the pinned marketplace version; locally modified plugin code may behave differently. Preview runs locally in the desktop app with the pinned rules and sends no inference request.
 
 OAuth plugins display their local credential state. “Credential available locally” does not verify upstream acceptance. An expired refreshable token is refreshed on next use; an expired token without refresh credentials requires sign-in again. Reading status does not refresh or expose tokens.
 
@@ -46,7 +46,7 @@ Start from the [OAuth Provider example](../../examples/plugins/example-oauth-pro
 
 Install and enable the plugin, then choose **Subscription login** in its row or management page. Check the authorization, token, and upstream endpoints before proceeding. After signing in, add the relay through **Providers → Add from plugin**. Keep the declared URL and leave custom keys and headers empty. Each plugin has one in-memory credential. The host refreshes it near expiration when the service supplies a refresh token. Changing the login declaration, disabling or removing the plugin, or stopping the proxy invalidates the stored credential.
 
-In `ui`, `actions` can declare a `key`, `label`, `method` (`GET` or `POST`), a fixed relative `path`, and optional `results` containing a `key` and `label` for each top-level field. Actions do not submit form data; `POST` requires confirmation and sends an empty JSON object. The host returns only declared numeric or boolean values, not the raw upstream body. Paths cannot contain query parameters or escapes, and redirects are disabled. Neither browser input nor plugin code can select the action destination. This API does not implement WorkBuddy's private login, device flows, client impersonation, or account pools.
+In `ui`, `actions` can declare a `key`, `label`, `method` (`GET` or `POST`), a fixed relative `path`, and optional `results` containing a `key` and `label` for each top-level field. Actions do not submit form data; `POST` requires confirmation and sends an empty JSON object. The host returns only declared numeric or boolean values, not the raw upstream body. Paths cannot contain query parameters or escapes, and redirects are disabled. Neither console input nor plugin code can select the action destination. This API does not implement WorkBuddy's private login, device flows, client impersonation, or account pools.
 
 ## Codex subscription login (experimental)
 
@@ -62,7 +62,7 @@ Subscription tokens live only in literouter's process memory. Restarting require
 
 ## JavaScript plugins
 
-Linux, macOS, and Windows use the same Magpie-style ES module API and bundle QuickJS-ng; no additional Node.js, Bun, or QuickJS installation is needed. Both the Web console and CLI accept local UTF-8 `.js`/`.mjs` files and package directories. Installation does not run scripts or overwrite existing plugin IDs. Review the source before enabling a plugin.
+Linux, macOS, and Windows use the same Magpie-style ES module API and bundle QuickJS-ng; no additional Node.js, Bun, or QuickJS installation is needed. Both the desktop console and CLI accept local UTF-8 `.js`/`.mjs` files and package directories. Installation does not run scripts or overwrite existing plugin IDs. Review the source before enabling a plugin.
 
 Run `literouter plugin add <path>` to install a script or an unpacked plugin directory. The installed plugin appears in the list immediately, disabled. Only JavaScript files and root plugin manifests are uploaded. Limits are 512 KiB per file, 128 files, and 4 MiB total. Archives, npm package names, and remote URLs are not accepted.
 
@@ -79,7 +79,7 @@ literouter plugin remove alias
 
 In **Plugins → Installed**, select the trash icon and confirm to delete the installed files and plugin settings. Disable any relays still using the plugin and apply the configuration first. Removal does not delete relays or routes, or delist the plugin from the marketplace. Removing `codex-subscription` clears its subscription credentials from process memory.
 
-Plugins live in `plugins/<id>/` next to the configuration file. The Web console can reload, toggle, and edit installed plugins. New requests see changes; in-flight requests keep their plugin snapshot. Package entry points come from `entry` in `literouter.json` or `magpie.middleware` / `magpie.gateway` in `package.json`. Relative ES module imports inside the package are supported; CommonJS, Node/Bun APIs, and direct npm/GitHub installs are not. You can install community middleware such as `@magpie-community/middleware-model-map` from its source directory; this is not full Magpie/OpenCode ABI compatibility.
+Plugins live in `plugins/<id>/` next to the configuration file. The desktop console can reload, toggle, and edit installed plugins. New requests see changes; in-flight requests keep their plugin snapshot. Package entry points come from `entry` in `literouter.json` or `magpie.middleware` / `magpie.gateway` in `package.json`. Relative ES module imports inside the package are supported; CommonJS, Node/Bun APIs, and direct npm/GitHub installs are not. You can install community middleware such as `@magpie-community/middleware-model-map` from its source directory; this is not full Magpie/OpenCode ABI compatibility.
 
 ### Configuration forms and page panels
 
@@ -99,7 +99,7 @@ Plugins can declare a `ui` object in `literouter.json`. For example:
 }
 ```
 
-`page: true` opens a dedicated configuration view within Plugins; otherwise the editor opens in a dialog. Panel slots are `routes`, `providers`, and `settings`, and appear only for enabled plugins that loaded successfully. Supported field types are `text`, `number`, `boolean`, and `string-map`. Titles and labels accept plain text or an object with `en` and optional `zh`. Forms, panels, and Advanced JSON save the same `options` object. Undeclared fields can still be edited through JSON. Do not put credentials in plugin options. The host renders the UI; plugins cannot inject browser scripts or replace built-in pages.
+`page: true` opens a dedicated configuration view within Plugins; otherwise the editor opens in a dialog. Panel slots are `routes`, `providers`, and `settings`, and appear only for enabled plugins that loaded successfully. Supported field types are `text`, `number`, `boolean`, and `string-map`. Titles and labels accept plain text or an object with `en` and optional `zh`. Forms, panels, and Advanced JSON save the same `options` object. Undeclared fields can still be edited through JSON. Do not put credentials in plugin options. The host renders the UI; plugins cannot inject scripts or replace built-in pages.
 
 **When to use `model-map`:** Prefer built-in routes for static aliases, wildcard mappings, and per-relay failover. Use `model-map` when an old client name should be normalized before route lookup and restored in responses. For example, `legacy-coder` can resolve to the existing `coding` route while the client still sees `legacy-coder`. The plugin supports regex rules but does not advertise aliases through `/v1/models`. Use a route when the alias should be discoverable. Literouter provides an options form and routing panel for the unmodified `model-map` script.
 

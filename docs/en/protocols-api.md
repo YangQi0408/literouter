@@ -416,7 +416,7 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
 - **Request**: `POST /__literouter/probe`
 - **Body** (either form):
-  - `{"provider": "<id>"}` — uses the complete saved config; the stored key is not returned to the browser, but is sent to the selected upstream in its protocol's auth header;
+  - `{"provider": "<id>"}` — uses the complete saved config; the stored key is not returned to the management client, but is sent to the selected upstream in its protocol's auth header;
   - a provider object (`base_url`, `api_key`, `protocol`, `headers`, `timeout_sec`) — probes an unsaved entry, which is what a form wants.
 - **Action**: Runs a live connectivity probe and fetches available model names from upstream.
 

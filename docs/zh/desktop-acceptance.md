@@ -35,8 +35,8 @@
 | 旧界面 | 新界面 | 证据 |
 |---|---|---|
 | 请求总数、失败数、平均延迟 | 同左，来自 `GET /status` | `ui_e2e.py` 第 3 步截图 `03-overview.png` |
-| 流量趋势 | 同左 | `test_console.cpp`「overview metrics」组 |
-| 上游 / 缓存命中统计 | 同左 | 同上 |
+| 流量趋势 | 同左，`hourly` 分桶与窗口标签 | `test_console.cpp`「the overview reads every panel the old console drew」；`desktop/src/app.cppm` 的 `TrafficPanel` |
+| 上游 / 缓存命中统计 | 同左，含熔断数、缓存命中与条目数、按中转站健康检查、按模型统计 | `test_console.cpp`「the overview reads every panel the old console drew」与「relay health and formatting agree with the old console」 |
 
 ### 1.2 中转站
 
@@ -46,7 +46,7 @@
 | **新增**中转站 | 完整表单，默认启用 | `ui_crud.py` 步骤 1：1 次 PUT，`providers` 变为 `primary/extra` |
 | **编辑**全部字段 | 表单含协议、路径、超时、并发、限速、价格、分组、请求头 | `ui_crud.py` 步骤 2：`base_url` 改为 `/v2`、`priority` 改为 7，id 不变 |
 | **删除**中转站 | 二次确认 + 影响面计数 | `ui_crud.py` 步骤 5：`providers == ["primary"]` |
-| 探测中转站 | 同左 | `ui_e2e.py` 探测按钮 + `formatProbe` 单测 |
+| 探测中转站 | 同左，点击行内 Probe 后展示可达性、状态码、延迟和模型数 | `ui_crud.py` 步骤 2：窗口点击 `(810,262)`，`POST /__literouter/probe` body 为 `{"provider":"extra"}`，断言探测后无写请求；截图 `04b-probe-result.png` |
 | 密钥脱敏、`${VAR}` 原样保留 | 空 `api_key` 表示「保留原值」，从不发 `api_key_clear` | `ui_e2e.py` 重命名断言 `api_key==""`；`test_console.cpp`「renaming a provider preserves the stored secret」 |
 
 ### 1.3 路由
@@ -78,7 +78,10 @@
 | 卸载 | 同左 | `ui_e2e.py` |
 | 登录（OAuth）与**取消** | 同左，取消携带会话 id | `ui_e2e.py`：`login/cancel` body 中 `id == "s1"` |
 | 插件选项（JSON） | 同左，格式非法时留在本地不发送 | `ui_crud.py` 步骤 8：POST body `{"id":"claude-code","options":{"model":"opus"}}` |
-| **本地安装** | 目录选择器（portal） | `ui_e2e.py` 市场安装；`test_console.cpp` 安装请求携带文件而非路径 |
+| **本地安装** | 目录选择器（portal）选解包目录，桌面端读取 `.js`/`.mjs`/`.json` 后上传 | `ui_config.py`：私有 portal 返回 `plugin-src`，断言 `POST /__literouter/plugins/install` body 的 `files` 含 `literouter.json` 与 `index.mjs` 原文，且不含 `folder` 路径；截图 `07-install-chosen.png`、`08-installed.png` |
+| **插件预设** | 中转站页「从插件添加」，预设只填入编辑器，仍需显式保存 | `test_console.cpp`「plugin actions, panels and presets are read from what the gateway sends」；`desktop/src/app.cppm` 的 `presetProvider()` 调用 |
+| **插件动作与面板** | 插件行动作按钮与 `providers`/`routes`/`settings` 面板入口 | `test_console.cpp`「plugin actions, panels and presets…」与「a plugin action prints only the fields it declared」；`app.cppm` 的 `PluginActionRun`、`PluginPanelRows` |
+| **model-map 预览** | 选项对话框内本地预览精确/正则/捕获/链式映射 | `test_console.cpp`「the model-map preview mirrors the plugin's own rules」；`ui_e2e.py` 取消勾选后 Apply |
 | **重新加载插件目录** | 顶部「重新加载」按钮 → `POST /plugins/reload` | `ui_crud.py` 步骤 7 |
 | 插件市场 | 同左，已装项标记而非隐藏 | `test_console.cpp`「the market marks what is installed」 |
 
@@ -134,14 +137,15 @@ entry point that reproduces this launch」）。
 
 | 命令 | 结果 |
 |---|---|
-| `mcpp build --workspace` | 通过，27.66 s |
-| `mcpp build -p desktop --release` | 通过，27.75 s |
+| `mcpp build --workspace` | 通过，9.11 s |
+| `mcpp build -p desktop --release` | 通过，47.40 s |
+| `mcpp build -p cli --release` | 通过，2.20 s |
 | `mcpp test -p core` | **17/17 套件**，`test_proxy` 1380 项检查，0 失败 |
 | `mcpp test -p cli` | 1/1 套件，73 项检查，0 失败 |
-| `mcpp test -p desktop` | 1/1 套件，**454 项检查**，0 失败 |
+| `mcpp test -p desktop` | 1/1 套件，**560 项检查**，0 失败 |
 | `ui_e2e.py` | PASS，28 个请求（鉴权、重命名、取消、映射、日志筛选、插件登录取消、市场安装、开关、卸载、设置保存、网关失联） |
-| `ui_crud.py` | PASS，23 个请求（中转站与路由的增删改、清缓存、插件重载与选项） |
-| `ui_config.py` | PASS 三段（配置 JSON 草稿/复制/保存、文件导入导出、日志轮询与导出） |
+| `ui_crud.py` | PASS，24 个请求（中转站与路由的增删改、探测中转站、清缓存、插件重载与选项） |
+| `ui_config.py` | PASS 四段（配置 JSON 草稿/复制/保存、文件导入导出、日志轮询与导出、**本地插件目录安装**） |
 | `tray_lifecycle.py` | **18/18** |
 | `check_config_docs.py` | 通过（文档字段与真实二进制输出逐字段一致） |
 
@@ -158,19 +162,18 @@ entry point that reproduces this launch」）。
 | 版本 | 字节 | 文件数 |
 |---|---|---|
 | 旧（`tray/` + CLI + Web 资源） | 169,299,142 | 31 |
-| 新（`desktop/` + CLI） | 108,211,786 | 62 |
-| **变化** | **−61,087,356（−36.1%）** | +31 |
+| 新（`desktop/` + CLI，release） | 109,345,130 | 62 |
+| **变化** | **−59,954,012（−35.4%）** | +31 |
 
-新包文件更多但更小：旧的托盘闭包含 30 余个运行时库的独立副本，新包依赖系统
-glib 闭包并只带自己的 loader。
+新包文件更多但更小：旧的托盘闭包含 30 余个运行时库的独立副本；新包带私有 loader 与 56 个运行时库，release 二进制比 dev 小。两种口径都是整个分发目录。
 
 ### 5.2 常驻内存（同一份临时配置，空中转站表，无网络）
 
 | 状态 | PSS |
 |---|---|
 | 旧：托盘 + 网关（隐藏） | **11,436 kB（11.2 MB）** |
-| 新：托盘 + 网关（隐藏） | **107,581 kB（105.1 MB）** |
-| 新：托盘 + 网关 + 窗口打开 | **123,469 kB（120.6 MB）** |
+| 新：托盘 + 网关（隐藏） | **101,580 kB（99.2 MB）** |
+| 新：托盘 + 网关 + 窗口打开 | **117,441 kB（114.7 MB）** |
 
 **这一项新版本更差，如实记录**：旧托盘进程只有 11.2 MB，因为它不含窗口工具链；
 新进程即使窗口隐藏也把 GLFW / GL / GTK 闭包映射进地址空间。这是「单进程同时持有
@@ -185,9 +188,9 @@ glib 闭包并只带自己的 loader。
 | Chrome 空标签页（基线） | 317,075 kB（309.6 MB） |
 | Chrome + 旧 Web 控制台 | **367,283 kB（358.7 MB）** |
 | 旧托盘 + Chrome 控制台（合计） | **378,719 kB（369.8 MB）** |
-| 新：窗口打开（合计，无浏览器） | **123,469 kB（120.6 MB）** |
+| 新：窗口打开（合计，无浏览器） | **117,441 kB（114.7 MB）** |
 
-**打开控制台这一状态下，新方案少 255,250 kB（约 249 MB，−67.4%）**，
+**打开控制台这一状态下，新方案少 261,278 kB（约 255.2 MB，−69.0%）**，
 且不再需要安装浏览器。
 
 ### 5.4 口径说明

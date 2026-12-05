@@ -38,8 +38,8 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 | Old console | Native app | Evidence |
 |---|---|---|
 | Requests, failures, average latency | same, from `GET /status` | `ui_e2e.py` step 3, `03-overview.png` |
-| Traffic trend | same | `test_console.cpp`, "overview metrics" |
-| Upstream and cache-hit counters | same | same group |
+| Traffic trend | same, `hourly` buckets and window labels | `test_console.cpp`, "the overview reads every panel the old console drew"; `TrafficPanel` in `desktop/src/app.cppm` |
+| Upstream and cache-hit counters | same: open breakers, cache hits/entries, per-relay health and per-model usage | `test_console.cpp`, "the overview reads every panel the old console drew" and "relay health and formatting agree with the old console" |
 
 ### 1.2 Relays
 
@@ -49,7 +49,7 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 | **Add** a relay | full form, enabled by default | `ui_crud.py` step 1: one PUT, `providers` becomes `primary/extra` |
 | **Edit** every field | protocol, path, timeouts, concurrency, rate limit, price, groups, headers | `ui_crud.py` step 2: `base_url` → `/v2`, `priority` → 7, id unchanged |
 | **Remove** a relay | confirm step plus an impact count | `ui_crud.py` step 5: `providers == ["primary"]` |
-| Probe a relay | same | `ui_e2e.py` probe button, `formatProbe` unit test |
+| Probe a relay | same; the row's Probe click shows reachability, HTTP status, latency and model count | `ui_crud.py` step 2: window click at `(810,262)`, `POST /__literouter/probe` body `{"provider":"extra"}`, no write request after the probe, screenshot `04b-probe-result.png` |
 | Redacted secrets, `${VAR}` kept verbatim | empty `api_key` means "keep the stored one"; `api_key_clear` is never sent | `ui_e2e.py` rename asserts `api_key == ""`; `test_console.cpp`, "renaming a provider preserves the stored secret" |
 
 ### 1.3 Routes
@@ -81,7 +81,10 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 | Remove | same | `ui_e2e.py` |
 | Log in (OAuth) and **cancel** | same, the cancel carries the session id | `ui_e2e.py`: `login/cancel` body has `id == "s1"` |
 | Plugin options (JSON) | same, malformed JSON stays local and is not sent | `ui_crud.py` step 8: POST body `{"id":"claude-code","options":{"model":"opus"}}` |
-| **Local install** | directory picker through the portal | `ui_e2e.py` market install; `test_console.cpp` install request carries files, not a path |
+| **Local install** | directory picker through the portal; the desktop app reads `.js`/`.mjs`/`.json` files and uploads them | `ui_config.py`: the private portal returns `plugin-src`; asserts `POST /__literouter/plugins/install` body carries `literouter.json` and `index.mjs` verbatim under `files` and has no `folder` path; screenshots `07-install-chosen.png`, `08-installed.png` |
+| **Plugin presets** | Providers → Add from plugin seeds the existing editor; the relay is still saved explicitly | `test_console.cpp`, "plugin actions, panels and presets are read from what the gateway sends"; `presetProvider()` call in `desktop/src/app.cppm` |
+| **Plugin actions and panels** | action buttons on plugin rows and `providers`/`routes`/`settings` panel shortcuts | `test_console.cpp`, "plugin actions, panels and presets…" and "a plugin action prints only the fields it declared"; `PluginActionRun` and `PluginPanelRows` in `app.cppm` |
+| **model-map preview** | local preview of exact, regex, capture and chained mappings inside the options dialog | `test_console.cpp`, "the model-map preview mirrors the plugin's own rules"; `ui_e2e.py` uncheck-then-apply |
 | **Reload the plugin directory** | header button → `POST /plugins/reload` | `ui_crud.py` step 7 |
 | Market | same, installed entries are marked rather than hidden | `test_console.cpp`, "the market marks what is installed" |
 
@@ -137,14 +140,15 @@ Run on the clean copy `~/.cache/literouter-clean`:
 
 | Command | Result |
 |---|---|
-| `mcpp build --workspace` | passes, 27.66 s |
-| `mcpp build -p desktop --release` | passes, 27.75 s |
+| `mcpp build --workspace` | passes, 9.11 s |
+| `mcpp build -p desktop --release` | passes, 47.40 s |
+| `mcpp build -p cli --release` | passes, 2.20 s |
 | `mcpp test -p core` | **17/17 suites**, `test_proxy` 1380 checks, 0 failed |
 | `mcpp test -p cli` | 1/1 suite, 73 checks, 0 failed |
-| `mcpp test -p desktop` | 1/1 suite, **454 checks**, 0 failed |
+| `mcpp test -p desktop` | 1/1 suite, **560 checks**, 0 failed |
 | `ui_e2e.py` | PASS, 28 requests (auth, rename, cancel, mapping, log filter, plugin login cancel, market install, toggle, remove, settings save, dead gateway) |
-| `ui_crud.py` | PASS, 23 requests (relay and route create/update/delete, cache clear, plugin reload and options) |
-| `ui_config.py` | PASS in three parts (config JSON draft/copy/save, file import and export, log polling and export) |
+| `ui_crud.py` | PASS, 24 requests (relay and route create/update/delete, relay probe, cache clear, plugin reload and options) |
+| `ui_config.py` | PASS in four parts (config JSON draft/copy/save, file import/export, log polling/export, **local plugin directory install**) |
 | `tray_lifecycle.py` | **18/18** |
 | `check_config_docs.py` | passes (documented fields match the real binary field by field) |
 
@@ -163,20 +167,21 @@ helpers are counted.
 | Version | Bytes | Files |
 |---|---|---|
 | Old (`tray/` + CLI + web assets) | 169,299,142 | 31 |
-| New (`desktop/` + CLI) | 108,211,786 | 62 |
-| **Change** | **−61,087,356 (−36.1%)** | +31 |
+| New (`desktop/` + CLI, release) | 109,345,130 | 62 |
+| **Change** | **−59,954,012 (−35.4%)** | +31 |
 
 The new package has more files but is smaller: the old tray closure shipped its
-own copy of about thirty runtime libraries, while the new package uses the
-system glib closure and carries only its own loader.
+own copy of about thirty runtime libraries; the new package carries a private
+loader and 56 runtime libraries, and its release binary is smaller than the dev
+binary. Both figures count the whole staged distribution.
 
 ### 5.2 Resident memory (same temporary config, empty relay table, no network)
 
 | State | PSS |
 |---|---|
 | Old: tray + gateway (hidden) | **11,436 kB (11.2 MB)** |
-| New: tray + gateway (hidden) | **107,581 kB (105.1 MB)** |
-| New: tray + gateway + window open | **123,469 kB (120.6 MB)** |
+| New: tray + gateway (hidden) | **101,580 kB (99.2 MB)** |
+| New: tray + gateway + window open | **117,441 kB (114.7 MB)** |
 
 **The new version is worse on this line, and that is recorded as such.** The old
 tray process was only 11.2 MB because it contained no window toolkit; the new
@@ -194,10 +199,10 @@ the process.
 | Chrome, blank tab (baseline) | 317,075 kB (309.6 MB) |
 | Chrome + old web console | **367,283 kB (358.7 MB)** |
 | Old tray + Chrome console (total) | **378,719 kB (369.8 MB)** |
-| New: window open (total, no browser) | **123,469 kB (120.6 MB)** |
+| New: window open (total, no browser) | **117,441 kB (114.7 MB)** |
 
-**With the console open the new design uses 255,250 kB less (about 249 MB,
-−67.4%)**, and no browser has to be installed.
+**With the console open the new design uses 261,278 kB less (about 255.2 MB,
+−69.0%)**, and no browser has to be installed.
 
 ### 5.4 Caveats
 

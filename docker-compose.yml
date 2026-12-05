@@ -21,8 +21,8 @@ services:
     image: ghcr.io/yangqi0408/literouter:latest
     container_name: literouter
     restart: unless-stopped
-    # Published to the host's loopback on purpose. The console at /ui can read
-    # the request log, which carries prompts, so exposing it on 0.0.0.0 without
+    # Published to the host's loopback on purpose. The admin API can read the
+    # request log, which carries prompts, so exposing it on 0.0.0.0 without
     # an api_key is a decision an operator should make deliberately rather than
     # inherit from a compose file.
     ports:

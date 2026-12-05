@@ -10,77 +10,73 @@ the `mcpp.lock` files, with the license terms that have to travel with the binar
 | ✔ | linked into that member's binary |
 | · | not part of that member |
 
-The workspace has three members: `core`, `cli`, and `tray`. The tray links core
-and EUI-NEO; on Linux it also loads shared GLib/X11 libraries and one matching
-GNU loader/libc pair. Those shared files remain replaceable under `lib/tray/`;
-their licenses are not changed to Apache-2.0 by being distributed with this
-application. Core/CLI dependencies below are linked statically unless noted.
+The workspace has three members: `core`, `cli`, and `desktop`. `desktop` is the
+only GUI in the product: it links core and the HuxerUI framework, and on Linux it
+also loads the shared GTK/X11 closure together with one matching GNU loader/libc
+pair. Those shared files remain replaceable under `lib/desktop/`; their licenses
+are not changed to Apache-2.0 by being distributed with this application.
+Core/CLI dependencies below are linked statically unless noted.
 
 ## Components
 
-| Component | Version | License (SPDX) | core | cli |
-|---|---|---|:---:|:---:|
-| `compat.httplib` | 0.53.1 | MIT | ✔ | ✔ |
-| `nlohmann.json` | 3.12.0 | MIT | ✔ | ✔ |
-| `compat.CLI11` | 2.7.2 | BSD-3-Clause | · | ✔ |
-| `compat.openssl` | 3.5.1 | Apache-2.0 | ✔ | ✔ |
-| `compat.zlib` | 1.3.2 | Zlib | ✔ | ✔ |
-| `literouter-js.quickjs-ng` | 0.17.0 | MIT, Unicode-3.0 | ✔ | ✔ |
+| Component | Version | License (SPDX) | core | cli | desktop |
+|---|---|---|:---:|:---:|:---:|
+| `compat.httplib` | 0.53.1 | MIT | ✔ | ✔ | ✔ |
+| `nlohmann.json` | 3.12.0 | MIT | ✔ | ✔ | ✔ |
+| `compat.CLI11` | 2.7.2 | BSD-3-Clause | · | ✔ | · |
+| `compat.openssl` | 3.5.1 | Apache-2.0 | ✔ | ✔ | ✔ |
+| `compat.zlib` | 1.3.2 | Zlib | ✔ | ✔ | ✔ |
+| `literouter-js.quickjs-ng` | 0.17.0 | MIT, Unicode-3.0 | ✔ | ✔ | ✔ |
+| `huxerui` | 0.5.5, rev `f52ce2e05427740d3348ccb21885c50ad290370d` | MIT | · | · | ✔ |
 
-### Web Console Frontend Components (Embedded)
+The console is native code now: the React, Radix, `lucide-react`, `clsx`,
+`tailwind-merge`, `class-variance-authority`, `sonner` and `shadcn/ui` bundles
+that earlier releases embedded in `literouter.core` left the product together
+with `web/`, so none of them is in any binary built from this repository.
 
-The built-in web console is compiled into `literouter.core` via `#embed` and
-therefore bundled into both the CLI and tray. Versions below are the resolved
-versions in `web/package-lock.json`, not the lower bounds of package.json.
+### Desktop Linux Runtime Components
 
-| Component | Version | License (SPDX) | core | cli |
-|---|---|---|:---:|:---:|
-| `react` / `react-dom` | 19.3.0 | MIT | ✔ | ✔ |
-| `@radix-ui/react-dialog` | 1.1.23 | MIT | ✔ | ✔ |
-| `@radix-ui/react-label` | 2.1.15 | MIT | ✔ | ✔ |
-| `@radix-ui/react-select` | 2.3.7 | MIT | ✔ | ✔ |
-| `@radix-ui/react-separator` | 1.1.15 | MIT | ✔ | ✔ |
-| `@radix-ui/react-slot` | 1.3.3 | MIT | ✔ | ✔ |
-| `@radix-ui/react-switch` | 1.3.7 | MIT | ✔ | ✔ |
-| `@radix-ui/react-tooltip` | 1.2.16 | MIT | ✔ | ✔ |
-| `lucide-react` | 0.545.0 | ISC | ✔ | ✔ |
-| `clsx` | 2.1.1 | MIT | ✔ | ✔ |
-| `tailwind-merge` | 3.7.0 | MIT | ✔ | ✔ |
-| `class-variance-authority` | 0.7.1 | Apache-2.0 | ✔ | ✔ |
-| `sonner` | 2.0.8 | MIT | ✔ | ✔ |
-| `shadcn/ui` (components) | source copy | MIT | ✔ | ✔ |
+The desktop app is the only member that loads shared libraries at run time. On
+Linux the staged package carries this closure under `lib/desktop/` next to a
+private loader; `scripts/stage_linux_release.py` writes the exact resolved file
+list and per-file digests to `RUNTIME-LIBRARIES.json`, and refuses to package a
+binary with an unresolved dependency.
 
-Development-only tooling (build time, not embedded in binary):
-- `vite` 7.3.7 (MIT)
-- `vitest` 5.0.5 (MIT)
-- `tailwindcss` 4.3.3 (MIT)
-- `tw-animate-css` 1.4.0 (MIT)
-- `typescript` 5.9.3 (Apache-2.0)
+| Component | Version | License |
+|---|---|---|
+| GTK | 4.16.13 | LGPL-2.1-or-later |
+| Pango / PangoCairo / PangoFT2 | 1.52.1 | LGPL-2.1-or-later |
+| GLib / GObject / GIO / GModule | 2.88.3 | LGPL-2.1-or-later |
+| libsoup | 3.6.6 | LGPL-2.1-or-later |
+| gdk-pixbuf | 2.44.8 | LGPL-2.1-or-later |
+| Cairo / Cairo-GObject / Cairo-script-interpreter | 1.18.4 | LGPL-2.1-or-later or MPL-1.1 |
+| HarfBuzz / HarfBuzz-subset | 14.4.0 | MIT |
+| Graphene | 1.10.8 | MIT |
+| libepoxy | 1.5.10 | MIT |
+| FreeType | 2.13.2 | FTL (chosen from FTL/GPL alternatives) |
+| fontconfig | 2.15.0.1 | HPND-style permissive |
+| libpng | 1.6.43 | libpng-2.0 |
+| libjpeg-turbo | 3.2.0 | IJG, BSD-3-Clause, zlib |
+| libtiff | 4.7.2 | libtiff |
+| libxkbcommon | 1.7.0 | MIT |
+| Wayland client / EGL | 1.23.1 | MIT |
+| libthai | 0.1.30 | LGPL-2.1-or-later |
+| libdatrie | 0.2.14 | LGPL-2.1-or-later |
+| fribidi | 1.0.13 | LGPL-2.1-or-later |
+| util-linux (libmount, libblkid) | 2.40.2 | LGPL-2.1-or-later / BSD variants |
+| libselinux | 3.11 | public domain and LGPL notices in upstream source |
+| libffi | 3.4.4 | MIT |
+| PCRE2 | 10.42 | BSD-3-Clause |
+| libpsl | 0.23.3 | MIT |
+| nghttp2 | 1.70.0 | MIT |
+| expat | 2.6.2 | MIT |
+| SQLite | 3.53.4 | public domain |
+| pixman | 0.42.2 | MIT |
+| zlib (shared) | 1.3.1 | Zlib; distinct from the static 1.3.2 above |
+| GNU libc / loader / libm | upstream 2.44, xlings 2.44.3 revision 2 | LGPL-2.1-or-later, with per-file notices |
+| X11 / Xext / Xcursor / Xdamage / Xfixes / Xi / Xinerama / Xrandr / Xrender / Xau / Xdmcp / XCB / xorgproto | see `RUNTIME-LIBRARIES.json` and build records | MIT/X11 and accompanying permissive notices |
 
-### Desktop and Linux Runtime Components
-
-| Component | Version | License | Distribution |
-|---|---|---|---|
-| EUI-NEO | 0.6.0 | Apache-2.0 | tray |
-| GLFW | 3.4 | Zlib | tray |
-| FreeType | 2.13.3 | FTL (chosen from FTL/GPL alternatives) | tray |
-| libpng | 1.6.43 | libpng-2.0 | tray |
-| yyjson | 0.12.0 | MIT | tray |
-| tray | 8dd1358 | MIT | tray, Windows backend |
-| glad / Khronos OpenGL headers | 651a425 / 2026.05.31 | MIT and Khronos permissive notices | tray |
-| stb_image / NanoSVG | vendored in EUI-NEO 0.6.0 | MIT (chosen alternative) / Zlib | tray |
-| miniaudio | 0.11.21, vendored in EUI-NEO 0.6.0 | MIT-0 (chosen alternative) | tray audio dependency |
-| GLib / GObject / GIO / GModule | 2.88.3 | LGPL-2.1-or-later | Linux tray shared runtime |
-| GNU libc / loader / libm | upstream 2.44, xlings 2.44.3 revision 2 | LGPL-2.1-or-later, with per-file notices | Linux tray shared runtime |
-| libmount / libblkid (util-linux) | 2.40.2 | LGPL-2.1-or-later / BSD variants | Linux tray shared runtime |
-| libselinux | 3.11 | public domain and LGPL notices in upstream source | Linux tray shared runtime |
-| libffi | 3.4.4 | MIT | Linux tray shared runtime |
-| PCRE2 | 10.42 | BSD-3-Clause | Linux tray shared runtime |
-| shared zlib | 1.3.1 | Zlib | Linux GIO runtime; distinct from static 1.3.2 |
-| X11 / Xext / Xcursor / Xfixes / Xi / Xinerama / Xrandr / Xrender / Xau / Xdmcp / XCB / xorgproto | see `RUNTIME-LIBRARIES.json` and build records | MIT/X11 and accompanying permissive notices | Linux tray shared runtime |
-
-EUI-NEO copyright: sudoevolve and contributors. GLFW copyright: Marcus Geelnard
-and Camilla Löwy. yyjson copyright: YaoYuan. tray copyright: Serge Zaitsev.
+HuxerUI copyright: 2026 HuxerUI contributors.
 **Portions of this software are copyright © The FreeType Project
 (www.freetype.org). All rights reserved.**
 
@@ -92,7 +88,7 @@ libselinux upstream source, the xlings modifications and build/relocation script
 copyright notices. Binary relocation is performed on staged copies only.
 Modification and reverse engineering for debugging library modifications are
 permitted; ABI-compatible shared library replacements may be installed in
-`lib/tray/`, or the application rebuilt from its Apache-2.0 source.
+`lib/desktop/`, or the application rebuilt from its Apache-2.0 source.
 
 The source archive's `SOURCES.json` records exact source digests and payload
 revisions. Repackagers must distribute the corresponding source and licenses
@@ -102,9 +98,8 @@ with equivalent access, and must update these records if the runtime changes.
 
 ### MIT
 
-Applies to `compat.httplib`, `literouter-js.quickjs-ng`, `nlohmann.json`, `react`, `react-dom`, `@radix-ui/*`,
-`clsx`, `tailwind-merge`, `sonner` and `shadcn/ui` (each carries
-`SPDX-License-Identifier: MIT`). Copyright lines:
+Applies to `compat.httplib`, `literouter-js.quickjs-ng`, `nlohmann.json` and
+`huxerui` (each carries `SPDX-License-Identifier: MIT`). Copyright lines:
 
 ```
 cpp-httplib (compat.httplib)  Copyright (c) 2017 yhirose
@@ -113,12 +108,7 @@ QuickJS-ng                   Copyright (c) 2017-2026 Fabrice Bellard
                              Copyright (c) 2023-2026 Ben Noordhuis
                              Copyright (c) 2023-2026 Saúl Ibarra Corretgé
 nlohmann/json                 Copyright (c) 2013-2025 Niels Lohmann
-react / react-dom             Copyright (c) Meta Platforms, Inc. and affiliates.
-radix-ui primitives           Copyright (c) 2022 WorkOS
-clsx                          Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
-tailwind-merge                Copyright (c) 2021 Dany Castillo
-sonner                        Copyright (c) 2023 Emil Kowalski
-shadcn/ui                     Copyright (c) 2023 shadcn
+huxerui                       Copyright (c) 2026 HuxerUI contributors
 ```
 
 ```text
@@ -147,7 +137,9 @@ SOFTWARE.
 
 ### Unicode License V3
 
-Applies to the Unicode tables compiled into QuickJS-ng.
+Applies to the Unicode tables compiled into QuickJS-ng and the Unicode
+Character Database tables (`GraphemeBreakProperty`, `DerivedCoreProperties`,
+`emoji-data`, `DerivedBidiClass`) compiled into HuxerUI's text engine.
 
 ```text
 UNICODE LICENSE V3
@@ -255,7 +247,7 @@ Copyright notice:
 against, which is why the member table above lists it for `core`.
 ### Apache-2.0
 
-Applies to `compat.openssl` (OpenSSL) and `class-variance-authority`.
+Applies to `compat.openssl` (OpenSSL).
 The full license text is the one in `LICENSE`, which this file does not duplicate.
 Required attribution:
 
@@ -263,23 +255,7 @@ Required attribution:
 OpenSSL — Copyright 1998-2025 The OpenSSL Project Authors. All Rights Reserved.
           This product includes software developed by the OpenSSL Project
           for use in the OpenSSL Toolkit (https://www.openssl.org/).
-class-variance-authority — Copyright (c) 2022 Joe Bell
 ```
 
 OpenSSL 3.x is licensed under Apache-2.0, whose §4(d) requires a redistributor to
-carry forward the notices above; class-variance-authority ships under the same terms.
-
-### ISC
-
-Applies to `lucide-react`:
-
-```text
-ISC License
-
-Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright 2022-present Lucide Contributors.
-
-Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
+carry forward the notice above.

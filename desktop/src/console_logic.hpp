@@ -19,11 +19,15 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <format>
+#include <regex>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace lrdesktop {
@@ -191,6 +195,84 @@ struct Metric {
     std::string value;
 };
 
+// One interval of the recorded traffic history. `bucket_sec` travels with the
+// bucket rather than being assumed: `server.traffic_bucket_sec` can change
+// between runs, and a reader that hard-coded an hour would mislabel a restored
+// history recorded at minute resolution.
+struct TrafficBucket {
+    double hour_unix = 0.0;
+    int bucket_sec = 3600;
+    std::uint64_t requests = 0;
+    std::uint64_t successes = 0;
+    std::uint64_t failures = 0;
+    std::uint64_t bytes_out = 0;
+    double cost_usd = 0.0;
+};
+
+// One row of the per-model usage table.
+struct ModelStat {
+    std::string model;
+    std::uint64_t requests = 0;
+    std::uint64_t successes = 0;
+    std::uint64_t failures = 0;
+    std::uint64_t tokens_prompt = 0;
+    std::uint64_t tokens_completion = 0;
+    double cost_usd = 0.0;
+    double latency_ms_avg = 0.0;
+    double last_used_unix = 0.0;
+};
+
+// One relay's breaker state, as `GET /status` reports it under `health`.
+struct RelayHealth {
+    std::string provider;
+    std::string state = "unknown"; // healthy | degraded | open | unknown
+    int consecutive_failures = 0;
+    std::uint64_t total_failures = 0;
+    std::string last_error;
+    double cooldown_remaining = 0.0;
+};
+
+// One relay's counters, as `GET /status` reports it under `providers`.
+struct RelayStat {
+    std::string provider;
+    std::uint64_t requests = 0;
+    std::uint64_t successes = 0;
+    std::uint64_t failures = 0;
+    std::uint64_t aborted = 0;
+    std::uint64_t bytes_out = 0;
+    std::uint64_t tokens_prompt = 0;
+    std::uint64_t tokens_completion = 0;
+    double latency_ms_avg = 0.0;
+    double cost_usd = 0.0;
+};
+
+// Everything the overview draws. Kept as one struct rather than folded into
+// `metrics`: the panels below the tiles need typed rows, and a flat list of
+// formatted strings would make a chart or a table impossible to render.
+struct Overview {
+    std::string version;
+    bool running = false;
+    double uptime_sec = 0.0;
+    std::uint64_t total_requests = 0;
+    std::uint64_t total_success = 0;
+    std::uint64_t total_failure = 0;
+    std::uint64_t active_requests = 0;
+    std::uint64_t bytes_out = 0;
+    std::uint64_t tokens_prompt = 0;
+    std::uint64_t tokens_completion = 0;
+    double latency_ms_avg = 0.0;
+    double cost_usd = 0.0;
+    int breakers_open = 0;
+    int traffic_bucket_sec = 3600;
+    bool cache_enabled = false;
+    std::uint64_t cache_hits = 0;
+    std::uint64_t cache_entries = 0;
+    std::vector<TrafficBucket> hourly;
+    std::vector<ModelStat> models;
+    std::vector<RelayStat> relays;
+    std::vector<RelayHealth> health;
+};
+
 struct Header {
     std::string name;
     std::string value;
@@ -262,6 +344,40 @@ struct LogLine {
     double cost_usd = 0.0;
 };
 
+// One button a plugin declares under `ui.actions`. `key` is what
+// `POST /plugins/action` takes; the labels are the plugin's own copy, so they
+// are resolved here rather than looked up in this window's dictionary.
+struct PluginAction {
+    std::string key;
+    std::string label;
+    std::string method = "GET";
+    // The values the action reports, in the order the plugin lists them. Only
+    // the ones the reply actually carries are shown.
+    std::vector<Metric> results;
+};
+
+// One slot a plugin fills (`ui.panels`). The window draws a row on the page
+// named by `slot`, and opening it shows that plugin's own controls: the same
+// dialog the plugins page opens, so a panel is a shortcut, not a second UI.
+struct PluginPanel {
+    std::string id;
+    std::string slot;
+    std::string title;
+};
+
+// A relay a plugin can create. The gateway projects these from the plugin
+// manifest and refuses any field outside `id`/`name`/`base_url`/`models`/
+// `supports_stream`, so a preset can never smuggle credentials or headers in.
+struct ProviderPreset {
+    std::string key;
+    std::string id;
+    std::string name;
+    std::string base_url;
+    std::string protocol;
+    std::vector<std::string> models;
+    bool supports_stream = false;
+};
+
 struct Plugin {
     std::string id;
     std::string login_status;
@@ -271,6 +387,13 @@ struct Plugin {
     // The gateway refuses to disable a plugin a relay still uses; saying so up
     // front is better than a 409 after the click.
     int failures = 0;
+    // `ui.title`, localized. Empty when the plugin declares no UI.
+    std::string title;
+    // `ui.page`: the plugin has a page of its own rather than only panels.
+    bool page = false;
+    // `ui.actions`, already filtered to what the plugin declares. An action
+    // that reaches the network is marked `POST`, and the window asks first.
+    std::vector<PluginAction> actions;
     // The plugin's own settings object, pretty-printed. Edited as one JSON
     // document: the shape is the plugin's business, and a fixed form would have
     // to be rebuilt every time a plugin added a key.
@@ -312,12 +435,19 @@ struct PageData {
     bool valid = false;
     std::string error;
     std::vector<Metric> metrics;
+    // The typed view of `GET /status`. `metrics` above stays as the flat tile
+    // list the older tests assert on; the panels read this one.
+    Overview overview;
     std::vector<Provider> providers;
     std::vector<Route> routes;
     std::vector<LogLine> logs;
     std::vector<Plugin> plugins;
     std::vector<Setting> settings;
     std::vector<MarketEntry> market;
+    // `plugin_providers`: relays the installed plugins offer to create.
+    std::vector<ProviderPreset> presets;
+    // `plugin_panels`: the slots plugins want drawn on other pages.
+    std::vector<PluginPanel> panels;
     std::string config_path;
     // The redacted document exactly as the gateway sent it. Every edit re-sends
     // this document, so a secret the server withheld stays withheld: an empty
@@ -377,6 +507,31 @@ inline double number(const Json &object, const char *key, double fallback) {
 inline std::uint64_t count(const Json &object, const char *key) {
     const auto it = object.find(key);
     return it == object.end() || !it->is_number() ? 0 : it->get<std::uint64_t>();
+}
+
+// A child object, or a null one when the key is absent. Reading through a null
+// object is what lets `localized()` take a missing label without a branch at
+// every call site.
+inline const Json &child(const Json &object, const char *key) {
+    static const Json empty = Json::object();
+    const auto it = object.find(key);
+    return it == object.end() || !it->is_object() ? empty : *it;
+}
+
+// A plugin label is either a plain string or `{"en": ..., "zh": ...}`. The
+// plugin wrote both columns, so this window picks one rather than translating.
+inline std::string localized(const Json &label) {
+    if (label.is_string()) {
+        return label.get<std::string>();
+    }
+    if (!label.is_object()) {
+        return {};
+    }
+    std::string value = text(label, chinese() ? "zh" : "en");
+    if (value.empty()) {
+        value = text(label, "en");
+    }
+    return value;
 }
 
 // The document a GET /config answer wraps: `{path, exists, config, validation}`.
@@ -454,6 +609,112 @@ inline std::vector<Provider> readProviders(const Json &doc) {
     for (const auto &entry : *providers) {
         if (entry.is_object()) {
             out.push_back(readProvider(entry));
+        }
+    }
+    return out;
+}
+
+// The overview document, read once into typed rows. Every field is read with a
+// fallback because the server omits what sits at its default value: an older
+// gateway sends no `hourly`, a cache-disabled one sends no `cache_hits`, and a
+// window that insisted on them would show nothing at all.
+inline Overview readOverview(const Json &root) {
+    Overview out;
+    out.version = text(root, "version");
+    out.running = flag(root, "running", false);
+    out.uptime_sec = number(root, "uptime_sec", 0.0);
+    out.total_requests = count(root, "total_requests");
+    out.total_success = count(root, "total_success");
+    out.total_failure = count(root, "total_failure");
+    out.active_requests = count(root, "active_requests");
+    out.bytes_out = count(root, "bytes_out");
+    out.tokens_prompt = count(root, "tokens_prompt");
+    out.tokens_completion = count(root, "tokens_completion");
+    out.latency_ms_avg = number(root, "latency_ms_avg", 0.0);
+    out.cost_usd = number(root, "cost_usd", 0.0);
+    out.breakers_open = integer(root, "breakers_open", 0);
+    out.traffic_bucket_sec = integer(root, "traffic_bucket_sec", 3600);
+    out.cache_enabled = flag(root, "cache_enabled", false);
+    out.cache_hits = count(root, "cache_hits");
+    out.cache_entries = count(root, "cache_entries");
+
+    if (const auto items = root.find("hourly"); items != root.end() && items->is_array()) {
+        for (const auto &item : *items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            TrafficBucket bucket;
+            bucket.hour_unix = number(item, "hour_unix", 0.0);
+            bucket.bucket_sec = integer(item, "bucket_sec", out.traffic_bucket_sec);
+            bucket.requests = count(item, "requests");
+            bucket.successes = count(item, "successes");
+            bucket.failures = count(item, "failures");
+            bucket.bytes_out = count(item, "bytes_out");
+            bucket.cost_usd = number(item, "cost_usd", 0.0);
+            out.hourly.push_back(std::move(bucket));
+        }
+    }
+    if (const auto items = root.find("model_stats"); items != root.end() && items->is_array()) {
+        for (const auto &item : *items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            ModelStat stat;
+            stat.model = text(item, "model");
+            if (stat.model.empty()) {
+                continue;
+            }
+            stat.requests = count(item, "requests");
+            stat.successes = count(item, "successes");
+            stat.failures = count(item, "failures");
+            stat.tokens_prompt = count(item, "tokens_prompt");
+            stat.tokens_completion = count(item, "tokens_completion");
+            stat.cost_usd = number(item, "cost_usd", 0.0);
+            stat.latency_ms_avg = number(item, "latency_ms_avg", 0.0);
+            stat.last_used_unix = number(item, "last_used_unix", 0.0);
+            out.models.push_back(std::move(stat));
+        }
+        // Busiest first: the table answers "what is being used", and the
+        // server's own order is insertion order.
+        std::ranges::stable_sort(out.models, [](const ModelStat &a, const ModelStat &b) {
+            return a.requests > b.requests;
+        });
+    }
+    if (const auto items = root.find("providers"); items != root.end() && items->is_array()) {
+        for (const auto &item : *items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            RelayStat stat;
+            stat.provider = text(item, "provider");
+            stat.requests = count(item, "requests");
+            stat.successes = count(item, "successes");
+            stat.failures = count(item, "failures");
+            stat.aborted = count(item, "aborted");
+            stat.bytes_out = count(item, "bytes_out");
+            stat.tokens_prompt = count(item, "tokens_prompt");
+            stat.tokens_completion = count(item, "tokens_completion");
+            stat.latency_ms_avg = number(item, "latency_ms_avg", 0.0);
+            stat.cost_usd = number(item, "cost_usd", 0.0);
+            out.relays.push_back(std::move(stat));
+        }
+    }
+    if (const auto items = root.find("health"); items != root.end() && items->is_array()) {
+        for (const auto &item : *items) {
+            if (!item.is_object()) {
+                continue;
+            }
+            RelayHealth health;
+            health.provider = text(item, "provider");
+            health.state = text(item, "state");
+            if (health.state.empty()) {
+                health.state = "unknown";
+            }
+            health.consecutive_failures = integer(item, "consecutive_failures", 0);
+            health.total_failures = count(item, "total_failures");
+            health.last_error = text(item, "last_error");
+            health.cooldown_remaining = number(item, "cooldown_remaining", 0.0);
+            out.health.push_back(std::move(health));
         }
     }
     return out;
@@ -588,6 +849,7 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
         metric({"Active", "进行中"}, detail::text(root, "active_requests"));
         metric({"Failures", "失败数"}, detail::text(root, "total_failure"));
         metric({"Average latency (ms)", "平均延迟（毫秒）"}, detail::text(root, "latency_ms_avg"));
+        out.overview = detail::readOverview(root);
         out.valid = true;
         return out;
     }
@@ -650,6 +912,46 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
                 options != entry.end() && options->is_object()) {
                 plugin.options = options->dump(2);
             }
+            if (const auto ui = entry.find("ui"); ui != entry.end() && ui->is_object()) {
+                plugin.title = detail::localized(detail::child(*ui, "title"));
+                plugin.page = detail::flag(*ui, "page", false);
+                if (const auto actions = ui->find("actions");
+                    actions != ui->end() && actions->is_array()) {
+                    for (const auto &item : *actions) {
+                        if (!item.is_object()) {
+                            continue;
+                        }
+                        PluginAction action;
+                        action.key = detail::text(item, "key");
+                        if (action.key.empty()) {
+                            continue;
+                        }
+                        action.label = detail::localized(detail::child(item, "label"));
+                        if (action.label.empty()) {
+                            action.label = action.key;
+                        }
+                        action.method = detail::text(item, "method");
+                        if (action.method.empty()) {
+                            action.method = "GET";
+                        }
+                        if (const auto results = item.find("results");
+                            results != item.end() && results->is_array()) {
+                            for (const auto &field : *results) {
+                                if (!field.is_object()) {
+                                    continue;
+                                }
+                                const std::string key = detail::text(field, "key");
+                                if (key.empty()) {
+                                    continue;
+                                }
+                                std::string label = detail::localized(detail::child(field, "label"));
+                                action.results.push_back({label.empty() ? key : std::move(label), key});
+                            }
+                        }
+                        plugin.actions.push_back(std::move(action));
+                    }
+                }
+            }
             out.plugins.push_back(std::move(plugin));
         }
         out.valid = true;
@@ -664,6 +966,60 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
         out.config_json = root.dump(2);
         out.config_path = detail::text(root, "path");
     }
+    // The config document also carries what installed plugins want drawn on
+    // other pages: a preset becomes a relay on the providers page, a panel
+    // becomes a row on the page its slot names. Both are projected by the
+    // gateway, so nothing here has to trust a plugin's own JSON.
+    if (const auto presets = root.find("plugin_providers");
+        presets != root.end() && presets->is_array()) {
+        for (const auto &item : *presets) {
+            if (!item.is_object()) {
+                continue;
+            }
+            ProviderPreset preset;
+            preset.key = detail::text(item, "key");
+            preset.id = detail::text(item, "id");
+            preset.name = detail::text(item, "name");
+            preset.base_url = detail::text(item, "base_url");
+            preset.protocol = detail::text(item, "protocol");
+            preset.supports_stream = detail::flag(item, "supports_stream", false);
+            if (preset.id.empty() || preset.base_url.empty()) {
+                continue;
+            }
+            if (preset.name.empty()) {
+                preset.name = preset.id;
+            }
+            if (const auto models = item.find("models");
+                models != item.end() && models->is_array()) {
+                for (const auto &model : *models) {
+                    if (model.is_string()) {
+                        preset.models.push_back(model.get<std::string>());
+                    }
+                }
+            }
+            out.presets.push_back(std::move(preset));
+        }
+    }
+    if (const auto panels = root.find("plugin_panels");
+        panels != root.end() && panels->is_array()) {
+        for (const auto &item : *panels) {
+            if (!item.is_object()) {
+                continue;
+            }
+            PluginPanel panel;
+            panel.id = detail::text(item, "id");
+            panel.slot = detail::text(item, "slot");
+            panel.title = detail::localized(detail::child(item, "title"));
+            if (panel.id.empty() || panel.slot.empty()) {
+                continue;
+            }
+            if (panel.title.empty()) {
+                panel.title = panel.id;
+            }
+            out.panels.push_back(std::move(panel));
+        }
+    }
+
     if (page == 5) {
         const auto server = doc->find("server");
         if (server == doc->end() || !server->is_object()) {
@@ -908,6 +1264,154 @@ inline std::string pluginToggleRequest(std::string_view id, bool enabled) {
 // than a free-form box.
 inline std::string pluginActionRequest(std::string_view id, std::string_view action) {
     return Json{{"id", id}, {"action", action}}.dump();
+}
+
+// `POST /plugins/action` answers `{values:{key: number|bool}}`. Only the fields
+// the action declared under `results` are drawn: a plugin can return anything,
+// and showing an undeclared key would put a token on screen.
+inline std::vector<Metric> parsePluginActionReply(int status, std::string_view body,
+                                                  const PluginAction &action,
+                                                  std::string &error) {
+    error.clear();
+    std::vector<Metric> out;
+    if (status != 200) {
+        // Not `formatSaveReply`: that helper lives below with the config
+        // writer, and an action failure is a message rather than a save report.
+        const Json failure = Json::parse(body, nullptr, false);
+        error = !failure.is_discarded() && failure.is_object() && failure.contains("error") &&
+                        failure["error"].is_string()
+                    ? std::format("HTTP {} · {}", status,
+                                  failure["error"].get<std::string>())
+                    : std::format("HTTP {}", status);
+        return out;
+    }
+    const Json root = Json::parse(body, nullptr, false);
+    const auto values = root.is_object() ? root.find("values") : root.end();
+    if (values == root.end() || !values->is_object()) {
+        error = tr({"Invalid plugin action response", "无效的插件动作响应"});
+        return out;
+    }
+    for (const auto &field : action.results) {
+        const auto value = values->find(field.value);
+        if (value == values->end()) {
+            continue;
+        }
+        std::string shown;
+        if (value->is_boolean()) {
+            shown = value->get<bool>() ? tr({"yes", "是"}) : tr({"no", "否"});
+        } else if (value->is_number_integer()) {
+            shown = std::to_string(value->get<long long>());
+        } else if (value->is_number_float()) {
+            shown = std::format("{:.4f}", value->get<double>());
+        } else if (value->is_string()) {
+            shown = value->get<std::string>();
+        } else {
+            continue;
+        }
+        out.push_back({field.label, std::move(shown)});
+    }
+    return out;
+}
+
+// A preset becomes a relay on the providers page. The id is made unique here
+// rather than by the server: a duplicate id would be refused on save, and the
+// operator would have to guess which one the gateway meant.
+inline Provider presetProvider(const ProviderPreset &preset, const std::vector<Provider> &existing) {
+    Provider provider;
+    provider.id = preset.id;
+    for (int suffix = 2; std::ranges::any_of(existing, [&](const Provider &p) {
+             return p.id == provider.id;
+         });
+         ++suffix) {
+        provider.id = std::format("{}-{}", preset.id, suffix);
+    }
+    provider.name = preset.name;
+    provider.base_url = preset.base_url;
+    provider.protocol = preset.protocol;
+    provider.models = preset.models;
+    provider.supports_stream = preset.supports_stream;
+    provider.enabled = true;
+    return provider;
+}
+
+// ── model-map preview ───────────────────────────────────────────────────────
+
+// A model-map plugin rewrites the model name a client asked for before the
+// request goes upstream. The rules are a JSON object of either exact
+// `"from": "to"` pairs or `/regex/flags` keys; `keep_upstream_name` is a
+// setting, not a rule.
+//
+// This mirrors the marketplace plugin's own rules so the window can answer
+// "what would this request become?" without executing plugin code. It stops
+// after 16 hops, because two rules that point at each other would otherwise
+// loop forever.
+inline std::string previewMapping(std::string name, std::string_view options, std::string &error) {
+    error.clear();
+    const Json root = Json::parse(options, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        error = tr({"Options must be a JSON object", "选项必须是 JSON 对象"});
+        return {};
+    }
+    const Json &rules =
+        root.contains("mapping") && root["mapping"].is_object() ? root["mapping"] : root;
+    std::vector<std::pair<std::string, std::string>> exact;
+    std::vector<std::pair<std::regex, std::string>> patterns;
+    for (auto it = rules.begin(); it != rules.end(); ++it) {
+        if (it.key() == "keep_upstream_name" || !it->is_string()) {
+            continue;
+        }
+        const std::string &key = it.key();
+        const std::string &target = it->get_ref<const std::string &>();
+        if (key.size() >= 3 && key.front() == '/') {
+            const auto last = key.rfind('/');
+            if (last != 0) {
+                try {
+                    patterns.emplace_back(
+                        std::regex{key.substr(1, last - 1),
+                                   key.find('i', last) != std::string::npos
+                                       ? std::regex_constants::icase
+                                       : std::regex_constants::ECMAScript},
+                        target);
+                } catch (const std::regex_error &) {
+                    error = std::format("{} · {}", tr({"Bad pattern", "正则表达式有误"}), key);
+                    return {};
+                }
+                continue;
+            }
+        }
+        exact.emplace_back(key, target);
+    }
+    std::vector<std::string> seen{name};
+    for (int hop = 0; hop < 16; ++hop) {
+        std::string next;
+        bool found = false;
+        for (const auto &[from, to] : exact) {
+            if (from == name) {
+                next = to;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            for (const auto &[pattern, to] : patterns) {
+                if (std::regex_search(name, pattern)) {
+                    next = std::regex_replace(name, pattern, to);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found || std::ranges::find(seen, next) != seen.end()) {
+            break;
+        }
+        if (next.size() > 8192) {
+            error = tr({"The result is too long", "结果过长"});
+            return {};
+        }
+        name = std::move(next);
+        seen.push_back(name);
+    }
+    return name;
 }
 
 // ── settings ────────────────────────────────────────────────────────────────
@@ -2241,11 +2745,139 @@ inline std::string humanCount(std::uint64_t value) {
     if (value < 1000000) {
         return std::format("{:.1f}k", static_cast<double>(value) / 1000.0);
     }
-    return std::format("{:.1f}M", static_cast<double>(value) / 1000000.0);
+    if (value < 1000000000) {
+        return std::format("{:.1f}M", static_cast<double>(value) / 1000000.0);
+    }
+    return std::format("{:.1f}G", static_cast<double>(value) / 1000000000.0);
 }
 
 inline std::string humanMillis(double ms) {
     return ms < 10.0 ? std::format("{:.2f} ms", ms) : std::format("{:.0f} ms", ms);
+}
+
+// Byte counts as the console shows them. 1024-based, because these are
+// transferred bytes and an operator comparing them against `du` expects the
+// same unit.
+inline std::string humanBytes(std::uint64_t value) {
+    constexpr double kKb = 1024.0;
+    constexpr double kMb = kKb * 1024.0;
+    constexpr double kGb = kMb * 1024.0;
+    const double bytes = static_cast<double>(value);
+    if (bytes < kKb) {
+        return std::format("{} B", value);
+    }
+    if (bytes < kMb) {
+        return std::format("{:.1f} KB", bytes / kKb);
+    }
+    if (bytes < kGb) {
+        return std::format("{:.1f} MB", bytes / kMb);
+    }
+    return std::format("{:.2f} GB", bytes / kGb);
+}
+
+// A duration as `1d 4h` / `3h 12m` / `45s`. Negative input is not a duration,
+// and printing `0s` for it would make a value that is not a measurement look
+// like one.
+inline std::string humanUptime(double seconds) {
+    if (seconds < 0.0) {
+        return "—";
+    }
+    const auto total = static_cast<std::uint64_t>(seconds);
+    const std::uint64_t days = total / 86400;
+    const std::uint64_t hours = (total % 86400) / 3600;
+    const std::uint64_t minutes = (total % 3600) / 60;
+    if (days > 0) {
+        return std::format("{}d {}h", days, hours);
+    }
+    if (hours > 0) {
+        return std::format("{}h {}m", hours, minutes);
+    }
+    if (minutes > 0) {
+        return std::format("{}m {}s", minutes, total % 60);
+    }
+    return std::format("{}s", total);
+}
+
+// A success rate. A ratio over zero requests is not 0%: nothing was attempted,
+// and claiming a rate would read as a total outage.
+inline std::string percentOf(std::uint64_t part, std::uint64_t whole) {
+    if (whole == 0) {
+        return "—";
+    }
+    return std::format("{:.1f}%", 100.0 * static_cast<double>(part) / static_cast<double>(whole));
+}
+
+inline std::string usd(double value) {
+    return value > 0.0 ? std::format("${:.4f}", value) : std::string{"—"};
+}
+
+// The width of a trend window: "24h" for hour-wide buckets, "2h" for
+// minute-wide ones. The count alone would read as hours whatever the width is.
+inline std::string trendWindow(std::size_t buckets, int bucket_sec) {
+    const long long total = static_cast<long long>(buckets) * bucket_sec;
+    if (total > 0 && total % 86400 == 0) {
+        return std::format("{}d", total / 86400);
+    }
+    if (total > 0 && total % 3600 == 0) {
+        return std::format("{}h", total / 3600);
+    }
+    return std::format("{}m", total / 60);
+}
+
+// One bar's time label: how far back this bucket is from the newest one. Drawn
+// as an offset rather than a clock time because a restored history's timestamps
+// are the server's, and a reader comparing two runs wants the shape, not a
+// wall clock that may not match their own.
+inline std::string trendOffsetLabel(std::size_t position, std::size_t total, int bucket_sec) {
+    if (total == 0 || position >= total) {
+        return "—";
+    }
+    const long long back = static_cast<long long>(total - 1 - position) * bucket_sec;
+    if (back <= 0) {
+        return tr({"now", "现在"});
+    }
+    return std::format("-{}", humanUptime(static_cast<double>(back)));
+}
+
+// The relay health table's verdict for one row. A relay with a healthy breaker
+// that has never been asked anything has not been shown healthy, so it reads
+// `unknown` rather than `healthy`.
+inline std::string_view healthLabel(std::string_view state, std::uint64_t requests) {
+    if (state == "healthy") {
+        return requests == 0 ? std::string_view{tr({"unknown", "未知"})}
+                             : std::string_view{tr({"healthy", "健康"})};
+    }
+    if (state == "degraded") {
+        return tr({"degraded", "降级"});
+    }
+    if (state == "open") {
+        return tr({"open", "已熔断"});
+    }
+    return tr({"unknown", "未知"});
+}
+
+// The busiest interval's request count, which is what the trend scales to. The
+// shape is relative, so an absolute axis would only add noise.
+inline std::uint64_t trendPeak(const std::vector<TrafficBucket> &buckets) {
+    std::uint64_t peak = 0;
+    for (const auto &bucket : buckets) {
+        peak = std::max(peak, bucket.requests);
+    }
+    return peak;
+}
+
+// One bar per bucket, scaled to the peak. Drawn as text because this toolkit
+// has no chart primitive, and a bar of block characters is readable, copyable
+// and needs no extra dependency.
+inline std::string trendBar(std::uint64_t value, std::uint64_t peak, int width = 12) {
+    if (peak == 0 || width <= 0) {
+        return std::string(static_cast<std::size_t>(width), ' ');
+    }
+    const auto filled = static_cast<int>(
+        std::max(0.0, std::round(static_cast<double>(value) / static_cast<double>(peak) * width)));
+    std::string bar(static_cast<std::size_t>(filled), '#');
+    bar.append(static_cast<std::size_t>(width - filled), '.');
+    return bar;
 }
 
 } // namespace lrdesktop

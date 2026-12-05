@@ -754,7 +754,7 @@ def main():
         # proves the write path end to end: the document that reaches the
         # gateway keeps the secrets it was read with and only the flag moved.
         switch_index = len(mock.requests)
-        x11.click(247, 296)          # the "reload on config change" switch
+        x11.click(243, 316)          # the "reload on config change" switch
         toggled = mock.wait_for(lambda r: r["method"] == "PUT", what="settings save",
                                 after=switch_index)
         document = json.loads(toggled["body"])["config"]

@@ -2,7 +2,7 @@
 
 `literouter plugin list` 显示钩子失败次数，并区分加载错误与禁用状态。计数属于当前加载实例，重新加载后归零。桌面控制台可点击「刷新状态」读取诊断信息，不重新加载插件。
 
-`model-map` 参数编辑器支持对未保存规则「预览映射」，覆盖精确名称、正则、捕获替换、链式映射与环路（最多 16 步）。预览遵循市场固定版本；本地改写过的插件代码可能表现不同。预览在浏览器独立线程执行，限时一秒，不发送推理请求。
+`model-map` 参数编辑器支持对未保存规则「预览映射」，覆盖精确名称、正则、捕获替换、链式映射与环路（最多 16 步）。预览遵循市场固定版本；本地改写过的插件代码可能表现不同。预览在桌面控制台本地按固定规则计算，不发送推理请求。
 
 OAuth 插件显示本地凭据状态。「本地凭据可用」不代表已验证上游接受该令牌。过期但可刷新的令牌在下次使用时尝试刷新；没有刷新凭据的过期令牌需重新登录。读取状态不会刷新或暴露令牌。
 
@@ -46,7 +46,7 @@ Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-c
 
 安装、启用后，在插件行或管理页点 **订阅登录**。授权前核对授权页、令牌接口和接收凭据的上游地址。完成登录后在 **中转站 → 从插件添加** 选预设，保留上游地址，不填自定义密钥或请求头。每个插件保存一份内存凭据；服务商返回刷新令牌时，宿主在访问令牌将过期时刷新。更改登录声明、禁用或卸载插件、停止代理都会使该凭据失效。
 
-管理页可在 `ui` 中声明 `actions`，每项包含 `key`、`label`、`method`（`GET` 或 `POST`）、固定相对 `path` 及可选的 `results`（顶层字段的 `key` 和 `label`）。按钮不会发送表单参数；`POST` 需要确认，只发送空 JSON 对象。宿主仅展示声明的数字或布尔字段，不返回原始上游正文。路径不允许查询参数、转义或跳转，浏览器与插件脚本都不能替换操作目的地。这套接口不实现 WorkBuddy 私有授权、设备登录、客户端伪装或账号池。
+管理页可在 `ui` 中声明 `actions`，每项包含 `key`、`label`、`method`（`GET` 或 `POST`）、固定相对 `path` 及可选的 `results`（顶层字段的 `key` 和 `label`）。按钮不会发送表单参数；`POST` 需要确认，只发送空 JSON 对象。宿主仅展示声明的数字或布尔字段，不返回原始上游正文。路径不允许查询参数、转义或跳转，管理界面输入与插件脚本都不能替换操作目的地。这套接口不实现 WorkBuddy 私有授权、设备登录、客户端伪装或账号池。
 
 ## Codex 订阅登录（实验性）
 
@@ -56,7 +56,7 @@ Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-c
 2. 在插件页点 **订阅登录 → 发起授权 → 打开授权页面**。授权后，将地址栏中的完整 `http://localhost:1455/auth/callback?...` 网址填入当前会话，再点 **完成登录**。literouter 不监听该回调端口，即使浏览器显示页面无法打开，也可以使用地址栏中的网址。不要把该网址分享给别人。
 3. 在 **中转站 → 从插件添加** 选择 Codex / ChatGPT Subscription。保留固定的上游地址，不填 API Key 或自定义请求头。保存后发现并选择实际可用的模型。
 
-订阅令牌只保存在 literouter 进程内，重启后需重新授权。JavaScript 插件、Web 管理接口和配置文件都不会收到令牌。登录不会自动发起推理或修改路由；模型工具调用仅转发给客户端，不在网关执行。
+订阅令牌只保存在 literouter 进程内，重启后需重新授权。JavaScript 插件、管理接口和配置文件都不会收到令牌。登录不会自动发起推理或修改路由；模型工具调用仅转发给客户端，不在网关执行。
 
 **参考与验证范围：** 插件结构参考 Magpie；OAuth / PKCE 和 Responses 请求参考 [Pi 1.6.1](https://github.com/earendil-works/pi)、[OpenCode `e1d864a`](https://github.com/anomalyco/opencode/blob/e1d864a24dec1507160e430597eae53487358c21/packages/core/src/plugin/provider/openai.ts) 和 [CLIProxyAPI `dbe641f`](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/codex_executor_stream.go)；模型目录请求参考 [Magpie `3cc0813`](https://github.com/yetone/magpie/blob/3cc08138e8bd591cd9f3b1966677d58864f13825/internal/provider/codex_models.go)。这些工具只作源码参考，不是运行依赖。**开发时没有可用的订阅账号，测试使用模拟令牌和 Responses 事件，未验证真实账号登录、模型列表或推理。** 订阅接口并非公共 OpenAI API，可能随上游变化。
 
@@ -99,7 +99,7 @@ literouter plugin remove alias
 }
 ```
 
-`page: true` 在插件管理内打开独立配置页；不设置则使用对话框。面板插槽可选 `routes`（路由）、`providers`（中转站）和 `settings`（设置），只在插件启用且加载成功时显示。字段支持 `text`、`number`、`boolean` 和 `string-map`。`title` 与 `label` 可用纯文本，或含 `en` 和可选 `zh` 的对象。表单、面板与高级 JSON 都写入同一份参数；未声明的字段仍可通过 JSON 编辑，不要在参数里保存密钥。控制台自行渲染界面，不执行插件提供的浏览器脚本，也不允许插件替换内置页面。
+`page: true` 在插件管理内打开独立配置页；不设置则使用对话框。面板插槽可选 `routes`（路由）、`providers`（中转站）和 `settings`（设置），只在插件启用且加载成功时显示。字段支持 `text`、`number`、`boolean` 和 `string-map`。`title` 与 `label` 可用纯文本，或含 `en` 和可选 `zh` 的对象。表单、面板与高级 JSON 都写入同一份参数；未声明的字段仍可通过 JSON 编辑，不要在参数里保存密钥。控制台自行渲染界面，不执行插件提供的脚本，也不允许插件替换内置页面。
 
 **什么时候用 `model-map`？** 固定模型别名、通配符映射和按中转站故障转移，优先用 literouter 内置路由。`model-map` 适合迁移旧客户端名：例如在选路前把 `legacy-coder` 改成已有路由 `coding`，响应中仍返回 `legacy-coder`（除非开启保留上游名）。它支持正则映射，但不会把别名自动加到 `/v1/models`；希望客户端能发现别名时，用内置路由。literouter 为未改动的 `model-map` 内置了表单和路由面板。
 

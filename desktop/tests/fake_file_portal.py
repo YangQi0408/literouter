@@ -21,7 +21,14 @@ def method(connection, sender, path, interface, name, parameters, invocation):
     _, _, options = parameters.unpack()
     handle = "/org/freedesktop/portal/desktop/request/" + sender[1:].replace(".", "_")
     handle += "/" + options["handle_token"]
-    selected = work / ("import.json" if name == "OpenFile" else options.get("current_name", "export.json"))
+    if options.get("directory"):
+        # A directory picker answers with a directory URI, not a JSON file.
+        # The caller creates `plugin-src`; returning a file here would make
+        # HuxerUI reject the reference as the wrong type.
+        selected = work / "plugin-src"
+    else:
+        selected = work / ("import.json" if name == "OpenFile"
+                           else options.get("current_name", "export.json"))
     with (work / "portal.jsonl").open("a") as log:
         log.write(json.dumps({"method": name, "file": str(selected)}) + "\n")
     invocation.return_value(GLib.Variant("(o)", (handle,)))

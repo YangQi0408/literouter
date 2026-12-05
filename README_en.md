@@ -34,7 +34,7 @@ Point clients, editor extensions or SDKs that support a custom API address and a
 
 | Shape | For | What it looks like |
 |---|---|---|
-| **Desktop app** | Everyday personal use | Double-click → gateway starts + browser opens the console → icon in the system tray |
+| **Desktop app** | Everyday personal use | Double-click → gateway starts + the native console window opens → icon in the system tray |
 | **Command-line gateway** | Servers, scripts, containers | `literouter serve` runs in the foreground, for systemd, Docker, or another program to drive |
 
 Both share the same config and the same core; installing one does not affect the other.

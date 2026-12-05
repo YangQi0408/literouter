@@ -28,6 +28,12 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="lr-file-portal-"))
     imported = {"server": {"api_key": "${ADMIN}"}, "providers": [], "routes": []}
     (work / "import.json").write_text(json.dumps(imported))
+    plugin_dir = work / "plugin-src"
+    plugin_dir.mkdir()
+    (plugin_dir / "literouter.json").write_text(
+        '{"id":"local-test","name":"Local test","main":"index.mjs"}')
+    (plugin_dir / "index.mjs").write_text("export const ping = 1;\n")
+    (plugin_dir / "ignored.txt").write_text("not a plugin file\n")
     bus, bus_pid = T.private_bus()
     portal = subprocess.Popen([sys.executable, str(Path(__file__).with_name("fake_file_portal.py")), str(work)],
                               env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS=bus), stdout=subprocess.PIPE,
@@ -36,6 +42,7 @@ def main():
     server = HTTPServer(("127.0.0.1", 0), type("Handler", (BaseHTTPRequestHandler,), {
         "do_GET": lambda self: mock.handle(self),
         "do_PUT": lambda self: mock.handle(self),
+        "do_POST": lambda self: mock.handle(self),
         "log_message": lambda self, *args: None,
     }))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -117,6 +124,40 @@ def main():
         x.click(571, 245)  # Resume
         mock.wait_for(lambda r: "/logs?" in r["path"], after=mark, what="resumed log refresh")
         print("PASS: log auto-refresh, pause, CSV/JSON files, clear view and resume")
+
+        # Local plugin installation is a directory pick through the private
+        # portal, followed by an upload of the text files the gateway will
+        # install. The path itself is never sent: the window reads the files,
+        # and the mock asserts the source bytes on the wire.
+        E.navigate(x, display, mock, 329, "/__literouter/plugins")
+        mark = len(mock.requests)
+        x.click(770, 110)  # Install plugin
+        time.sleep(2)
+        E.settle(display)
+        E.screenshot(display, os.path.join(args.shots, "06-install-dialog.png"))
+        if os.environ.get("LR_INSTALL_INSPECT"):
+            return
+        x.click(850, 318)  # Choose... in the install dialog
+        time.sleep(2)
+        E.settle(display)
+        E.screenshot(display, os.path.join(args.shots, "07-install-chosen.png"))
+        chosen = [json.loads(line) for line in (work / "portal.jsonl").read_text().splitlines()]
+        assert chosen[-1]["method"] == "OpenFile", chosen
+        assert chosen[-1]["file"] == str(plugin_dir), chosen
+        mark = len(mock.requests)
+        x.click(148, 422)  # Install
+        installed = mock.wait_for(
+            lambda r: r["path"] == "/__literouter/plugins/install",
+            what="local plugin install", after=mark)
+        body = json.loads(installed["body"])
+        assert "folder" not in body, body
+        assert body["files"] == {
+            "literouter.json": (plugin_dir / "literouter.json").read_text(),
+            "index.mjs": (plugin_dir / "index.mjs").read_text(),
+        }, body["files"]
+        E.settle(display)
+        E.screenshot(display, os.path.join(args.shots, "08-installed.png"))
+        print("PASS: local plugin install uploads selected directory files, not its path")
     finally:
         window.terminate()
         window.wait(timeout=10)

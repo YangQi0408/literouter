@@ -244,18 +244,286 @@ View KeyPrompt(State<std::string> key, std::function<void()> on_connected, std::
     }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)));
 }
 
-// ── overview, logs, settings: read-only ─────────────────────────────────────
+// ── overview ───────────────────────────────────────────────────────────────
+//
+// The old console's overview had four tiles, a traffic trend, a runtime card, a
+// relay-health table and a per-model usage table. This is that page, drawn from
+// one `GET /status`: the gateway already computes every number here, so a panel
+// that is missing is a panel this window chose not to draw, not a number it
+// could not obtain.
 
 [[huxerui::composable]]
-View Metrics(std::vector<Metric> metrics) {
+View StatTile(std::string label, std::string value, std::string note, bool danger) {
+    const ThemeSpec &theme = UseTheme();
     return Column {
-        ForEach(metrics, [](const Metric &metric) {
-            return Row {
-                Text(metric.label, TextRole::Label).With(Grow()),
-                Text(metric.value),
-            }.With(Spacing(16.0F));
-        }),
-    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch));
+        Text(std::move(label), TextRole::Label)
+            .With(Foreground(theme.colors.on_surface_variant)),
+        Text(std::move(value), TextRole::Title)
+            .With(Foreground(danger ? theme.colors.error : theme.colors.on_surface)),
+        Text(std::move(note), TextRole::Label)
+            .With(Foreground(theme.colors.on_surface_variant)),
+    }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch), Padding(theme.spacing.medium),
+           Background(theme.colors.surface_container_low), CornerRadius(theme.shapes.medium));
+}
+
+// One label/value row inside a card.
+[[huxerui::composable]]
+View FactRow(std::string label, std::string value, bool danger) {
+    const ThemeSpec &theme = UseTheme();
+    return Row {
+        Text(std::move(label), TextRole::Label).With(Grow()),
+        Text(std::move(value)).With(Foreground(danger ? theme.colors.error
+                                                     : theme.colors.on_surface)),
+    }.With(Spacing(16.0F), CrossAlign(CrossAxisAlignment::Center));
+}
+
+[[huxerui::composable]]
+View SectionTitle(std::string title, std::string note) {
+    const ThemeSpec &theme = UseTheme();
+    return Column {
+        Text(std::move(title), TextRole::Title),
+        note.empty() ? View{}
+                     : Text(std::move(note), TextRole::Label)
+                           .With(Foreground(theme.colors.on_surface_variant)),
+    }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+// The traffic trend. Bars rather than a filled area: this toolkit has no chart
+// primitive, and a scaled bar per interval answers the same question — "when" —
+// without adding a dependency or an untested drawing path.
+[[huxerui::composable]]
+View TrafficPanel(const Overview &overview) {
+    const ThemeSpec &theme = UseTheme();
+    if (overview.hourly.empty()) {
+        return Card(Column {
+            SectionTitle(tr({"Traffic", "流量趋势"}),
+                         tr({"No history recorded yet", "还没有记录历史"})),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+    }
+    const std::uint64_t peak = trendPeak(overview.hourly);
+    std::uint64_t requests = 0;
+    std::uint64_t failures = 0;
+    for (const auto &bucket : overview.hourly) {
+        requests += bucket.requests;
+        failures += bucket.failures;
+    }
+    return Card(Column {
+        Row {
+            SectionTitle(tr({"Traffic", "流量趋势"}),
+                         std::format("{}", tr({"one bar per interval", "每个区间一根柱"})))
+                .With(Grow()),
+            Text(std::format("{} {}", humanCount(requests), tr({"requests", "请求"})),
+                 TextRole::Label)
+                .With(Foreground(theme.colors.on_surface_variant)),
+            Text(std::format("{} {}", humanCount(failures), tr({"failed", "失败"})),
+                 TextRole::Label)
+                .With(Foreground(theme.colors.on_surface_variant)),
+            Text(std::format("{} {}", tr({"window", "窗口"}),
+                             trendWindow(overview.hourly.size(), overview.traffic_bucket_sec)),
+                 TextRole::Label)
+                .With(Foreground(theme.colors.on_surface_variant)),
+        }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::End)),
+        Divider(),
+        Column {
+            ForEach(overview.hourly, [&](const TrafficBucket &bucket) {
+                const auto position =
+                    static_cast<std::size_t>(&bucket - overview.hourly.data());
+                return Row {
+                    Text(trendOffsetLabel(position, overview.hourly.size(), bucket.bucket_sec),
+                         TextRole::Label)
+                        .With(Frame{.width = 64.0F}),
+                    Text(trendBar(bucket.requests, peak), TextRole::Label)
+                        .With(Foreground(theme.colors.primary)),
+                    Text(humanCount(bucket.requests)).With(Frame{.width = 72.0F}),
+                    Text(humanBytes(bucket.bytes_out), TextRole::Label)
+                        .With(Frame{.width = 96.0F}),
+                }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center));
+            }),
+        }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+}
+
+// One relay's breaker state and counters. A relay that has never been asked
+// anything has not been shown healthy, so its verdict reads `unknown`.
+[[huxerui::composable]]
+View RelayHealthPanel(const Overview &overview) {
+    const ThemeSpec &theme = UseTheme();
+    if (overview.relays.empty()) {
+        return Card(Column {
+            SectionTitle(tr({"Relay health", "中转站健康"}),
+                         tr({"No relay has served a request yet", "还没有中转站处理过请求"})),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+    }
+    const auto healthOf = [&overview](std::string_view id) -> const RelayHealth * {
+        for (const auto &entry : overview.health) {
+            if (entry.provider == id) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    };
+    return Card(Column {
+        SectionTitle(tr({"Relay health", "中转站健康"}),
+                     std::format("{} {}", overview.relays.size(), tr({"relays", "个中转站"}))),
+        Divider(),
+        Row {
+            Text(tr({"Relay", "中转站"}), TextRole::Label).With(Grow()),
+            Text(tr({"State", "状态"}), TextRole::Label).With(Frame{.width = 96.0F}),
+            Text(tr({"Requests", "请求"}), TextRole::Label).With(Frame{.width = 88.0F}),
+            Text(tr({"Success", "成功率"}), TextRole::Label).With(Frame{.width = 88.0F}),
+            Text(tr({"Avg latency", "平均延迟"}), TextRole::Label).With(Frame{.width = 104.0F}),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Column {
+            ForEach(overview.relays, [&](const RelayStat &stat) {
+                const RelayHealth *health = healthOf(stat.provider);
+                const std::string state = health != nullptr ? health->state : "unknown";
+                const bool open = state == "open";
+                return Column {
+                    Row {
+                        Text(stat.provider).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+                            .With(Grow()),
+                        Text(std::string{healthLabel(state, stat.requests)}, TextRole::Label)
+                            .With(Frame{.width = 96.0F},
+                                  Foreground(open ? theme.colors.error
+                                                  : theme.colors.on_surface_variant)),
+                        Text(humanCount(stat.requests)).With(Frame{.width = 88.0F}),
+                        Text(percentOf(stat.successes, stat.requests), TextRole::Label)
+                            .With(Frame{.width = 88.0F}),
+                        Text(stat.requests == 0 ? std::string{"—"}
+                                                : humanMillis(stat.latency_ms_avg),
+                             TextRole::Label)
+                            .With(Frame{.width = 104.0F}),
+                    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+                    health == nullptr || health->last_error.empty()
+                        ? View{}
+                        : Text(health->last_error, TextRole::Label)
+                              .With(Foreground(theme.colors.error)),
+                }.With(Spacing(1.0F), CrossAlign(CrossAxisAlignment::Stretch));
+            }),
+        }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+}
+
+// Per-model usage, busiest first.
+[[huxerui::composable]]
+View ModelUsagePanel(const Overview &overview) {
+    const ThemeSpec &theme = UseTheme();
+    if (overview.models.empty()) {
+        return Card(Column {
+            SectionTitle(tr({"Model usage", "模型用量"}),
+                         tr({"No model has been used yet", "还没有模型被使用"})),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+    }
+    const double now = static_cast<double>(std::time(nullptr));
+    return Card(Column {
+        SectionTitle(tr({"Model usage", "模型用量"}),
+                     std::format("{} {}", overview.models.size(), tr({"models", "个模型"}))),
+        Divider(),
+        Row {
+            Text(tr({"Model", "模型"}), TextRole::Label).With(Grow()),
+            Text(tr({"Requests", "请求"}), TextRole::Label).With(Frame{.width = 88.0F}),
+            Text(tr({"Tokens", "令牌"}), TextRole::Label).With(Frame{.width = 96.0F}),
+            Text(tr({"Cost", "花费"}), TextRole::Label).With(Frame{.width = 96.0F}),
+            Text(tr({"Avg latency", "平均延迟"}), TextRole::Label).With(Frame{.width = 104.0F}),
+            Text(tr({"Last used", "最近使用"}), TextRole::Label).With(Frame{.width = 104.0F}),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Column {
+            ForEach(overview.models, [&](const ModelStat &stat) {
+                return Row {
+                    Text(stat.model).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+                    Text(humanCount(stat.requests)).With(Frame{.width = 88.0F}),
+                    Text(humanCount(stat.tokens_prompt + stat.tokens_completion))
+                        .With(Frame{.width = 96.0F}),
+                    Text(usd(stat.cost_usd), TextRole::Label).With(Frame{.width = 96.0F}),
+                    Text(stat.latency_ms_avg > 0.0 ? humanMillis(stat.latency_ms_avg)
+                                                   : std::string{"—"},
+                         TextRole::Label)
+                        .With(Frame{.width = 104.0F}),
+                    Text(stat.last_used_unix > 0.0 ? humanUptime(now - stat.last_used_unix)
+                                                   : std::string{"—"},
+                         TextRole::Label)
+                        .With(Frame{.width = 104.0F},
+                              Foreground(theme.colors.on_surface_variant)),
+                }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center));
+            }),
+        }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+}
+
+[[huxerui::composable]]
+View OverviewPage(const PageData &data) {
+    const ThemeSpec &theme = UseTheme();
+    const Overview &overview = data.overview;
+    if (overview.total_requests == 0 && overview.hourly.empty() && overview.relays.empty()) {
+        return Card(Column {
+            SectionTitle(tr({"No traffic yet", "还没有流量"}),
+                         tr({"Send one request to the gateway and this page fills in.",
+                             "向网关发一个请求，这一页就会有数据。"})),
+        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)));
+    }
+    const std::string tokens =
+        humanCount(overview.tokens_prompt + overview.tokens_completion);
+    return ScrollView {
+        Column {
+            // The four tiles the old console had, plus the runtime card's
+            // numbers underneath rather than behind a second page.
+            Row {
+                StatTile(tr({"Requests", "请求数"}), humanCount(overview.total_requests),
+                         std::format("{} {}", overview.active_requests,
+                                     tr({"in flight", "进行中"})),
+                         false)
+                    .With(Grow()),
+                StatTile(tr({"Success", "成功率"}),
+                         percentOf(overview.total_success, overview.total_requests),
+                         std::format("{} {} · {} {}", humanCount(overview.total_success),
+                                     tr({"ok", "成功"}), humanCount(overview.total_failure),
+                                     tr({"failed", "失败"})),
+                         overview.total_requests > 0 && overview.total_failure * 2 > overview.total_requests)
+                    .With(Grow()),
+                StatTile(tr({"Tokens", "令牌"}), tokens,
+                         std::format("{} / {}", humanCount(overview.tokens_prompt),
+                                     humanCount(overview.tokens_completion)),
+                         false)
+                    .With(Grow()),
+                StatTile(tr({"Cost", "花费"}), usd(overview.cost_usd),
+                         tr({"priced relays only", "仅计价中转站"}), false)
+                    .With(Grow()),
+            }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+            TrafficPanel(overview),
+            Card(Column {
+                SectionTitle(tr({"Runtime", "运行状态"}),
+                             std::format("v{}", overview.version.empty() ? "?" : overview.version)),
+                Divider(),
+                FactRow(tr({"Uptime", "运行时长"}),
+                        overview.running ? humanUptime(overview.uptime_sec)
+                                         : tr({"stopped", "已停止"}),
+                        false),
+                FactRow(tr({"Average latency", "平均延迟"}),
+                        overview.total_requests == 0 ? std::string{"—"}
+                                                     : humanMillis(overview.latency_ms_avg),
+                        false),
+                FactRow(tr({"Bytes sent", "已发送字节"}), humanBytes(overview.bytes_out), false),
+                FactRow(tr({"Open breakers", "已熔断"}),
+                        std::format("{} / {}", overview.breakers_open, overview.relays.size()),
+                        overview.breakers_open > 0),
+                FactRow(tr({"Cache", "缓存"}),
+                        overview.cache_enabled
+                            ? std::format("{} {} · {} {}", humanCount(overview.cache_hits),
+                                          tr({"hits", "命中"}),
+                                          humanCount(overview.cache_entries),
+                                          tr({"entries", "条目"}))
+                            : tr({"disabled", "未启用"}),
+                        false),
+            }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch))),
+            RelayHealthPanel(overview),
+            ModelUsagePanel(overview),
+            data.config_path.empty()
+                ? View{}
+                : Text(std::format("{} {}", tr({"Config", "配置文件"}), data.config_path),
+                       TextRole::Label)
+                      .With(Foreground(theme.colors.on_surface_variant)),
+        }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    }.With(ScrollBar(), Grow());
 }
 
 [[huxerui::composable]]
@@ -282,6 +550,11 @@ struct ProviderEditor {
     bool creating = false;
     std::size_t index = 0;
     std::string id;
+    // Set when the dialog was opened from a plugin preset rather than from an
+    // empty form. The preset is already a complete relay minus credentials, so
+    // seeding it here is what makes "add from plugin" one click instead of
+    // retyping a base URL.
+    Provider seed;
 };
 
 [[huxerui::composable]]
@@ -303,6 +576,13 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
                                                               : data.providers[index];
     if (creating || index >= data.providers.size()) {
         seed.enabled = true;
+        // A preset carries an id the gateway already knows how to route; a
+        // duplicate is renamed on the way in, so the dialog opens on a usable
+        // value rather than one a save would refuse.
+        if (!editor->seed.id.empty()) {
+            seed = editor->seed;
+            seed.enabled = true;
+        }
     }
     const ProviderDraft initial = draftOf(seed);
     auto id = UseState(TextEditingValue::FromText(initial.id));
@@ -992,6 +1272,116 @@ struct PluginOptions {
     std::string options = "{}";
 };
 
+// A row a plugin asked to have drawn on somebody else's page (`ui.panels`).
+// Clicking it opens the same dialog the plugins page opens, so a panel is a
+// shortcut into one plugin's controls and never a second, divergent UI.
+//
+// The plugin list is not loaded on this page — only `/config` is — so the row
+// reads `/plugins` when it is opened rather than holding a copy that could be
+// stale against the page it sits on.
+[[huxerui::composable]]
+View PluginPanelRows(std::string slot, const PageData &data, State<std::string> key,
+                     State<PluginOptions> options) {
+    auto http = UseService<HttpClient>();
+    auto busy = UseState(false);
+    auto error = UseState(std::string{});
+    auto tasks = UseTaskScope();
+    const std::string credential = key;
+
+    Views rows;
+    for (const auto &panel : data.panels) {
+        if (panel.slot != slot) {
+            continue;
+        }
+        rows.Add(Row {
+            Text(panel.title).With(Grow()),
+            Button(tr({"Open", "打开"}))
+                .With(Enabled(!busy))
+                .OnClick([=] {
+                    if (busy) {
+                        return;
+                    }
+                    busy = true;
+                    error = std::string{};
+                    const std::string id = panel.id;
+                    tasks.Launch([=]() -> Task<void> {
+                        Reply reply = co_await send(*http, credential, HttpMethod::Get,
+                                                    "/plugins");
+                        busy = false;
+                        if (!reply.reachable()) {
+                            error = reply.transport_error;
+                            co_return;
+                        }
+                        const PageData page = parsePage(4, reply.status, reply.body);
+                        const auto found = std::ranges::find_if(
+                            page.plugins, [&id](const Plugin &plugin) { return plugin.id == id; });
+                        if (found == page.plugins.end() || !found->enabled ||
+                            !found->error.empty()) {
+                            // Disabled or broken: the panel would draw controls
+                            // the gateway would refuse to act on.
+                            error = tr({"This plugin is not available", "该插件当前不可用"});
+                            co_return;
+                        }
+                        options = PluginOptions{.open = true, .id = found->id,
+                                                .options = found->options};
+                    });
+                }),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)));
+    }
+    if (rows.Size() == 0) {
+        return View{};
+    }
+    return Column {
+        SectionTitle(tr({"From installed plugins", "来自已安装插件"}), {}),
+        std::move(rows),
+        error->empty() ? View{} : ErrorText(error.Get()),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+// "What would this model name become?" — evaluated against the options text as
+// it currently stands, including unsaved edits. Nothing here reaches the
+// gateway: the rules are pure string rewrites.
+[[huxerui::composable]]
+View MappingPreviewRow(State<TextEditingValue> options) {
+    auto probe = UseState(TextEditingValue::FromText(""));
+    auto result = UseState(std::string{});
+    auto failed = UseState(false);
+    const auto evaluate = [=](const TextEditingValue &value) {
+        std::string problem;
+        const std::string mapped = previewMapping(value.text, options->text, problem);
+        if (!problem.empty()) {
+            failed = true;
+            result = problem;
+            return;
+        }
+        failed = false;
+        result = mapped;
+    };
+    return Column {
+        Row {
+            TextField(probe)
+                .Label(tr({"Preview a model name", "预览模型名"}))
+                .Placeholder("gpt-4o")
+                .With(Grow())
+                .OnChanged([=](const TextEditingValue &value) {
+                    probe = value;
+                    if (!value.text.empty()) {
+                        evaluate(value);
+                    } else {
+                        result = std::string{};
+                    }
+                }),
+            Button(tr({"Preview", "预览"}))
+                .With(Enabled(!probe->text.empty()))
+                .OnClick([=] { evaluate(probe.Get()); }),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+        result->empty() ? View{}
+                        : failed.Get()
+                              ? ErrorText(result.Get())
+                              : Text(std::format("{} → {}", probe->text, result.Get())),
+    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+}
+
 [[huxerui::composable]]
 View PluginOptionsCard(State<PluginOptions> editor, State<std::string> key,
                        std::function<void()> on_changed) {
@@ -1012,6 +1402,10 @@ View PluginOptionsCard(State<PluginOptions> editor, State<std::string> key,
             .Label(tr({"Options", "选项"}))
             .LineLimits(TextFieldLineLimits::MultiLine(6, 14))
             .OnChanged([text](const TextEditingValue &value) { text = value; }),
+        // A mapping rule set is impossible to read back as JSON: "does
+        // gpt-4o-mini become what I think?" is the only question an operator
+        // actually has, so the window answers it here, without saving.
+        editor->id == "model-map" ? View{MappingPreviewRow(text)} : View{},
         error->empty() ? View{} : ErrorText(error.Get()),
         Row {
             Button(tr({"Cancel", "取消"})).OnClick([=] {
@@ -1152,11 +1546,24 @@ View LoginCard(State<LoginFlow> flow, State<std::string> key, std::function<void
     }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)));
 }
 
+// What one plugin action produced, kept beside the row so the result stays on
+// screen after the request returns. `confirm` is set for an action the plugin
+// marked POST: those change something upstream, and a read button that quietly
+// spent a credit would be a surprise.
+struct PluginActionRun {
+    bool confirm = false;
+    std::string key;
+    std::string label;
+    std::vector<Metric> values;
+    std::string error;
+};
+
 [[huxerui::composable]]
 View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> flow,
                State<PluginOptions> options, std::function<void()> on_changed) {
     auto http = UseService<HttpClient>();
     auto busy = UseState(false);
+    auto run = UseState(PluginActionRun{});
     auto tasks = UseTaskScope();
     const std::string credential = key;
     const bool can_login = !plugin.login.empty();
@@ -1174,6 +1581,26 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
             co_await send(*http, credential, HttpMethod::Post, std::move(path), std::move(body));
             busy = false;
             on_changed();
+        });
+    };
+
+    const auto act = [=](PluginAction action) {
+        if (busy) {
+            return;
+        }
+        busy = true;
+        run = PluginActionRun{.key = action.key, .label = action.label};
+        tasks.Launch([=]() -> Task<void> {
+            Reply reply = co_await send(*http, credential, HttpMethod::Post, "/plugins/action",
+                                        pluginActionRequest(plugin.id, action.key));
+            busy = false;
+            std::string problem;
+            std::vector<Metric> values =
+                parsePluginActionReply(reply.status, reply.body, action, problem);
+            run.Update([&](PluginActionRun &state) {
+                state.values = std::move(values);
+                state.error = reply.reachable() ? problem : reply.transport_error;
+            });
         });
     };
 
@@ -1226,7 +1653,46 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
                 .With(Enabled(!busy))
                 .OnClick([=] { post("/plugins/remove", pluginRemoveRequest(plugin.id)); }),
         }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
-    }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch));
+        // The actions the plugin itself declares. A plugin that needs no UI has
+        // none, and the row is then exactly what it was before.
+        plugin.actions.empty()
+            ? View{}
+            : Row {
+                  ForEach(plugin.actions, [=](const PluginAction &action) {
+                      const bool armed = run->confirm && run->key == action.key;
+                      return armed
+                                 ? Button(tr({"Confirm", "确认"})).With(Enabled(!busy)).OnClick(
+                                       [=] {
+                                           run.Update([](PluginActionRun &state) {
+                                               state.confirm = false;
+                                           });
+                                           act(action);
+                                       })
+                                 : Button(action.label).With(Enabled(!busy)).OnClick([=] {
+                                       if (busy) {
+                                           return;
+                                       }
+                                       if (action.method == "POST") {
+                                           run = PluginActionRun{.confirm = true,
+                                                                 .key = action.key,
+                                                                 .label = action.label};
+                                           return;
+                                       }
+                                       act(action);
+                                   });
+                  }),
+              }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+        // Only the fields the action declared are drawn; a value the plugin
+        // returned but did not name here stays out of the window on purpose.
+        run->values.empty()
+            ? View{}
+            : Column {
+                  ForEach(run->values, [](const Metric &value) {
+                      return FactRow(value.label, value.value, false);
+                  }),
+              }.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+        run->error.empty() ? View{} : ErrorText(run->error),
+    }.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 // ── logs: filter bar + totals ──────────────────────────────────────────────
@@ -1608,8 +2074,7 @@ View PageView(std::size_t index, State<std::string> key) {
                                      data->status));
     } else if (!busy) {
         if (index == 0) {
-            body = data->metrics.empty() ? View{Text(tr({"No traffic yet", "还没有流量"}))}
-                                         : Metrics(data->metrics);
+            body = OverviewPage(data.Get());
         } else if (index == 1) {
             body = Column {
                 Row {
@@ -1621,6 +2086,25 @@ View PageView(std::size_t index, State<std::string> key) {
                         edit = ProviderEditor{.open = true, .creating = true};
                     }),
                 }.With(CrossAlign(CrossAxisAlignment::Center)),
+                // Relays a plugin offers to create. They are seeded into the
+                // same editor a hand-written relay uses, so there is one form
+                // and one save path; the plugin only supplies the defaults.
+                data->presets.empty()
+                    ? View{}
+                    : Column {
+                          Text(tr({"From a plugin", "从插件添加"}), TextRole::Label),
+                          Row {
+                              ForEach(data->presets, [=](const ProviderPreset &preset) {
+                                  return Button(preset.name).OnClick([=] {
+                                      edit = ProviderEditor{
+                                          .open = true,
+                                          .creating = true,
+                                          .seed = presetProvider(preset, data->providers)};
+                                  });
+                              }),
+                          }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+                      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+                PluginPanelRows("providers", data.Get(), key, options_edit),
                 data->providers.empty()
                     ? View{Text(tr({"No relays configured", "还没有配置中转站"}))}
                     : ScrollView {
@@ -1653,6 +2137,7 @@ View PageView(std::size_t index, State<std::string> key) {
                             route_edit = RouteEditor{.open = true, .creating = true};
                         }),
                 }.With(CrossAlign(CrossAxisAlignment::Center)),
+                PluginPanelRows("routes", data.Get(), key, options_edit),
                 data->routes.empty()
                     ? View{Text(tr({"No routes yet", "还没有路由"}))}
                     : View{ScrollView {
@@ -1788,6 +2273,7 @@ View PageView(std::size_t index, State<std::string> key) {
             body = Column {
                 ScrollView {
                     Column {
+                        PluginPanelRows("settings", data.Get(), key, options_edit),
                         std::move(groups),
                         // The response cache is the one setting with an action
                         // rather than a value: dropping it is how an operator
