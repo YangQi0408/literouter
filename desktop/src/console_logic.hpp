@@ -337,6 +337,7 @@ struct LogLine {
     std::string path;
     std::string upstream_model;
     std::string cache_status;
+    bool compacted = false;
     bool failover = false;
     double latency_ms = 0.0;
     std::uint64_t prompt_tokens = 0;
@@ -755,6 +756,7 @@ inline std::vector<Setting> readSettings(const Json &server) {
     const Label connection{"Connection", "连接"};
     const Label routing{"Routing", "路由"};
     const Label cache{"Response cache", "响应缓存"};
+    const Label compaction{"Compaction", "上下文压缩"};
     const Label telemetry{"Logs and telemetry", "日志与遥测"};
 
     add("host", {"Listen host", "监听地址"}, connection, "text", 0, 0, {}, {});
@@ -785,6 +787,13 @@ inline std::vector<Setting> readSettings(const Json &server) {
     add("response_cache_ttl_sec", {"Cache TTL (s)", "缓存有效期（秒）"}, cache, "number", 0, 0, {},
         {"0 turns the cache off", "0 表示关闭缓存"});
     add("response_cache_max_entries", {"Cache entries", "缓存条目上限"}, cache, "number", 1, 0);
+
+    add("compact_after_turns", {"Compact after turns", "超过轮数后压缩"}, compaction, "number", 0, 0, {},
+        {"0 disables compaction", "0 表示关闭压缩"});
+    add("compaction_model", {"Summary model", "摘要模型"}, compaction, "text", 0, 0, {},
+        {"Empty uses deterministic excerpts only", "留空则只做确定性摘录"});
+    add("compaction_keep_recent", {"Recent messages kept", "保留最近消息数"}, compaction, "number", 0, 0);
+    add("compaction_timeout_sec", {"Summary deadline (s)", "摘要超时（秒）"}, compaction, "number", 1, 300);
 
     add("log_capacity", {"Log capacity", "日志容量"}, telemetry, "number", 16, 0);
     add("log_body_limit", {"Body limit (bytes)", "报文体上限（字节）"}, telemetry, "number", 0, 0);
@@ -876,6 +885,7 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
             line.path = detail::text(entry, "path");
             line.upstream_model = detail::text(entry, "upstream_model");
             line.cache_status = detail::text(entry, "cache_status");
+            line.compacted = detail::flag(entry, "compacted", false);
             line.failover = detail::flag(entry, "failover", false);
             line.latency_ms = entry.contains("latency_ms") && entry["latency_ms"].is_number()
                                   ? entry["latency_ms"].get<double>()
@@ -1441,7 +1451,9 @@ inline std::string setSetting(std::string_view json, std::string_view key, std::
                          key == "log_capacity" || key == "log_body_limit" ||
                          key == "traffic_bucket_sec" || key == "traffic_bucket_count" ||
                          key == "response_cache_ttl_sec" ||
-                         key == "response_cache_max_entries";
+                         key == "response_cache_max_entries" ||
+                         key == "compact_after_turns" || key == "compaction_keep_recent" ||
+                         key == "compaction_timeout_sec";
     if (numeric) {
         int parsed = 0;
         const auto [end, failure] =

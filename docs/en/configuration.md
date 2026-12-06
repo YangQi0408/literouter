@@ -76,7 +76,11 @@ You can override the default configuration path at any time via:
     "traffic_bucket_count": 24,   // Buckets kept; 3600 x 24 is "the last day, hourly"
     "response_cache_ttl_sec": 0,  // Local response cache TTL in seconds; 0 disables it
     "response_cache_max_entries": 128, // Cache entries kept; the least recently used is evicted
-    "otlp_endpoint": ""           // OpenTelemetry OTLP/HTTP metrics endpoint, e.g. http://127.0.0.1:4318; empty disables
+    "otlp_endpoint": "",          // OpenTelemetry OTLP/HTTP metrics endpoint, e.g. http://127.0.0.1:4318; empty disables
+    "compact_after_turns": 0,     // Compact when assistant turns exceed this; 0 disables
+    "compaction_model": "",       // Model used to write the summary (normal routing); empty means deterministic excerpts
+    "compaction_keep_recent": 8,  // Recent messages kept verbatim
+    "compaction_timeout_sec": 30  // Summarizer deadline in seconds; extraction fallback on timeout
   },
 
   "providers": [
@@ -179,6 +183,10 @@ You can override the default configuration path at any time via:
 | `response_cache_ttl_sec` | `int` | `0` | TTL of the **local response cache**, in seconds; `0` disables it (the default). When on, an identical **non-streaming** request (same protocol, model and body) is answered from memory until the TTL expires instead of being sent upstream — the most direct way to stop paying twice for the same question. Streaming requests are never cached: replaying a stored body as an event stream would mean inventing chunk boundaries and timing, and a client that measures time-to-first-token would be lied to. |
 | `response_cache_max_entries` | `int` | `128` | Entries kept before the **least recently used** one is dropped (expired ones first). Each entry is a whole answer, so this is the memory ceiling. |
 | `otlp_endpoint` | `string` | `""` | OpenTelemetry **OTLP/HTTP** metrics endpoint, e.g. `http://127.0.0.1:4318`; empty disables export. When set, OTLP JSON is pushed to `{endpoint}/v1/metrics` every 30 seconds (counters as CUMULATIVE and monotonic), for deployments with nothing scraping Prometheus. An export failure is logged once per failure run rather than on every tick. |
+| `compact_after_turns` | `int` | `0` | **Context compaction**: when a request carries more assistant turns than this, fold the older part of the conversation into one summary before sending it upstream, to get around an upstream's per-session turn limit. `0` disables it (default); the client's body is left untouched. |
+| `compaction_model` | `string` | `""` | Model that writes the summary, resolved through the **normal route table**, so the summarizer may live on a different relay. Empty means deterministic excerpts (free, instant, but file paths and tool output are lost). When set, one extra model call is made; failure or timeout falls back to excerpts. The name comes from server config, so a client cannot choose where the extra call goes. |
+| `compaction_keep_recent` | `int` | `8` | Recent messages kept verbatim. The cut is always a prefix cut, so the newest exchange stays intact; system/developer instructions are never dropped. |
+| `compaction_timeout_sec` | `int` | `30` | Deadline for the summarization call, in seconds. On timeout or error the request still proceeds with an excerpt summary. The extra call's tokens and cost are recorded against that relay. |
 
 ### HTTPS listener
 

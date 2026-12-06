@@ -76,7 +76,11 @@
     "traffic_bucket_count": 24,   // 趋势保留的桶数量；3600 x 24 即“最近一天，按小时”
     "response_cache_ttl_sec": 0,  // 本地应答缓存有效期（秒）；0 表示关闭
     "response_cache_max_entries": 128, // 缓存条目上限，超出时淘汰最久未使用的一条
-    "otlp_endpoint": ""           // OpenTelemetry OTLP/HTTP 指标端点，如 http://127.0.0.1:4318；留空关闭
+    "otlp_endpoint": "",          // OpenTelemetry OTLP/HTTP 指标端点，如 http://127.0.0.1:4318；留空关闭
+    "compact_after_turns": 0,     // 助手轮数超过该值才压缩上下文；0 表示关闭
+    "compaction_model": "",       // 用于生成摘要的模型（走正常路由）；留空则只做确定性摘录
+    "compaction_keep_recent": 8,  // 原样保留的最近消息条数
+    "compaction_timeout_sec": 30  // 摘要模型调用超时（秒），超时后回退到摘录
   },
 
   "providers": [
@@ -179,6 +183,10 @@
 | `response_cache_ttl_sec` | `int` | `0` | **本地应答缓存**的有效期（秒），`0` 表示关闭（默认）。开启后，完全相同（同协议、同模型、同请求体）的**非流式**请求在有效期内直接由内存作答，不再上行——这是最直接的省钱方式。流式请求永不缓存：把缓存体当作事件流回放需要凭空编造分块与时序，客户端会察觉。 |
 | `response_cache_max_entries` | `int` | `128` | 缓存条目上限，超出时淘汰**最久未使用**的一条（先清已过期的）。每条目是一整份回答，因此这是内存上限。 |
 | `otlp_endpoint` | `string` | `""` | OpenTelemetry **OTLP/HTTP** 指标端点，例如 `http://127.0.0.1:4318`；留空关闭。开启后每 30 秒向 `{endpoint}/v1/metrics` 推送一次 OTLP JSON（计数器按 CUMULATIVE + monotonic 上报），适合没有 Prometheus 抓取端的环境。导出失败只在日志里报告一次，不会刷屏。 |
+| `compact_after_turns` | `int` | `0` | **上下文压缩**：请求中的助手轮数超过该值时，把较早对话压成一条摘要再发往上游，用来绕开上游“单会话轮数上限”。`0` 表示关闭（默认），不会对客户端报文做任何改动。 |
+| `compaction_model` | `string` | `""` | 负责写摘要的模型名，走**正常路由表**解析，因此摘要模型可以落在另一条中转站上。留空时使用确定性的摘录式压缩（免费、即时，但会丢失文件路径和工具输出）；填写后会额外发一次模型请求，失败或超时自动回退到摘录。该名字来自服务端配置，客户端不能在请求里选择摘要去向。 |
+| `compaction_keep_recent` | `int` | `8` | 原样保留的最近消息条数。裁剪只发生在报文前缀，因此最近一轮对话始终完整；system/developer 指令永不丢弃。 |
+| `compaction_timeout_sec` | `int` | `30` | 摘要模型调用的超时时间（秒）。超时或报错时请求仍会继续，只是改用摘录式摘要。该调用的 token 与花费会计入中转站统计。 |
 
 ### HTTPS 监听
 

@@ -1436,8 +1436,31 @@ void testValidateProtocolCredentials() {
     }
 }
 
+// New server fields must arrive at exactly the defaults the contract
+// declares. A drift here would silently change how a config without these
+// fields behaves, which is the same bug testProviderReaderDefaults guards for
+// providers.
+void testServerCompactionDefaults() {
+    LR_GROUP("server compaction reader defaults match the contract");
+    const auto parsed = literouter::appConfigFromJson(R"({"providers":[{"id":"bare"}]})");
+    LR_CHECK_MSG(parsed.has_value(), parsed ? "" : parsed.error());
+    if (!parsed) return;
+    const literouter::ServerConfig fallback;
+    LR_CHECK_MSG(parsed->server.compact_after_turns == fallback.compact_after_turns,
+                 std::format("compact_after_turns: reader={} contract={}",
+                             parsed->server.compact_after_turns, fallback.compact_after_turns));
+    LR_CHECK_EQ(parsed->server.compaction_model, fallback.compaction_model);
+    LR_CHECK_MSG(parsed->server.compaction_keep_recent == fallback.compaction_keep_recent,
+                 std::format("compaction_keep_recent: reader={} contract={}",
+                             parsed->server.compaction_keep_recent, fallback.compaction_keep_recent));
+    LR_CHECK_MSG(parsed->server.compaction_timeout_sec == fallback.compaction_timeout_sec,
+                 std::format("compaction_timeout_sec: reader={} contract={}",
+                             parsed->server.compaction_timeout_sec, fallback.compaction_timeout_sec));
+}
+
 int main() {
     testSeedDefault();
+    testServerCompactionDefaults();
     testJsonRoundTrip();
     testSecretStaysReferenced();
     testMinimalDocuments();

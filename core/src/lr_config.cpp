@@ -599,6 +599,25 @@ ValidationReport validate(const AppConfig &config) {
                  "a cache with no entries cannot store anything; raise it or set "
                  "response_cache_ttl_sec to 0");
     }
+    if (config.server.compact_after_turns < 0) {
+        addIssue(report, ValidationIssue::Level::Error, "server.compact_after_turns",
+                 "a negative turn budget cannot be reached; use 0 to disable compaction");
+    }
+    if (config.server.compaction_keep_recent < 0) {
+        addIssue(report, ValidationIssue::Level::Error, "server.compaction_keep_recent",
+                 "the number of messages kept verbatim cannot be negative");
+    }
+    if (config.server.compaction_timeout_sec < 1) {
+        addIssue(report, ValidationIssue::Level::Error, "server.compaction_timeout_sec",
+                 "a summarization deadline below one second would always time out");
+    } else if (config.server.compaction_timeout_sec > 300) {
+        addIssue(report, ValidationIssue::Level::Warning, "server.compaction_timeout_sec",
+                 "a summarization call this slow will dominate the request it belongs to");
+    }
+    if (!config.server.compaction_model.empty() && config.server.compact_after_turns == 0) {
+        addIssue(report, ValidationIssue::Level::Warning, "server.compaction_model",
+                 "compaction_model has no effect while compact_after_turns is 0");
+    }
     if (!config.server.otlp_endpoint.empty() &&
         !looksLikeUrl(config.server.otlp_endpoint)) {
         addIssue(report, ValidationIssue::Level::Error, "server.otlp_endpoint",

@@ -90,7 +90,8 @@ std::optional<std::string> checkConfigNumbers(const json &root) {
         if (auto error = check(*server, "server", {"port", "max_attempts", "request_deadline_sec",
                 "session_affinity_sec", "circuit_failure_threshold", "circuit_cooldown_sec", "log_capacity",
                 "log_body_limit", "traffic_bucket_sec", "traffic_bucket_count", "response_cache_ttl_sec",
-                "response_cache_max_entries"})) return error;
+                "response_cache_max_entries", "compact_after_turns", "compaction_keep_recent",
+                "compaction_timeout_sec"})) return error;
     }
     if (const auto providers = root.find("providers"); providers != root.end() && providers->is_array()) {
         for (std::size_t i = 0; i < providers->size(); ++i) {
@@ -384,6 +385,10 @@ ServerConfig serverFromJson(const json &node) {
     out.response_cache_max_entries =
         readInt(node, "response_cache_max_entries", out.response_cache_max_entries);
     out.otlp_endpoint = readString(node, "otlp_endpoint");
+    out.compact_after_turns = readInt(node, "compact_after_turns", out.compact_after_turns);
+    out.compaction_model = readString(node, "compaction_model");
+    out.compaction_keep_recent = readInt(node, "compaction_keep_recent", out.compaction_keep_recent);
+    out.compaction_timeout_sec = readInt(node, "compaction_timeout_sec", out.compaction_timeout_sec);
     return out;
 }
 
@@ -412,6 +417,10 @@ json serverToJson(const ServerConfig &value) {
     node["response_cache_ttl_sec"] = value.response_cache_ttl_sec;
     node["response_cache_max_entries"] = value.response_cache_max_entries;
     node["otlp_endpoint"] = value.otlp_endpoint;
+    node["compact_after_turns"] = value.compact_after_turns;
+    node["compaction_model"] = value.compaction_model;
+    node["compaction_keep_recent"] = value.compaction_keep_recent;
+    node["compaction_timeout_sec"] = value.compaction_timeout_sec;
     return node;
 }
 
@@ -744,6 +753,7 @@ std::string toJsonString(const LogEntry &entry) {
     node["completion_tokens"] = entry.completion_tokens;
     node["cost_usd"] = entry.cost_usd;
     node["cache_status"] = entry.cache_status;
+    if (entry.compacted) node["compacted"] = true;
     node["message"] = entry.message;
     if (!entry.request_body.empty()) {
         node["request_body"] = entry.request_body;

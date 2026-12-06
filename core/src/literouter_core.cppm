@@ -297,6 +297,38 @@ struct ServerConfig {
     // "http://127.0.0.1:4318". Empty disables export. The payload is sent to
     // `{endpoint}/v1/metrics` every 30 seconds as OTLP JSON.
     std::string otlp_endpoint;
+    // ── conversation compaction ─────────────────────────────────────────────
+    //
+    // A long session eventually dies on an upstream per-session turn limit
+    // that this process cannot see and cannot reset. These fields make the
+    // gateway fold the older part of a conversation into one summary before
+    // the request leaves, so the session keeps going.
+    //
+    // Two modes, because they cost very different things:
+    //   * extraction (no model) — the dropped messages are reduced to short
+    //     excerpts. Free, deterministic, instant, and lossy in a way the model
+    //     notices: file paths, decisions and tool output are gone.
+    //   * summarization — one extra model call writes the summary. Costs one
+    //     request and some latency per compaction, and keeps what extraction
+    //     loses. This is what `compaction_model` turns on.
+    //
+    // Assistant turns before compaction. 0 disables compaction entirely, which
+    // is the default: rewriting a client's prompt is not something to do behind
+    // an operator's back.
+    int compact_after_turns = 0;
+    // The model asked to write the summary, resolved through the normal route
+    // table, so the summarizer may live on a different relay than the
+    // conversation. Empty means extraction only. This is a model name from the
+    // operator's own config, never a client-supplied one, so a request cannot
+    // choose where the extra call goes.
+    std::string compaction_model;
+    // Recent messages left verbatim. The cut is a prefix, so this is also what
+    // guarantees the newest exchange survives intact.
+    int compaction_keep_recent = 8;
+    // Deadline for the summarization call, in seconds. On timeout the request
+    // still proceeds, with the extraction summary: a slow summarizer must not
+    // turn into a failed request.
+    int compaction_timeout_sec = 30;
 };
 
 // Scheme-aware listener URL, with IPv6 brackets; path may be empty.
@@ -770,6 +802,11 @@ struct LogEntry {
     // Local response-cache decision: "hit", "miss", or empty when this request
     // was not eligible / the cache was disabled.
     std::string cache_status;
+    // True when this request's older turns were folded into one summary before
+    // it left the gateway, so the console can distinguish a short request from
+    // a long one that was rewritten. The summary call's own tokens and cost are
+    // already in the counters and in the relay's stats: it was a real request.
+    bool compacted = false;
     std::string message;
     std::string request_body;     // only when server.log_bodies
     std::string response_body;    // only when server.log_bodies
@@ -1109,6 +1146,49 @@ struct UpstreamHeader {
 std::expected<std::vector<UpstreamHeader>, std::string> upstreamAuthHeaders(
     const ProviderConfig &provider, std::string_view method, std::string_view path,
     std::string_view body, double now_unix);
+
+// ── conversation compaction ────────────────────────────────────────────────
+//
+// Pure planning layer. It sees a request in its ORIGINAL ingress wire shape
+// (the hook runs before protocol adaptation), decides whether it crossed the
+// turn budget, and returns the replacement body plus the text that should be
+// summarized. The caller sends that text to `compaction_model` and calls
+// `applyCompactionSummary()` with the answer. Splitting plan from apply keeps
+// the network call out of the decision layer and makes both halves testable
+// without a server.
+//
+// An empty plan means no compaction: either compaction is off, the request is
+// not chat-like, or the conversation is under budget.
+struct CompactionPlan {
+    bool needed = false;
+    // Number of removed messages and the model turns counted in the request.
+    std::size_t removed = 0;
+    std::size_t turns = 0;
+    // The original body with the older region replaced by a placeholder
+    // `user` message. The placeholder is replaced once the summary arrives.
+    std::string body;
+    // A bounded, deterministic rendering of what was removed, sent to the
+    // summarizer as the user message. Tool results are included as excerpts,
+    // because a coding session's file contents are exactly what a summary
+    // must not silently lose.
+    std::string source;
+};
+
+std::optional<CompactionPlan> planCompaction(std::string_view request_json,
+                                             std::string_view ingress_protocol,
+                                             const ServerConfig &server);
+
+// Puts the model-written summary into the placeholder left by
+// `planCompaction()`. A failed or empty summary degrades to the deterministic
+// excerpt, so a slow/broken summarizer can never fail the request it belongs
+// to. The returned body is in the same wire shape as the plan input.
+std::string applyCompactionSummary(std::string_view planned_body,
+                                   std::string_view ingress_protocol,
+                                   std::string_view summary);
+
+// The system prompt sent to `compaction_model`. Deliberately asks for facts
+// rather than prose: the summary is read by a model, not by a person.
+std::string_view compactionPrompt();
 
 // Determines the upstream HTTP path for chat requests according to protocol and model.
 std::string resolveChatPath(const ProviderConfig &provider,

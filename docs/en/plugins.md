@@ -73,6 +73,8 @@ Subscription tokens live only in literouter's process memory. Restarting require
 
 All four ingress shapes are handled: OpenAI/Anthropic `messages`, Responses `input`, and Gemini `contents`. System and developer instructions plus the last `keep_recent` messages stay untouched, and a `tool_calls` entry is never separated from its result. A Responses request carrying `previous_response_id` is left alone, because its history lives upstream and a rewrite would detach it from its own chain.
 
+The plugin is the extraction-only mode: free, instant, but it forgets file paths and tool results. Literouter also has a **server-level model-backed mode** (`server.compact_after_turns` plus `server.compaction_model`) that makes one extra model call to write a factual summary, keeping those details. It falls back to extraction on timeout, and the extra call's tokens and cost are recorded against the summarizer relay. See [configuration](configuration.md).
+
 Configure it under **Plugins → Installed**. The budget is global: every session through this gateway is measured the same way, not counted per conversation.
 
 ## JavaScript plugins

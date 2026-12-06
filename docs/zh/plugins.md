@@ -73,6 +73,8 @@ Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-c
 
 四种入站报文都支持：OpenAI/Anthropic 的 `messages`、Responses 的 `input`、Gemini 的 `contents`。system/developer 指令与最近 `keep_recent` 条消息保持原样；`tool_calls` 与其结果不会被切开。带 `previous_response_id` 的 Responses 请求不改写，因为历史保存在上游，改写会脱离原来的链。
 
+插件是**摘录模式**：免费、即时，但会丢失文件路径和工具输出。literouter 另有**服务端模型摘要模式**（`server.compact_after_turns` 加 `server.compaction_model`），会额外调用一次模型写事实摘要，把这些细节保留下来；超时自动回退到摘录，额外调用的 token 与花费计入摘要中转站。见[配置文档](configuration.md)。
+
 启用后在 **插件 → 已安装** 配置参数。压缩是全局的：所有走该网关的会话都按同一套预算处理，不按会话分别计数。
 
 ## JavaScript 插件

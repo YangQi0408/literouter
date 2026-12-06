@@ -1111,6 +1111,11 @@ struct RequestContext {
         return {{"request_id", id}, {"kind", kind}, {"ingress_protocol", ingress_protocol},
                 {"model", model}, {"stream", stream}};
     }
+    // Conversation compaction, when enabled. Filled before the candidate loop:
+    // the summary call goes through the same router as a normal request, so it
+    // can live on a different relay. Only the ingress body is rewritten; the
+    // client keeps its full history and the cache key stays on the original.
+    bool compacted = false;
     // Every path that ends a request calls finish(), and for a streamed
     // response TWO lambdas can: the content provider when the stream completes,
     // and the resource releaser when httplib tears the response down. They hold
@@ -1515,6 +1520,7 @@ struct ProxyServer::Impl {
         entry.completion_tokens = facts.completion_tokens;
         entry.cost_usd = facts.cost_usd;
         entry.cache_status = std::move(facts.cache_status);
+        entry.compacted = ctx.compacted;
         entry.message = std::move(facts.message);
         entry.response_body = std::move(facts.response_body);
         if (ctx.config.server.log_bodies) {
@@ -2801,6 +2807,64 @@ struct ProxyServer::Impl {
             }
         }
 
+        if (!media && !legacy_completion && !ctx.config.server.compaction_model.empty() &&
+            ctx.config.server.compact_after_turns > 0) {
+            if (auto plan = planCompaction(*request_source, ingress_protocol, ctx.config.server)) {
+                std::string summary = plan->source; // extraction fallback, always available
+                // Route by model, not by a provider id: a summarizer can be a
+                // route's target, a group, or a relay that advertises the model.
+                // The name is operator-controlled config, never client input.
+                auto candidates = router.candidatesFor(ctx.config.server.compaction_model);
+                const ProviderConfig *summarizer = nullptr;
+                std::string summary_model = ctx.config.server.compaction_model;
+                for (auto &candidate : candidates) {
+                    const auto *provider = ctx.config.provider(candidate.provider);
+                    if (!provider || !provider->enabled || detail::isPluginProtocol(provider->protocol)) continue;
+                    if (wireShapeOf(provider->protocol) != WireShape::OpenAi) continue;
+                    summarizer = provider;
+                    summary_model = std::move(candidate.model);
+                    break;
+                }
+                if (summarizer) {
+                json summary_request = {
+                    {"model", summary_model},
+                    {"stream", false},
+                    {"messages", json::array({
+                        {{"role", "system"}, {"content", std::string{compactionPrompt()}}},
+                        {{"role", "user"}, {"content", plan->source}},
+                    })},
+                };
+                const auto summary_path = resolveChatPath(*summarizer, summary_model, false);
+                const auto result = upstreamPost(*summarizer, summary_path, dumpJson(summary_request),
+                                                ctx.config.server.compaction_timeout_sec);
+                if (result.ok && result.status >= 200 && result.status < 300) {
+                    const auto parsed = json::parse(result.body, nullptr, false);
+                    if (!parsed.is_discarded() && parsed.is_object()) {
+                        std::string text;
+                        if (parsed.contains("choices") && parsed["choices"].is_array() && !parsed["choices"].empty()) {
+                            text = parsed["choices"][0].value("message", json::object()).value("content", "");
+                        }
+                        if (text.empty() && parsed.contains("content")) text = parsed["content"].get<std::string>();
+                        if (!text.empty()) summary = std::move(text);
+                    }
+                }
+                ProviderStat summary_usage;
+                ProxyServer::accumulateUsage(result.body, summary_usage);
+                const auto [s_in, s_out] = summarizer->pricesFor(summary_model, ctx.config.server.compaction_model);
+                const double compaction_cost = estimateCost(s_in, s_out, summary_usage.tokens_prompt,
+                                                           summary_usage.tokens_completion);
+                recordAttempt(summarizer->id, ctx.config.server.compaction_model,
+                              AttemptOutcome::Success, result.latency_ms, result.body.size(),
+                              summary_usage.tokens_prompt, summary_usage.tokens_completion,
+                              summary_request.dump().size(), compaction_cost);
+                }
+                rewritten_body = applyCompactionSummary(plan->body, ingress_protocol, summary);
+                ctx.body = rewritten_body;
+                request_source = &rewritten_body;
+                ctx.compacted = true;
+            }
+        }
+
         const auto &request_body = *request_source;
         std::string effective_req_body = ctx.body;
         if (ingress_protocol == "openai_responses") {
@@ -2853,6 +2917,10 @@ struct ProxyServer::Impl {
             if (!key.empty()) ctx.affinity_key = key;
         }
 
+        // ── conversation compaction ────────────────────────────────────────
+        // Runs before protocol adaptation and before the response cache: the
+        // planner needs the ingress wire shape, and two different histories
+        // must not collide on one cache entry.
         // ── the local response cache ────────────────────────────────────────
         // Looked up before a candidate is attempted, because a hit needs no relay
         // at all. Streaming is excluded by construction: a cached answer is one
