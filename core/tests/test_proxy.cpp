@@ -2664,25 +2664,28 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
 
     // The streamed attempt is accounted on the server side of the socket, so
     // reading the snapshot right here can catch only the buffered one and make
-    // the totals look like half the traffic. Poll for both, as group 21 does,
-    // but with a wider deadline: a macOS runner took longer than two seconds to
-    // land the streamed attempt's tokens, and 200 × 10 ms is only that long.
-    // Ten seconds is generous by an order of magnitude on every runner measured
-    // so far, and a pass still returns the moment the count is reached.
-    const auto waitForCosted = [&proxy](std::uint64_t expected) {
+    // the totals look like half the traffic. Wait for the cost itself rather
+    // than for a request count: a count says the attempt was seen, not that the
+    // pass that writes the relay row and the money has run, and on a macOS
+    // runner the per-relay row lagged every count-based deadline tried. Ten
+    // seconds is generous by an order of magnitude, and a pass still returns
+    // the moment the figure is there.
+    constexpr double kPerAttempt = (11.0 / 1'000'000.0) * 3.0 + (7.0 / 1'000'000.0) * 15.0;
+    const auto waitForCost = [&proxy] {
         for (int attempt = 0; attempt < 1000; ++attempt) {
-            const auto *priced = statOf(proxy.snapshot(), "priced");
-            if (priced != nullptr && priced->requests >= expected) {
+            const literouter::Snapshot seen = proxy.snapshot();
+            const auto *priced = statOf(seen, "priced");
+            if (priced != nullptr && priced->requests >= 2
+                && std::abs(seen.cost_usd - 2 * kPerAttempt) < 1e-12) {
                 return true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
     };
-    LR_CHECK_MSG(waitForCosted(2), "the buffered and streamed attempts were not both accounted for");
+    LR_CHECK_MSG(waitForCost(), "the buffered and streamed attempts were not both costed");
 
     // 2 × (11/1e6 × 3 + 7/1e6 × 15) = 2 × 0.000138
-    constexpr double kPerAttempt = (11.0 / 1'000'000.0) * 3.0 + (7.0 / 1'000'000.0) * 15.0;
     const literouter::Snapshot snapshot = proxy.snapshot();
     LR_CHECK_MSG(std::abs(snapshot.cost_usd - 2 * kPerAttempt) < 1e-12,
                  std::format("total cost is {:.9f}, expected {:.9f}", snapshot.cost_usd,
