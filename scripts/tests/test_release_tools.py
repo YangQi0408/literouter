@@ -76,6 +76,17 @@ class ReleaseTools(unittest.TestCase):
         # GIO's dlopened modules need libgcc_s, which ldd never reports.
         self.assertTrue(hasattr(helper, 'gccRuntime'))
 
+    def test_cli_pins_a_glibc_that_matches_the_documented_floor(self):
+        # mcpp's index `latest` is 2.44.3, whose libm versions cosh/sinh as
+        # GLIBC_2.44. quickjs calls both, so an unpinned CLI silently demands a
+        # newer loader than README promises and refuses to start on an older
+        # distribution. The pin belongs to cli/, not the workspace: the desktop
+        # member stages its own loader and genuinely needs 2.44.
+        cli = (ROOT / 'cli/mcpp.toml').read_text()
+        self.assertIn('sysroot = "xim:glibc@2.39"', cli)
+        workspace = (ROOT / 'mcpp.toml').read_text()
+        self.assertNotIn('sysroot =', workspace)
+
     def test_runner_staging_is_not_a_private_runtime_dependency(self):
         helper = module('stage_linux_release')
         stage = Path('/home/runner/work/project/staging/package')

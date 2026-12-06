@@ -18,6 +18,18 @@ core = { path = "../core" }
 # (fetchStatus/fetchLogs), so this front end never reaches for httplib itself.
 CLI11 = { workspace = true }
 
+# Pin the glibc this binary is linked against, and pin it HERE rather than in
+# the workspace: the desktop member cannot share it. mcpp's index `latest` is
+# 2.44.3, whose libm versions cosh/sinh as GLIBC_2.44 — quickjs calls both, so
+# the CLI would demand a loader newer than the documented floor and refuse to
+# start on any distribution that ships an older one. 2.39 keeps the highest
+# required symbol at GLIBC_2.38, which is what README promises for the CLI.
+# The desktop app stages its own loader and libc, so it is free to need 2.44
+# (graphene wants acosf@GLIBC_2.43) and must stay on the default. Raise this
+# only together with the README floor.
+[target.x86_64-linux-gnu]
+sysroot = "xim:glibc@2.39"
+
 [build]
 bmi_schedule = "on"
 jobs = "auto"
