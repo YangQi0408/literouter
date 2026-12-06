@@ -37,6 +37,24 @@
 #include <cstdint>
 #endif
 
+#if defined(_WIN32)
+// The Startup shortcut is a .lnk, and building one needs the shell's COM
+// interfaces: CLSID_ShellLink / IID_IShellLinkW / IPersistFile. <windows.h>
+// alone declares none of them — it arrives here transitively for
+// GetModuleFileNameW, which is why the omission only showed up on the Windows
+// leg. NOMINMAX and WIN32_LEAN_AND_MEAN keep the pair of macros out of the
+// rest of the file, which uses std::min/std::max and no Winsock.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <objbase.h>
+#include <shlobj.h>
+#endif
+
 namespace lrdesktop {
 
 enum class AutostartState {

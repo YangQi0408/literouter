@@ -2664,9 +2664,13 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
 
     // The streamed attempt is accounted on the server side of the socket, so
     // reading the snapshot right here can catch only the buffered one and make
-    // the totals look like half the traffic. Poll for both, as group 21 does.
+    // the totals look like half the traffic. Poll for both, as group 21 does,
+    // but with a wider deadline: a macOS runner took longer than two seconds to
+    // land the streamed attempt's tokens, and 200 × 10 ms is only that long.
+    // Ten seconds is generous by an order of magnitude on every runner measured
+    // so far, and a pass still returns the moment the count is reached.
     const auto waitForCosted = [&proxy](std::uint64_t expected) {
-        for (int attempt = 0; attempt < 200; ++attempt) {
+        for (int attempt = 0; attempt < 1000; ++attempt) {
             const auto *priced = statOf(proxy.snapshot(), "priced");
             if (priced != nullptr && priced->requests >= expected) {
                 return true;
