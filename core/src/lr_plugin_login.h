@@ -3,6 +3,7 @@
 namespace literouter::detail {
 
 inline constexpr std::string_view kCodexPlugin = "codex-subscription";
+inline constexpr std::string_view kCompactorPlugin = "context-compactor";
 inline constexpr std::string_view kCodexBase = "https://chatgpt.com/backend-api/codex";
 inline constexpr std::string_view kCodexRedirect = "http://localhost:1455/auth/callback";
 inline constexpr std::string_view kCodexTransportError =

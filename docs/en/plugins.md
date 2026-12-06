@@ -10,7 +10,7 @@ The literouter plugin system takes inspiration from [Magpie](https://github.com/
 
 ## Plugin marketplace
 
-Open **Plugins → Discover** to search, filter by type, inspect versions and sources, and confirm installation. Literouter maintains and ships its own offline catalog rather than mirroring Magpie. It includes `model-map`, `system-prompt`, `word-guard`, `think-tags`, and `param-override` from [Magpie Community](https://github.com/magpie-community/plugins). Builds with embedded resources also include `codex-subscription` (experimental) and `example-provider` (development example). Both bundled plugins install offline; subscription authorization and inference require a network connection.
+Open **Plugins → Discover** to search, filter by type, inspect versions and sources, and confirm installation. Literouter maintains and ships its own offline catalog rather than mirroring Magpie. It includes `model-map`, `system-prompt`, `word-guard`, `think-tags`, and `param-override` from [Magpie Community](https://github.com/magpie-community/plugins). Builds with embedded resources also include `codex-subscription` (experimental), `context-compactor`, and `example-provider` (development example). Both bundled plugins install offline; subscription authorization and inference require a network connection.
 
 The server downloads community scripts over HTTPS only when you confirm installation. It pins each source revision and checks its SHA-256. The marketplace does not accept arbitrary URLs, run npm lifecycle scripts, auto-update plugins, or overwrite existing IDs. Installs are disabled by default; configure and enable them under Installed. The gateway remains single-user and does not implement the Magpie or OpenCode subscription Provider ABI.
 
@@ -59,6 +59,21 @@ With `codex-subscription`, literouter handles browser OAuth, refreshes tokens on
 Subscription tokens live only in literouter's process memory. Restarting requires a new login. Tokens do not reach JavaScript, the management UI, or the config file. Signing in does not send inference requests or change routes. Model tool calls are returned to the client, not executed on the gateway.
 
 **Sources and verification:** The plugin architecture follows Magpie. OAuth / PKCE and Responses behavior draw on [Pi 1.6.1](https://github.com/earendil-works/pi), [OpenCode `e1d864a`](https://github.com/anomalyco/opencode/blob/e1d864a24dec1507160e430597eae53487358c21/packages/core/src/plugin/provider/openai.ts), and [CLIProxyAPI `dbe641f`](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/codex_executor_stream.go); model discovery follows [Magpie `3cc0813`](https://github.com/yetone/magpie/blob/3cc08138e8bd591cd9f3b1966677d58864f13825/internal/provider/codex_models.go). These are source references, not runtime dependencies. **No subscription account was available during development. Tests use simulated tokens and Responses events; live sign-in, model discovery, and inference are unverified.** The subscription endpoint is not the public OpenAI API and may change.
+
+## Context compactor (bundled middleware)
+
+`context-compactor` counts the model turns in a request and, once the budget is crossed, collapses the older part of the conversation into one digest message before the request reaches the relay. It exists to get around an upstream's per-session turn limit without abandoning the session. It calls no model and touches no network: the digest is built from excerpts of the dropped messages, so the compression is lossy but deterministic and never rewrites the originals.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `max_turns` | 40 | Compact only after this many assistant turns. |
+| `keep_recent` | 8 | Recent messages kept verbatim. |
+| `digest_chars` | 160 | Character cap per digest line. |
+| `digest_budget` | 12000 | Character cap for the whole digest. |
+
+All four ingress shapes are handled: OpenAI/Anthropic `messages`, Responses `input`, and Gemini `contents`. System and developer instructions plus the last `keep_recent` messages stay untouched, and a `tool_calls` entry is never separated from its result. A Responses request carrying `previous_response_id` is left alone, because its history lives upstream and a rewrite would detach it from its own chain.
+
+Configure it under **Plugins → Installed**. The budget is global: every session through this gateway is measured the same way, not counted per conversation.
 
 ## JavaScript plugins
 

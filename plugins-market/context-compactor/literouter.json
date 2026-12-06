@@ -1,0 +1,29 @@
+{
+  "entry": "index.mjs",
+  "enabled": false,
+  "ui": {
+    "title": { "en": "Context compactor", "zh": "上下文压缩" },
+    "fields": [
+      {
+        "key": "max_turns",
+        "type": "number",
+        "label": { "en": "Compact after this many model turns", "zh": "模型回复超过该轮数后压缩" }
+      },
+      {
+        "key": "keep_recent",
+        "type": "number",
+        "label": { "en": "Recent messages kept verbatim", "zh": "原样保留的最近消息数" }
+      },
+      {
+        "key": "digest_chars",
+        "type": "number",
+        "label": { "en": "Characters per digest line", "zh": "每条摘要的最大字符数" }
+      },
+      {
+        "key": "digest_budget",
+        "type": "number",
+        "label": { "en": "Total digest characters", "zh": "摘要总字符上限" }
+      }
+    ]
+  }
+}

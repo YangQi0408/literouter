@@ -10,7 +10,7 @@ literouter 的插件设计参考 [Magpie](https://github.com/yetone/magpie)：�
 
 ## 插件市场
 
-打开 **插件 → 发现**，可按名称搜索、按类型筛选、查看版本和源码，再确认安装。目录由 literouter 维护并随程序内置，不是 Magpie 市场的实时镜像。当前包括 [Magpie 社区](https://github.com/magpie-community/plugins) 的 `model-map`、`system-prompt`、`word-guard`、`think-tags` 和 `param-override`，以及支持嵌入资源的构建自带的 `codex-subscription`（实验性）和 `example-provider`（开发示例）。自带插件可离线安装，订阅授权和模型调用需要联网。
+打开 **插件 → 发现**，可按名称搜索、按类型筛选、查看版本和源码，再确认安装。目录由 literouter 维护并随程序内置，不是 Magpie 市场的实时镜像。当前包括 [Magpie 社区](https://github.com/magpie-community/plugins) 的 `model-map`、`system-prompt`、`word-guard`、`think-tags` 和 `param-override`，以及支持嵌入资源的构建自带的 `codex-subscription`（实验性）、`context-compactor` 和 `example-provider`（开发示例）。自带插件可离线安装，订阅授权和模型调用需要联网。
 
 社区脚本仅在确认安装时由服务端通过 HTTPS 下载，固定到指定 Git 提交并校验 SHA-256。市场不接受任意 URL、不运行 npm 安装脚本，也不会自动更新或覆盖同名插件。新插件安装后默认禁用，可到「已安装」配置参数并启用。网关仍只支持单用户，不兼容 Magpie 或 OpenCode 的订阅 Provider ABI。
 
@@ -59,6 +59,21 @@ Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-c
 订阅令牌只保存在 literouter 进程内，重启后需重新授权。JavaScript 插件、管理接口和配置文件都不会收到令牌。登录不会自动发起推理或修改路由；模型工具调用仅转发给客户端，不在网关执行。
 
 **参考与验证范围：** 插件结构参考 Magpie；OAuth / PKCE 和 Responses 请求参考 [Pi 1.6.1](https://github.com/earendil-works/pi)、[OpenCode `e1d864a`](https://github.com/anomalyco/opencode/blob/e1d864a24dec1507160e430597eae53487358c21/packages/core/src/plugin/provider/openai.ts) 和 [CLIProxyAPI `dbe641f`](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/codex_executor_stream.go)；模型目录请求参考 [Magpie `3cc0813`](https://github.com/yetone/magpie/blob/3cc08138e8bd591cd9f3b1966677d58864f13825/internal/provider/codex_models.go)。这些工具只作源码参考，不是运行依赖。**开发时没有可用的订阅账号，测试使用模拟令牌和 Responses 事件，未验证真实账号登录、模型列表或推理。** 订阅接口并非公共 OpenAI API，可能随上游变化。
+
+## 上下文压缩（内置中间件）
+
+`context-compactor` 统计请求里的模型回复轮次，超过预算时把较早的对话压成一条摘要消息再发往上游，用来绕开上游的「单会话轮次上限」错误。它不调用模型，也不联网：摘要由被丢弃消息的片段拼接而成，属于有损但不改写原文的确定性压缩。
+
+| 选项 | 默认 | 含义 |
+|---|---|---|
+| `max_turns` | 40 | 助手轮次超过该值才压缩。 |
+| `keep_recent` | 8 | 原样保留的最近消息条数。 |
+| `digest_chars` | 160 | 摘要中每条消息的字符上限。 |
+| `digest_budget` | 12000 | 整段摘要的字符总上限。 |
+
+四种入站报文都支持：OpenAI/Anthropic 的 `messages`、Responses 的 `input`、Gemini 的 `contents`。system/developer 指令与最近 `keep_recent` 条消息保持原样；`tool_calls` 与其结果不会被切开。带 `previous_response_id` 的 Responses 请求不改写，因为历史保存在上游，改写会脱离原来的链。
+
+启用后在 **插件 → 已安装** 配置参数。压缩是全局的：所有走该网关的会话都按同一套预算处理，不按会话分别计数。
 
 ## JavaScript 插件
 

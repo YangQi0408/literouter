@@ -42,9 +42,13 @@ constexpr Entry kCommunityEntries[]{
       __has_embed("../../plugins-market/codex-subscription/literouter.json")
 #    define LR_MARKET_CODEX 1
 #  endif
+#  if __has_embed("../../plugins-market/context-compactor/index.mjs") && \
+      __has_embed("../../plugins-market/context-compactor/literouter.json")
+#    define LR_MARKET_COMPACTOR 1
+#  endif
 #endif
 
-#if defined(LR_MARKET_EXAMPLE) || defined(LR_MARKET_CODEX)
+#if defined(LR_MARKET_EXAMPLE) || defined(LR_MARKET_CODEX) || defined(LR_MARKET_COMPACTOR)
 #  if defined(__clang__)
 #    pragma clang diagnostic push
 #    pragma clang diagnostic ignored "-Wc23-extensions"
@@ -67,7 +71,15 @@ constexpr unsigned char kCodexManifest[] = {
 #embed "../../plugins-market/codex-subscription/literouter.json"
 };
 #endif
-#if defined(LR_MARKET_EXAMPLE) || defined(LR_MARKET_CODEX)
+#ifdef LR_MARKET_COMPACTOR
+constexpr unsigned char kCompactorSource[] = {
+#embed "../../plugins-market/context-compactor/index.mjs"
+};
+constexpr unsigned char kCompactorManifest[] = {
+#embed "../../plugins-market/context-compactor/literouter.json"
+};
+#endif
+#if defined(LR_MARKET_EXAMPLE) || defined(LR_MARKET_CODEX) || defined(LR_MARKET_COMPACTOR)
 #  if defined(__clang__)
 #    pragma clang diagnostic pop
 #  endif
@@ -102,6 +114,10 @@ json pluginMarketCatalog() {
                            {"source", "magpie-community"},
                            {"url", std::format("{}/tree/{}/packages/{}", kCommunity, kRevision, entry.id)}});
     }
+#ifdef LR_MARKET_COMPACTOR
+    entries.push_back({{"id", kCompactorPlugin}, {"kind", "middleware"}, {"version", kVersion}, {"source", "literouter"},
+                       {"url", "https://github.com/YangQi0408/literouter/tree/main/plugins-market/context-compactor"}});
+#endif
 #ifdef LR_MARKET_EXAMPLE
     entries.push_back({{"id", kExample}, {"kind", "provider"}, {"version", kVersion}, {"source", "literouter"},
                        {"url", "https://github.com/YangQi0408/literouter/tree/main/examples/plugins/example-provider"}});
@@ -118,6 +134,13 @@ std::expected<std::string, std::string> JsPlugins::installFromMarket(std::string
     if (id == kCodexPlugin) {
         files.push_back({{"path", "index.mjs"}, {"source", asText(kCodexSource)}});
         files.push_back({{"path", "literouter.json"}, {"source", asText(kCodexManifest)}});
+        return install({{"id", id}, {"files", std::move(files)}});
+    }
+#endif
+#ifdef LR_MARKET_COMPACTOR
+    if (id == kCompactorPlugin) {
+        files.push_back({{"path", "index.mjs"}, {"source", asText(kCompactorSource)}});
+        files.push_back({{"path", "literouter.json"}, {"source", asText(kCompactorManifest)}});
         return install({{"id", id}, {"files", std::move(files)}});
     }
 #endif

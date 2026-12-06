@@ -51,10 +51,18 @@ export function stream(ctx) {
 )js";
 
     std::atomic<int> calls{0};
+    // What the relay actually received, so a middleware rewrite can be checked
+    // at the wire instead of inferred from the reply.
+    std::mutex seen_mutex;
+    std::vector<json> seen_bodies;
     httplib::Server upstream;
     upstream.Post("/chat/completions", [&](const auto &req, auto &res) {
         ++calls;
         auto body = json::parse(req.body);
+        {
+            std::scoped_lock hold{seen_mutex};
+            seen_bodies.push_back(body);
+        }
         if (body.value("per_attempt", false)) { res.status = 503; return; }
         if (body.value("stream", false)) {
             res.set_content("data: {\"model\":\"served\"}\n\ndata: [DONE]\n\n", "text/event-stream");
@@ -327,6 +335,49 @@ export function stream(ctx) {
                 const auto market_reinstalled = post(market_install, example);
                 LR_CHECK_MSG(market_removed && market_removed->status == 200 && market_reinstalled && market_reinstalled->status == 201,
                              desc(market_reinstalled));
+            }
+
+            LR_GROUP("context compactor collapses the older turns before they leave the gateway");
+            const json compactor{{"id", "context-compactor"}};
+            if (std::ranges::any_of(market_entries, [](const auto &entry) {
+                    return entry.value("id", "") == "context-compactor" && entry.value("kind", "") == "middleware";
+                })) {
+                const auto compact_install = post(market_install, compactor);
+                LR_CHECK_MSG(compact_install && compact_install->status == 201 &&
+                             !compact_install->body.contains("\"enabled\": true"), desc(compact_install));
+                const auto compact_on = post("/__literouter/plugins", {{"id", "context-compactor"}, {"enabled", true},
+                    {"options", {{"max_turns", 2}, {"keep_recent", 2}, {"digest_chars", 40}, {"digest_budget", 400}}}});
+                LR_CHECK_MSG(compact_on && compact_on->status == 200, desc(compact_on));
+                // Six assistant turns is over the budget of two. The gateway
+                // records what the relay received, so the upstream body proves
+                // the cut happened before the request left.
+                json turns = json::array({{{"role", "system"}, {"content", "behave"}}});
+                for (int i = 1; i <= 6; ++i) {
+                    turns.push_back({{"role", "user"}, {"content", std::format("question {}", i)}});
+                    turns.push_back({{"role", "assistant"}, {"content", std::format("answer {}", i)}});
+                }
+                const auto lastForwarded = [&] {
+                    std::scoped_lock hold{seen_mutex};
+                    return seen_bodies.empty() ? json{} : seen_bodies.back();
+                };
+                const auto compacted = chat({{"model", "served"}, {"messages", turns}});
+                const auto forwarded = lastForwarded();
+                const auto kept = forwarded.is_object() && forwarded.contains("messages") ? forwarded["messages"] : json::array();
+                LR_CHECK_MSG(compacted && compacted->status == 200 && kept.is_array() && kept.size() == 4 &&
+                             kept[0].value("role", "") == "system" &&
+                             kept[1].value("role", "") == "user" &&
+                             kept[1].value("content", "").contains("literouter compacted 10 earlier messages") &&
+                             kept[1].value("content", "").contains("answer 5") &&
+                             kept[2].value("content", "") == "question 6" &&
+                             kept[3].value("content", "") == "answer 6", forwarded.dump());
+                const auto compact_off = post("/__literouter/plugins", {{"id", "context-compactor"}, {"enabled", false}});
+                LR_CHECK_MSG(compact_off && compact_off->status == 200, desc(compact_off));
+                const auto untouched = chat({{"model", "served"}, {"messages", turns}});
+                const auto plain = lastForwarded();
+                LR_CHECK_MSG(untouched && untouched->status == 200 && plain.is_object() &&
+                             plain["messages"].size() == turns.size(), plain.dump());
+                const auto compact_removed = post(remove_path, compactor);
+                LR_CHECK_MSG(compact_removed && compact_removed->status == 200, desc(compact_removed));
             }
 
             LR_GROUP("Codex login is opt-in and accepts only a matching callback");
