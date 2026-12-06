@@ -70,6 +70,42 @@ jobs:
           restore-keys: |
             mcpp-${{ runner.os }}-${{ runner.arch }}-
 
+      # Object files, module PCMs and linked images, so a run that changes only
+      # sources rebuilds those sources instead of HuxerUI's 324 translation
+      # units. Windows spends ~515 s in `Build core` and macOS ~394 s in
+      # `Build desktop` without this; both are dominated by the dependency
+      # closure, which does not change between commits.
+      #
+      # The key names the sources, not just the manifests, because mcpp's own
+      # fingerprinting is what decides whether an object is stale. Restoring a
+      # tree whose inputs have moved on is safe — ninja re-runs exactly the
+      # edges that differ — but a tree restored under an unrelated key buys
+      # nothing, so the manifest hash stays first and the source hash narrows
+      # it. `restore-keys` deliberately stops at the platform: a partial hit on
+      # an older commit is the common case and is still most of the work.
+      - name: Cache build tree
+        id: build-tree
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcpp.toml', '**/mcpp.toml', '**/mcpp.lock', 'core/src/**', 'cli/src/**', 'desktop/src/**', 'core/tests/**', 'cli/tests/**', 'desktop/tests/**') }}
+          restore-keys: |
+            target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcpp.toml', '**/mcpp.toml', '**/mcpp.lock') }}
+            target-${{ runner.os }}-${{ runner.arch }}-
+
+      # ninja decides staleness by mtime, and `actions/checkout` stamps every
+      # file with the checkout time — newer than anything the restored tree
+      # holds. Left alone, every edge re-runs and the cache above buys nothing.
+      # Backdating the sources below the restored objects is what makes the hit
+      # real; the first run of a new key has no tree to protect and pays the
+      # same as before. `-h` follows the symlinks checkout leaves behind on
+      # Windows. Only tracked files are touched: `target/` keeps its own times.
+      - name: Age sources below the restored build tree
+        if: steps.build-tree.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          git ls-files -z | xargs -0 touch -h -d '2020-01-01T00:00:00Z'
+
       - name: Toolchain report
         run: |
           mcpp --version
