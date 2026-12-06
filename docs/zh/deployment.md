@@ -416,17 +416,36 @@ docker compose logs -f
 >   --build-arg HTTPS_PROXY=http://127.0.0.1:7890 .
 > ```
 
+**容器里只有 CLI**：
+
+镜像只构建 `core` + `cli` 两个成员，**不含桌面应用**——`desktop` 拉的是 GLFW/GTK 图形闭包，容器里既没有显示服务也没有 `libgcc_s` 之外的一整套 GIO 模块，装进去也起不来。所以 Docker 部署的**唯一**配置入口就是 `literouter` 命令行，没有界面可点；宿主机上桌面应用改的 `~/.config/literouter/config.json` 与容器里的 `/etc/literouter/config.json` 是两份互不相干的东西。
+
 **首次启动的初始化**：
 
-容器不会替你创建 `config.json`。第一次启动时配置卷是空的，`literouter serve` 会用内置的 seed 配置跑起来（监听 `0.0.0.0:8787`、只带一个指向 `api.openai.com` 的示例中转站），并打印一条 `config … does not exist; running with the built-in seed` 提示。接着任选一种方式把它写成真正的配置：
+容器不会替你创建 `config.json`。第一次启动时配置卷是空的，`literouter serve` 会用内置的 seed 配置跑起来（监听 `0.0.0.0:8787`、只带一个指向 `api.openai.com` 的示例中转站），并打印一条 `config … does not exist; running with the built-in seed` 提示。接着用命令行把它写成真正的配置：
 
 ```bash
-# 方式一：用桌面应用的「中转站」「路由」页添加，保存即写入配置卷。
-
-# 方式二：用命令行写入 seed 配置，再用 providers/routes 子命令补齐
+# 1. 写入 seed 配置
 docker compose exec literouter literouter config init
-docker compose exec literouter literouter providers add --help
+
+# 2. 加中转站；--key-env 只存 ${VAR} 引用，明文不落盘
+docker compose exec literouter literouter providers add myrelay \
+  --base-url https://api.example.com/v1 \
+  --key-env MYRELAY_KEY
+
+# 3. 加路由；--target 可重复，按 priority 依次故障转移
+docker compose exec literouter literouter routes add gpt-4o \
+  --target myrelay:gpt-4o
 ```
+
+密钥写进 compose 的 `environment:`，请求瞬间才展开：
+
+```yaml
+environment:
+  MYRELAY_KEY: ${MYRELAY_KEY}
+```
+
+三个值得记住的参数：`--key-stdin` 从标准输入读密钥，不进 shell history；`--priority` 数值越小越优先；`--target` 接受 `provider[:model]`、`@group[:model]`、`route:<name>[:model]` 三种写法。
 
 > `config init` 在 `config.json` 已存在时会拒绝覆盖（提示加 `--force`），所以重复执行不会冲掉已经编辑好的配置。
 

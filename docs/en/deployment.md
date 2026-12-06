@@ -400,17 +400,36 @@ docker compose logs -f
 >   --build-arg HTTPS_PROXY=http://127.0.0.1:7890 .
 > ```
 
+**The container ships the CLI only**:
+
+The image builds `core` and `cli` and **not the desktop app**. `desktop` pulls the GLFW/GTK graphics closure, and a container has neither a display server nor the GIO module set that app needs, so it would not start even if it were installed. The `literouter` command line is therefore the **only** way to configure a Docker deployment — there is nothing to click. Note also that a `~/.config/literouter/config.json` edited by the desktop app on the host and `/etc/literouter/config.json` inside the container are two unrelated files.
+
 **First-run initialisation**:
 
-The container does not create `config.json` for you. On the first start the config volume is empty, so `literouter serve` comes up on the built-in seed config (listening on `0.0.0.0:8787`, with a single example relay pointing at `api.openai.com`) and prints `config … does not exist; running with the built-in seed`. Turn that into a real config with either of these:
+The container does not create `config.json` for you. On the first start the config volume is empty, so `literouter serve` comes up on the built-in seed config (listening on `0.0.0.0:8787`, with a single example relay pointing at `api.openai.com`) and prints `config … does not exist; running with the built-in seed`. Turn that into a real config from the command line:
 
 ```bash
-# Option 1: add relays and routes from the desktop app; saving writes the config volume.
-
-# Option 2: write the seed config from the CLI, then fill it in
+# 1. write the seed config
 docker compose exec literouter literouter config init
-docker compose exec literouter literouter providers add --help
+
+# 2. add a relay; --key-env stores only the ${VAR} reference, never the secret
+docker compose exec literouter literouter providers add myrelay \
+  --base-url https://api.example.com/v1 \
+  --key-env MYRELAY_KEY
+
+# 3. add a route; --target repeats, and priority decides the failover order
+docker compose exec literouter literouter routes add gpt-4o \
+  --target myrelay:gpt-4o
 ```
+
+The key lives in the compose `environment:` block and is expanded at request time:
+
+```yaml
+environment:
+  MYRELAY_KEY: ${MYRELAY_KEY}
+```
+
+Three flags worth remembering: `--key-stdin` reads the key from standard input so it never reaches shell history, `--priority` is lower-is-earlier, and `--target` accepts `provider[:model]`, `@group[:model]` and `route:<name>[:model]`.
 
 > `config init` refuses to overwrite an existing `config.json` (it asks for `--force`), so re-running it never clobbers a config you have already edited.
 
