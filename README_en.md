@@ -55,7 +55,7 @@ On launch the gateway starts **in the same process**, the console opens as the a
 
 On Linux, `literouter-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
-`v0.5.1` repairs desktop packaging and runtime boundaries; the [pre-release platform CI matrix passed](https://github.com/YangQi0408/literouter/actions/runs/40286684160). It does not replace historical v0.5.0 assets or auto-upgrade a running service. Native desktop behavior still depends on the target environment. See [v0.5.1 upgrade notes](docs/release-notes/v0.5.1.md) and the [packaging guide](scripts/README.md).
+`v0.6.0` makes the Linux download actually installable: `install.sh` now installs the whole package and writes an application-menu entry, with `--cli-only` keeping the old command-line-only behaviour. It also adds server-level model-backed context compaction (`server.compact_after_turns` plus `compaction_model`). See [v0.6.0 upgrade notes](docs/release-notes/v0.6.0.md) and the [packaging guide](scripts/README.md).
 
 The tray menu has two entries:
 

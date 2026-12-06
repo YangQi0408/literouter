@@ -5,6 +5,28 @@
 
 ---
 
+## [0.6.0] - 2026-12-06
+
+详细说明见 [docs/release-notes/v0.6.0.md](docs/release-notes/v0.6.0.md)。
+
+### Added
+- `server.compact_after_turns` / `compaction_model` / `compaction_keep_recent` /
+  `compaction_timeout_sec`：按轮数把旧对话交给指定模型写事实摘要，替代插件的
+  确定性摘录。摘要模型走正常路由，额外调用的 token 与花费计入该中转站；失败或
+  超时回退到摘录，不影响原请求。四种入站报文均支持，`tool_calls` 与其结果不会
+  被切开。
+- 桌面控制台新增「上下文压缩」设置组。
+
+### Fixed
+- Linux 发布包现在真的装得上桌面应用：`install.sh` 安装整包到
+  `PREFIX/lib/literouter/` 并写入应用菜单项，`--cli-only` 保留旧行为，`--service`
+  隐含 `--cli-only`。此前 Linux 只下载裸命令行二进制，菜单里什么都没有。
+- 打包时补上 `libgcc_s.so.1`。GIO 用 `dlopen` 加载 dconf/gvfs 模块，`ldd`
+  看不到这些依赖，缺了会静默失败，导致设置不持久化、输入法不可用。
+- 发布产物增加不带版本号的 `literouter-<platform>.tar.gz`，`latest` 无需查版本。
+
+---
+
 ## [0.5.1] - 2026-10-26
 
 详细说明见 [docs/release-notes/v0.5.1.md](docs/release-notes/v0.5.1.md)。

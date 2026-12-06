@@ -55,7 +55,7 @@
 
 Linux 发布包的 `literouter-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
-`v0.5.1` 修复桌面打包与运行边界，发布前[三平台 CI 已通过](https://github.com/YangQi0408/literouter/actions/runs/40286684160)，不会覆盖旧 v0.5.0 文件或自动升级当前服务。原生桌面体验仍依赖目标环境；升级说明见 [v0.5.1](docs/release-notes/v0.5.1.md)，验证步骤见[构建和打包手册](scripts/README.md)。
+`v0.6.0` 让 Linux 发布包真正装得上桌面应用：`install.sh` 现在安装整包并写入应用菜单项，`--cli-only` 保留只装命令行的旧行为；同时新增服务端模型摘要式上下文压缩（`server.compact_after_turns` 与 `compaction_model`）。升级说明见 [v0.6.0](docs/release-notes/v0.6.0.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
 托盘菜单只有两项：
 

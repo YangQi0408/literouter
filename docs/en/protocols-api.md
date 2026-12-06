@@ -359,7 +359,7 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
   "traffic_bucket_count": 24,
   "traffic_bucket_sec": 3600,
   "uptime_sec": 3600.5,
-  "version": "0.5.1"
+  "version": "0.6.0"
 }
 ```
 
