@@ -43,23 +43,28 @@ This document covers installation methods, background service setup (systemd / l
 The repository provides an automated installation script for Linux x86_64 and macOS Apple Silicon. It detects the platform, downloads the latest release from GitHub Releases, and verifies its SHA-256 checksum:
 
 ```bash
-# Default install to /usr/local/bin/literouter (requires sudo)
+# Default install to /usr/local (requires sudo)
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
 
-# Non-root installation to ~/.local/bin
+# Non-root installation under the home directory
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # Install and register as a systemd service automatically (Linux only):
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --service -y
 ```
 
+On Linux the script installs the **whole package**: `PREFIX/bin/literouter` (command line), `PREFIX/lib/literouter/` (the desktop app and its private loader/libc closure), and an application-menu entry at `~/.local/share/applications/literouter.desktop`. Open `literouter` from your menu afterwards — no browser, no hand-written `.desktop` file.
+
 **Common Script Flags**:
-- `--prefix DIR`: Installation destination directory (default `/usr/local`);
-- `--version TAG`: Install a specific release tag (e.g. `v0.3.0`, defaults to `latest`);
-- `--from PATH`: Install from a local pre-downloaded binary instead of fetching from GitHub;
-- `--service`: Create a dedicated unprivileged user `literouter` and enable the systemd service (Linux);
-- `--uninstall`: Stop and remove the binary and systemd service (preserves configuration and telemetry);
+- `--prefix DIR`: Installation root (default `/usr/local`);
+- `--version TAG`: Install a specific release tag (e.g. `v0.6.0`, defaults to `latest`);
+- `--from PATH`: Install from a local CLI binary instead of fetching from GitHub (command line only);
+- `--cli-only`: Install only the command-line binary — no desktop app, no menu entry;
+- `--service`: Create a dedicated unprivileged user `literouter` and enable the systemd service (implies `--cli-only`; a server has no use for a window);
+- `--uninstall`: Remove the installed files and systemd service (preserves configuration, telemetry and the menu entry);
 - `-y, --yes`: Non-interactive mode without confirmation prompts.
+
+> The desktop app's private loader and libc live in `PREFIX/lib/literouter/lib/desktop/`. **Move the whole directory**, never just the `literouter-desktop` file — it resolves its runtime relative to itself.
 
 ---
 
@@ -71,9 +76,9 @@ For manual installation, head over to the [GitHub Releases](https://github.com/Y
 |---|---|---|
 | **macOS** | `literouter-<version>-macos-arm64-app.zip` | A `.app` bundle: unzip, drag to Applications, double-click. Gets its own Dock icon and Gatekeeper identity |
 | **Windows** | `literouter-<version>-windows-x86_64-setup.exe` | An installer: installs to `Program Files`, adds Start-menu entries, uninstalls from Apps & features |
-| **Linux** | `literouter-<version>-linux-x86_64.tar.gz` | Contains both `literouter` (command line) and `literouter-desktop` (desktop app); no AppImage |
+| **Linux** | `literouter-<version>-linux-x86_64.tar.gz` | Contains `literouter` (command line), the `literouter-desktop` launcher, its private loader/libc closure, and a `literouter.desktop.in` menu-entry template. Run `./literouter-desktop` directly, or write a menu entry from the template (no AppImage) |
 
-The macOS and Windows install forms install the **desktop app** (tray icon with an embedded gateway). The bare `literouter` binaries inside the archives are what the install scripts and the container image consume.
+The macOS and Windows install forms install the **desktop app** (tray icon with an embedded gateway). The Linux archive ships the same app but no installer to write the menu entry for you — which is why Option A is the recommended path. The bare `literouter` binary inside the archive is what the container image and `--cli-only` consume.
 
 #### macOS: using the `.app`
 

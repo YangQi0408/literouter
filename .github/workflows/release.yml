@@ -255,6 +255,12 @@ jobs:
           else
             (cd staging && tar -czf "../dist-release/$package.tar.gz" "$package")
           fi
+          # install.sh asks for an unversioned name so `latest` needs no
+          # version lookup. The versioned archive stays: that is what a person
+          # browsing releases downloads and pins.
+          if [ "$ARCHIVE_TYPE" = "tar" ]; then
+            cp "dist-release/$package.tar.gz" "dist-release/literouter-$PLATFORM.tar.gz"
+          fi
           (cd dist-release && for file in *; do
             [ -f "$file" ] || continue
             (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") > "$file.sha256"

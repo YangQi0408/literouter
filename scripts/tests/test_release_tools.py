@@ -52,6 +52,30 @@ class ReleaseTools(unittest.TestCase):
             with patch.object(helper, 'run', commands), patch.object(Path, 'resolve', resolve):
                 self.assertEqual(helper.closure(root / 'program')['ld-linux-x86-64.so.2'], loader.resolve())
 
+    def test_linux_installer_installs_the_desktop_app_and_a_menu_entry(self):
+        # The Linux tarball has no installer of its own, so install.sh is the
+        # only thing that turns it into something a person can launch from the
+        # menu. Downloading just the CLI binary is the bug this asserts against.
+        script = (ROOT / 'scripts/install.sh').read_text()
+        self.assertIn('--cli-only', script)
+        self.assertIn('literouter.desktop.in', script)
+        self.assertIn('"$MENU_DIR/literouter.desktop"', script)
+        self.assertIn('APP_DIR="${PREFIX}/lib/literouter"', script)
+        # The desktop path must fetch the archive, not the bare binary.
+        self.assertIn('literouter-${PLATFORM}.tar.gz', script)
+        # --service is a server install and must not drag the GUI along.
+        self.assertIn('--service) INSTALL_SERVICE=1; INSTALL_DESKTOP=0', script)
+
+    def test_staged_linux_package_carries_a_menu_entry_template(self):
+        helper = module('stage_linux_release')
+        source = (ROOT / 'scripts/stage_linux_release.py').read_text()
+        self.assertIn('literouter.desktop.in', source)
+        # Paths cannot be baked into the archive: it is extracted anywhere.
+        self.assertIn('@EXEC@', source)
+        self.assertIn('@ICON@', source)
+        # GIO's dlopened modules need libgcc_s, which ldd never reports.
+        self.assertTrue(hasattr(helper, 'gccRuntime'))
+
     def test_runner_staging_is_not_a_private_runtime_dependency(self):
         helper = module('stage_linux_release')
         stage = Path('/home/runner/work/project/staging/package')

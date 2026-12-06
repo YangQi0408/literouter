@@ -43,23 +43,28 @@
 官方提供自动化安装脚本，支持 Linux x86_64 与 macOS Apple Silicon，从 GitHub Releases 下载最新稳定版本并校验 SHA-256：
 
 ```bash
-# 默认安装至 /usr/local/bin/literouter（需 sudo 权限）
+# 默认安装至 /usr/local（需 sudo 权限）
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
 
-# 若无 root 权限，可安装到当前用户的 ~/.local/bin
+# 若无 root 权限，装到当前用户目录
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # 同时安装并注册为 systemd 系统自启服务（仅 Linux）：
 curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --service -y
 ```
 
+Linux 上脚本装的是**整包**：`PREFIX/bin/literouter`（命令行）+ `PREFIX/lib/literouter/`（桌面应用及其私有 loader/libc 闭包）+ 应用菜单项 `~/.local/share/applications/literouter.desktop`。装完直接从菜单打开 `literouter` 即可，不需要浏览器，也不需要手写 `.desktop`。
+
 **脚本常用参数**：
-- `--prefix DIR`：指定可执行文件安装目录（默认 `/usr/local`）；
-- `--version TAG`：安装指定版本（如 `v0.3.0`，默认安装最新发布版 `latest`）；
-- `--from PATH`：从本地二进制文件安装，跳过网络下载；
-- `--service`：在 Linux 系统上自动创建专属系统用户 `literouter` 并启用 systemd 服务；
-- `--uninstall`：卸载已安装的二进制与系统服务（保留配置和遥测历史）；
+- `--prefix DIR`：指定安装根目录（默认 `/usr/local`）；
+- `--version TAG`：安装指定版本（如 `v0.6.0`，默认最新发布版 `latest`）；
+- `--from PATH`：从本地 CLI 二进制安装，跳过网络下载（此路径只装命令行）；
+- `--cli-only`：只装命令行二进制，不装桌面应用、不写菜单项；
+- `--service`：创建专属系统用户 `literouter` 并启用 systemd 服务（隐含 `--cli-only`，服务端不需要图形界面）；
+- `--uninstall`：卸载已安装文件与系统服务（保留配置、遥测历史和菜单项）；
 - `-y, --yes`：安装服务时不进行交互式二次确认。
+
+> 桌面应用的私有 loader 与 libc 打包在 `PREFIX/lib/literouter/lib/desktop/` 内，**移动要整个目录一起移动**，只拷 `literouter-desktop` 一个文件跑不起来。
 
 ---
 
@@ -71,9 +76,9 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/
 |---|---|---|
 | **macOS** | `literouter-<版本>-macos-arm64-app.zip` | `.app` 应用包，解压后拖进「应用程序」即可。双击启动，有独立的 Dock 图标与 Gatekeeper 身份 |
 | **Windows** | `literouter-<版本>-windows-x86_64-setup.exe` | 安装程序。装到 `Program Files`、生成开始菜单项、可在「应用和功能」里卸载 |
-| **Linux** | `literouter-<版本>-linux-x86_64.tar.gz` | 归档内含 `literouter`（命令行）与 `literouter-desktop`（桌面应用）两个可执行文件（AppImage 不再提供） |
+| **Linux** | `literouter-<版本>-linux-x86_64.tar.gz` | 归档内含 `literouter`（命令行）、`literouter-desktop`（桌面应用启动器）、私有 loader/libc 闭包和 `literouter.desktop.in` 菜单项模板。解压后直接运行 `./literouter-desktop`，或照 `literouter.desktop.in` 里的 `@EXEC@` 自己写菜单项（AppImage 不再提供） |
 
-macOS 与 Windows 的安装形态装的是**桌面应用**（原生窗口 + 托盘 + 进程内网关）；归档里的裸 `literouter` 二进制供安装脚本与容器镜像使用。
+macOS 与 Windows 的安装形态装的是**桌面应用**（原生窗口 + 托盘 + 进程内网关）。Linux 归档同样包含桌面应用，只是没有安装器替你写菜单项——所以推荐用方式 A 的脚本。归档里的裸 `literouter` 二进制供容器镜像和 `--cli-only` 使用。
 
 #### macOS：使用 `.app`
 

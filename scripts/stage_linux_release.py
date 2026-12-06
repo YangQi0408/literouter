@@ -42,7 +42,29 @@ def closure(binary: Path):
     libc = result.get('libc.so.6')
     if libc is None or not interpreter.is_relative_to(libc.parent.parent):
         raise RuntimeError('desktop loader and libc are not from the same runtime payload')
+    # GIO loads its modules with dlopen, so ldd never lists what they need. Those
+    # modules (dconf, gvfs) fail to load without libgcc_s, which costs settings
+    # persistence and input methods but not the window itself — silent, so it
+    # has to be added by hand. It must come from the same payload as libc, or a
+    # newer libgcc would need a libc the user's system does not have.
+    gcc = gccRuntime(libc)
+    if gcc is not None:
+        result['libgcc_s.so.1'] = gcc
     return result
+
+
+def gccRuntime(libc: Path):
+    """libgcc_s from the same registry as the staged libc, or nothing.
+
+    It ships in a separate gcc-runtime payload, so it is not found by walking
+    the libc directory. Its ABI is stable, and the staged libc is always the
+    newer side of the pair, so the newest available payload is the right pick.
+    """
+    registry = next((parent for parent in libc.parents if parent.name == 'xpkgs'), None)
+    if registry is None:
+        return None
+    found = sorted(registry.glob('xim-x-gcc-runtime/*/lib64/libgcc_s.so.1'))
+    return found[-1].resolve(strict=True) if found else None
 
 
 def relocate(binary: Path, rpath: str):
@@ -122,6 +144,19 @@ exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
     # point so mismatched GLIBC_PRIVATE loader symbols cannot pass packaging.
     subprocess.run([str(launcher), '--help'], check=True, timeout=15,
                    env=os.environ | {'LD_LIBRARY_PATH': ''}, capture_output=True)
+    # A tarball has no installer, so a freedesktop menu entry has to ship inside
+    # it. Paths cannot be baked in: the archive is extracted wherever the user
+    # wants it, so this is a template the install script fills from $PREFIX.
+    (output / 'literouter.desktop.in').write_text('''[Desktop Entry]
+Type=Application
+Name=literouter
+Comment=Local AI relay gateway
+Exec=@EXEC@ --serve
+Icon=@ICON@
+Terminal=false
+Categories=Development;
+StartupWMClass=literouter
+''')
     root = Path(__file__).resolve().parents[1]
     assets = output / 'assets'
     assets.mkdir(exist_ok=True)
