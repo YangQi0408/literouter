@@ -33,7 +33,8 @@ CONFIG = {
     "config": {
         "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
                    "routing_policy": "priority", "max_attempts": 3, "log_bodies": False,
-                   "log_capacity": 200, "reload_on_change": False},
+                   "log_capacity": 200, "reload_on_change": False,
+                   "response_cache_ttl_sec": 0, "response_cache_max_entries": 256},
         "providers": [
             {
                 "id": "primary", "name": "Primary", "base_url": "https://relay.example/v1",
@@ -107,8 +108,11 @@ class Mock:
             return self.reply(handler, 200, PLUGINS)
         if handler.command == "POST" and handler.path == "/__literouter/plugins":
             return self.reply(handler, 200, PLUGINS)
+        if handler.path.startswith("/__literouter/logs"):
+            # The page polls by cursor (`?since=<last seq>`), so the mock answers
+            # any cursor with the same window rather than only `since=0`.
+            return self.reply(handler, 200, LOGS)
         page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/logs?since=0&limit=80": LOGS,
                 "/__literouter/plugins": PLUGINS,
                 "/__literouter/plugins/market": MARKET}
         if handler.path in page:
@@ -219,19 +223,22 @@ def main():
         settle(display)
 
         # ── 1. add a relay, with the fields a fresh install needs ───────────
-        x11.click(57, 185)                  # Providers
+        x11.click(60, 270)                  # Providers
         settle(display)
-        open_dialog(876, 110, "add relay")   # Add relay
-        x11.click(78, 159)                  # id
+        open_dialog(855, 131, "add relay")   # Add relay
+        x11.click(400, 240)                 # id
         time.sleep(0.4)
         x11.type("extra")
-        x11.click(78, 205)                  # name
+        x11.click(400, 312)                 # name
         time.sleep(0.4)
         x11.type("Extra Relay")
-        x11.click(78, 252)                  # base URL
+        x11.click(400, 384)                 # base URL
         time.sleep(0.4)
         x11.type("https://extra.example/v1")
-        x11.click(537, 440)                 # weight
+        x11.click(577, 176)                 # Traffic tab
+        settle(display)
+        time.sleep(0.6)
+        x11.click(675, 240)                 # weight
         time.sleep(0.4)
         x11.key("End")
         for _ in range(8):
@@ -239,7 +246,7 @@ def main():
         x11.type("5")
         shot("01-add-relay-filled.png")
         mark = len(mock.requests)
-        x11.click(148, 585)                 # Save
+        x11.click(856, 631)                 # Save
         _, added = put_after(mark, "add relay save")
         ids = [p["id"] for p in added["providers"]]
         assert ids == ["primary", "extra"], ids
@@ -253,13 +260,16 @@ def main():
         shot("02-add-relay-saved.png")
 
         # ── 2. edit every field of the relay that was just added ────────────
-        open_dialog(742, 262, "edit relay")  # Edit on the second row
-        x11.click(78, 252)                  # base URL
+        open_dialog(796, 497, "edit relay")  # Edit on the second card
+        x11.click(400, 374)                 # base URL
         x11.key("End")
         for _ in range(40):
             x11.key("BackSpace")
         x11.type("https://extra.example/v2")
-        x11.click(78, 440)                  # priority
+        x11.click(577, 176)                 # Traffic tab
+        settle(display)
+        time.sleep(0.6)
+        x11.click(240, 240)                 # priority
         time.sleep(0.4)
         x11.key("End")
         for _ in range(6):
@@ -267,7 +277,7 @@ def main():
         x11.type("7")
         shot("03-edit-relay-filled.png")
         mark = len(mock.requests)
-        x11.click(148, 585)                 # Save
+        x11.click(856, 631)                 # Save
         _, edited = put_after(mark, "edit relay save")
         by_id = {p["id"]: p for p in edited["providers"]}
         assert by_id["extra"]["base_url"] == "https://extra.example/v2", \
@@ -279,7 +289,7 @@ def main():
         # ── 2b. probing a relay is a POST that reads nothing and writes
         #        nothing; the answer stays on the row ─────────────────────────
         mark = len(mock.requests)
-        x11.click(810, 262)                 # Probe on the second row
+        x11.click(646, 497)                 # Probe on the second card
         probed = mock.wait_for(lambda r: r["path"] == "/__literouter/probe",
                                what="relay probe", after=mark)
         assert probed["method"] == "POST", probed["method"]
@@ -303,23 +313,22 @@ def main():
         assert not after_probe, f"a probe wrote something: {after_probe}"
 
         # ── 3. a route, added then edited then removed ──────────────────────
-        x11.click(57, 233)                  # Routes
+        x11.click(60, 325)                  # Routes
         settle(display)
-        open_dialog(884, 110, "add route")   # Add route
-        x11.click(78, 255)                  # model
+        open_dialog(861, 131, "add route")   # Add route
+        x11.click(400, 179)                 # model
         time.sleep(0.4)
         x11.type("gpt-4o-mini")
-        # Tab, not a click: the targets box is a multi-line field that starts
-        # empty, so it has no text to aim at, and a click that lands a few
-        # pixels high types into the model field instead. The middle dot is
-        # U+00B7, which XTest cannot synthesise, so the target names a relay
-        # and leaves the upstream model to the relay's own default.
-        x11.key("Tab")
+        # The chain is a list of rows now, so a hop is added with a button and
+        # picked from a dropdown: nothing is typed, and no middle dot (U+00B7,
+        # which XTest cannot synthesise) is needed to separate the relay from
+        # the upstream model.
+        x11.click(822, 293)                 # Add target
+        settle(display)
         time.sleep(0.6)
-        x11.type("primary")
         shot("05-add-route-filled.png")
         mark = len(mock.requests)
-        x11.click(358, 495)                 # Save
+        x11.click(856, 656)                 # Save
         _, routed = put_after(mark, "add route save")
         models = [r["model"] for r in routed["routes"]]
         assert models == ["gpt-4o-mini"], models
@@ -330,33 +339,61 @@ def main():
 
         # ── 4. deleting a route names exactly one entry ─────────────────────
         mark = len(mock.requests)
-        x11.click(884, 178)                 # Remove (arms the confirmation)
+        x11.click(462, 461)                 # Remove on the route card
         settle(display)
-        x11.click(884, 178)                 # Confirm
+        time.sleep(0.8)
+        x11.click(850, 404)                 # Confirm inside the dialog
         _, no_route = put_after(mark, "remove route save")
         assert no_route["routes"] == [], no_route["routes"]
         assert [p["id"] for p in no_route["providers"]] == ["primary", "extra"], \
             "removing a route must not touch the relays"
 
         # ── 5. deleting a relay takes its route targets with it ─────────────
-        x11.click(57, 185)                  # Providers
+        x11.click(60, 270)                  # Providers
         settle(display)
         mark = len(mock.requests)
-        x11.click(884, 262)                 # Remove on the second row
+        x11.click(884, 497)                 # Remove on the second card
         settle(display)
-        x11.click(884, 262)                 # Confirm
+        time.sleep(0.8)
+        x11.click(850, 404)                 # Confirm inside the dialog
         _, no_relay = put_after(mark, "remove relay save")
         assert [p["id"] for p in no_relay["providers"]] == ["primary"], \
             [p["id"] for p in no_relay["providers"]]
         shot("07-remove-relay-saved.png")
 
         # ── 6. the cache is cleared by an action, not a config write ────────
-        x11.click(57, 377)                  # Settings
+        mark = len(mock.requests)
+        x11.click(60, 492)                  # Settings
+        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+                      after=mark, what="settings status read")
+        time.sleep(3)
         settle(display)
-        x11.mouse_wheel(500, 450, 26)       # the action sits below the settings
+        x11.click(330, 237)                 # Response Cache section
+        time.sleep(3)
+        settle(display)
+        writes_before = len(mock.writes())
+        x11.click(600, 260)                 # Cache TTL: the generic card must contain fields
+        x11._press("Control_L", down=True)
+        x11.key("a")
+        x11._press("Control_L", down=False)
+        x11.type("60")
+        settle(display)
+        assert len(mock.writes()) == writes_before, "typing cache TTL must stay a draft"
+        mark = len(mock.requests)
+        x11.click(880, 696)                 # Save drafts
+        _, cached = put_after(mark, "cache TTL save")
+        assert cached["server"]["response_cache_ttl_sec"] == 60, cached["server"]
+        assert cached["server"]["response_cache_max_entries"] == 256, cached["server"]
+        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+                      after=mark, what="cache settings refresh")
+        time.sleep(3)
         settle(display)
         mark = len(mock.requests)
-        x11.click(275, 621)                 # Clear cache
+        x11.click(688, 519)                 # Clear cache opens confirmation
+        time.sleep(3)
+        settle(display)
+        shot("08-cache-confirm.png")
+        x11.click(632, 519)                 # Confirm
         cleared = mock.wait_for(lambda r: r["path"] == "/__literouter/cache/clear",
                                 what="cache clear", after=mark)
         assert cleared["method"] == "POST", cleared["method"]
@@ -364,10 +401,10 @@ def main():
         shot("08-cache-cleared.png")
 
         # ── 7. reloading the plugin directory is one POST, no body needed ───
-        x11.click(57, 329)                  # Plugins
+        x11.click(60, 437)                  # Plugins
         settle(display)
         mark = len(mock.requests)
-        x11.click(872, 110)                 # Reload
+        x11.click(872, 116)                 # Reload
         reloaded = mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/reload",
                                  what="plugin reload", after=mark)
         assert reloaded["method"] == "POST", reloaded["method"]
@@ -380,15 +417,26 @@ def main():
         time.sleep(0.8)
 
         # ── 8. plugin options are sent as an object, keyed by plugin id ─────
-        open_dialog(810, 164, "plugin options")  # Options
+        open_dialog(801, 311, "plugin options")  # Options
         shot("09-plugin-options.png")
-        x11.click(78, 300)                  # the JSON field
-        x11.key("End")
-        for _ in range(60):
-            x11.key("BackSpace")
+        x11.click(460, 330)                 # the JSON field
+        # Select all, then type over it. Deleting the old text with backspaces
+        # is not equivalent: the field starts with two lines of JSON, a fixed
+        # count of them misses when the caret is not where the click assumed,
+        # and the leftover characters leave invalid JSON that Save refuses —
+        # which reads as a broken button rather than a lost keystroke.
+        time.sleep(0.6)
+        x11._press("Control_L", down=True)
+        time.sleep(0.1)
+        x11.key("a")
+        time.sleep(0.1)
+        x11._press("Control_L", down=False)
+        time.sleep(0.4)
         x11.type('{"model":"opus"}')
+        settle(display)
+        time.sleep(0.5)
         mark = len(mock.requests)
-        x11.click(359, 459)                 # Save
+        x11.click(156, 504)                 # Save
         options = mock.wait_for(lambda r: r["method"] == "POST"
                                 and r["path"] == "/__literouter/plugins",
                                 what="plugin options save", after=mark)
@@ -398,7 +446,7 @@ def main():
 
         assert window.poll() is None, f"window exited: {window.returncode}"
         print(f"PASS: add relay, probe relay, edit all fields, "
-              f"add/edit/remove route, remove relay, cache clear, plugin reload "
+              f"add/edit/remove route, remove relay, cache draft save and clear, plugin reload "
               f"and options ({len(mock.requests)} requests)")
     finally:
         window.terminate()

@@ -795,6 +795,54 @@ int main() {
                      "cost is summed from the entries");
     }
 
+    // ── 18b. the log page is read by cursor ────────────────────────────────
+    LR_GROUP("a poll appends behind the rows already on screen");
+    {
+        LR_CHECK_EQ(logsPath(0), std::string{"/logs?since=0&limit=80"});
+        LR_CHECK_EQ(logsPath(42, 20), std::string{"/logs?since=42&limit=20"});
+
+        const auto page = parsePage(3, 200, R"({"seq":5,"entries":[
+            {"seq":5,"time":"10:00:05","level":"info"},
+            {"seq":4,"time":"10:00:04","level":"info"}]})");
+        LR_CHECK_EQ(lastLogSeq(page.logs), std::uint64_t{5});
+        LR_CHECK_EQ(lastLogSeq({}), std::uint64_t{0});
+
+        // A newer entry arrives on the next poll: it joins the top, and the
+        // rows already held are kept rather than replaced.
+        const auto next = parsePage(3, 200, R"({"seq":6,"entries":[
+            {"seq":6,"time":"10:00:06","level":"info"}]})");
+        const auto merged = appendLogs(page.logs, next.logs, 200);
+        LR_CHECK_EQ(merged.size(), std::size_t{3});
+        LR_CHECK_EQ(merged.front().seq, std::uint64_t{6});
+        LR_CHECK_MSG(lastLogSeq(merged) == 6, "the cursor advances to the newest row");
+
+        // The same entry twice is one row, not two.
+        LR_CHECK_EQ(appendLogs(merged, next.logs, 200).size(), std::size_t{3});
+        LR_CHECK_MSG(appendLogs(merged, {}, 200).size() == 3,
+                     "an empty poll leaves the page alone");
+
+        // Clear view empties the held ring while a poll is in flight; the next
+        // page must restore rows rather than read `front()` of nothing.
+        const auto after_clear = appendLogs({}, next.logs, 200);
+        LR_CHECK_EQ(after_clear.size(), std::size_t{1});
+        LR_CHECK_EQ(after_clear.front().seq, std::uint64_t{6});
+
+        // The server restarted and numbered from 1 again: the page resets
+        // instead of showing the old run's rows next to the new ones.
+        const auto restarted = parsePage(3, 200, R"({"seq":2,"entries":[
+            {"seq":2,"time":"11:00:00","level":"info"},
+            {"seq":1,"time":"10:59:59","level":"info"}]})");
+        const auto reset = appendLogs(merged, restarted.logs, 200);
+        LR_CHECK_EQ(reset.size(), std::size_t{2});
+        LR_CHECK_EQ(reset.front().seq, std::uint64_t{2});
+
+        // The window is bounded, and it drops the oldest row, not the newest.
+        const auto capped = appendLogs(merged, next.logs, 2);
+        LR_CHECK_EQ(capped.size(), std::size_t{2});
+        LR_CHECK_EQ(capped.front().seq, std::uint64_t{6});
+        LR_CHECK_MSG(capped.back().seq == 5, "the tail is what gets trimmed");
+    }
+
     // ── 19. plugin market ──────────────────────────────────────────────────
     LR_GROUP("the market marks what is installed instead of hiding it");
     {
@@ -1117,7 +1165,9 @@ int main() {
         const auto page = parsePage(2, 200, providerDocument());
         const RouteDraft draft = draftOf(page.routes[0]);
         LR_CHECK_EQ(draft.model, std::string{"gpt-4o"});
-        LR_CHECK_EQ(draft.targets, std::string{"primary · openai/gpt-4o"});
+        LR_CHECK_EQ(draft.targets.size(), std::size_t{1});
+        LR_CHECK_EQ(draft.targets[0].provider, std::string{"primary"});
+        LR_CHECK_EQ(draft.targets[0].model, std::string{"openai/gpt-4o"});
         std::string error;
         const std::string edited = editRoute(providerDocument(), 0, draft, error);
         LR_CHECK_MSG(error.empty(), "an untouched draft saves");
@@ -1138,7 +1188,7 @@ int main() {
         LR_CHECK_MSG(!error.empty(), "an empty target list is refused");
 
         draft = draftOf(page.routes[0]);
-        draft.targets = "ghost";
+        draft.targets = {RouteTarget{.provider = "ghost"}};
         LR_CHECK_EQ(editRoute(providerDocument(), 0, draft, error), providerDocument());
         LR_CHECK_MSG(error.contains("ghost"), "the unknown relay is named");
 
@@ -1153,7 +1203,8 @@ int main() {
     {
         RouteDraft draft;
         draft.model = "gpt-4o-mini";
-        draft.targets = "primary · gpt-4o-mini\nbackup · gpt-4o";
+        draft.targets = {RouteTarget{.provider = "primary", .model = "gpt-4o-mini"},
+                         RouteTarget{.provider = "backup", .model = "gpt-4o"}};
         std::string error;
         const std::string added = addRoute(providerDocument(), draft, error);
         LR_CHECK_MSG(error.empty(), "a new route is accepted");
@@ -1178,6 +1229,45 @@ int main() {
         LR_CHECK_EQ(Json::parse(removed)["config"]["routes"].size(), std::size_t{0});
         LR_CHECK_EQ(removeRoute(providerDocument(), "nope", error), providerDocument());
         LR_CHECK_MSG(!error.empty(), "an unknown route is an error");
+    }
+
+    LR_GROUP("a chain that forwards back to itself is refused before it is saved");
+    {
+        // Two routes that forward to each other. The server follows forward
+        // targets, so this is not a cosmetic loop: the request would never
+        // leave the gateway. The editor has to catch it while the operator is
+        // still looking at the chain.
+        Json config = Json::parse(providerDocument());
+        config["config"]["routes"] = Json::parse(R"([
+            {"model": "gpt-4o", "enabled": true,
+             "targets": [{"provider": "primary"}]},
+            {"model": "fast", "enabled": true,
+             "targets": [{"route": "gpt-4o"}]}
+        ])");
+        const std::string document = config.dump();
+        const auto page = parsePage(2, 200, document);
+        std::string error;
+
+        // Pointing the first route at the second closes the loop: fast → gpt-4o
+        // → fast.
+        RouteDraft draft = draftOf(page.routes[0]);
+        draft.targets = {RouteTarget{.route = "fast"}};
+        LR_CHECK_EQ(editRoute(document, 0, draft, error), document);
+        LR_CHECK_MSG(!error.empty(), "a two-route loop is refused");
+
+        // A route that forwards to itself is the same defect with one hop.
+        draft = draftOf(page.routes[0]);
+        draft.targets = {RouteTarget{.route = "gpt-4o"}};
+        LR_CHECK_EQ(editRoute(document, 0, draft, error), document);
+        LR_CHECK_MSG(!error.empty(), "a route that forwards to itself is refused");
+
+        // The same target on a route that is not part of the loop is fine, so
+        // the check is about the cycle and not about forward targets as such.
+        draft.model = "third";
+        draft.targets = {RouteTarget{.route = "fast"}};
+        const std::string added = addRoute(document, draft, error);
+        LR_CHECK_MSG(error.empty(), "forwarding to a route that does not loop is accepted");
+        LR_CHECK_MSG(added != document, "the accepted route is written");
     }
 
     // ── 26. log export, cache clear, plugin install ────────────────────────
@@ -1444,6 +1534,206 @@ int main() {
         LR_CHECK_MSG(Json::parse(imported) == Json::parse(bare), imported);
         LR_CHECK_MSG(Json::parse(configImport(putBody(bare), error)) == Json::parse(bare), error);
         LR_CHECK_MSG(error.empty(), error);
+    }
+
+    LR_GROUP("generated keys and setting sections are safe to show");
+    {
+        const std::string key = generateAdminKey();
+        LR_CHECK_EQ(key.size(), std::size_t{35});
+        LR_CHECK_MSG(key.starts_with("lr_"), key);
+        bool digits = true;
+        for (std::size_t i = 3; i < key.size(); ++i) {
+            digits = digits && key[i] >= '0' && key[i] <= '9';
+        }
+        LR_CHECK_MSG(digits, key);
+        LR_CHECK_MSG(generateAdminKey() != key, "two generated keys are not the same");
+
+        LR_CHECK_MSG(settingsSectionOfKey("api_key") == SettingsSection::Connection,
+                     "api_key belongs to Connection");
+        LR_CHECK_MSG(settingsSectionOfKey("api_key_clear") == SettingsSection::Connection,
+                     "api_key_clear belongs to Connection");
+        LR_CHECK_MSG(settingsSectionOfKey("circuit_cooldown_sec") == SettingsSection::Routing,
+                     "circuit_cooldown_sec belongs to Routing");
+        LR_CHECK_MSG(settingsSectionOfKey("response_cache_ttl_sec") == SettingsSection::Cache,
+                     "response_cache_ttl_sec belongs to Cache");
+        LR_CHECK_MSG(settingsSectionOfKey("compaction_model") == SettingsSection::Compaction,
+                     "compaction_model belongs to Compaction");
+        LR_CHECK_MSG(settingsSectionOfKey("persist_telemetry") == SettingsSection::Telemetry,
+                     "persist_telemetry belongs to Telemetry");
+        LR_CHECK_MSG(settingsSectionOfKey("unknown") == SettingsSection::Configuration,
+                     "unknown keys stay in Configuration");
+        LR_CHECK_MSG(settingsSectionForIssue("server.port") == SettingsSection::Connection,
+                     "server.port maps to Connection");
+        LR_CHECK_MSG(settingsSectionForIssue("providers[2].base_url") ==
+                         SettingsSection::Configuration,
+                     "provider paths map to Configuration");
+        LR_CHECK_MSG(settingsSectionForIssue("no-dot") == SettingsSection::Configuration,
+                     "a path without a dot maps to Configuration");
+        for (std::size_t i = 0; i < 6; ++i) {
+            const Label label = settingsSectionLabel(static_cast<SettingsSection>(i));
+            LR_CHECK_MSG(label.en != nullptr && *label.en != '\0', "a section has an English label");
+            LR_CHECK_MSG(label.zh != nullptr && *label.zh != '\0', "a section has a Chinese label");
+        }
+
+        std::string error;
+        const std::string kept_empty = setSetting(providerDocument(), "api_key", "", error);
+        LR_CHECK_MSG(error.empty(), error);
+        LR_CHECK_MSG(kept_empty.find("api_key_clear") == std::string::npos,
+                     "an empty key keeps the stored secret");
+        const std::string kept = setSetting(providerDocument(), "api_key", "${ADMIN}", error);
+        LR_CHECK_MSG(kept.find("${ADMIN}") != std::string::npos,
+                     "a secret reference is written as a reference, not expanded");
+        LR_CHECK_MSG(kept.find("api_key_clear") == std::string::npos,
+                     "a secret reference does not clear the stored key");
+    }
+
+    LR_GROUP("plugin market rows and form values survive a round trip");
+    {
+        const std::vector<MarketEntry> entries{
+            MarketEntry{.id = "model-map", .kind = "middleware", .source = "official",
+                        .url = "https://example.test/model-map"},
+            MarketEntry{.id = "example-provider", .kind = "provider", .source = "example",
+                        .url = "https://example.test/provider"},
+        };
+        LR_CHECK_MSG(marketMatches(entries[0], "MAP", ""), "search reaches the id");
+        LR_CHECK_MSG(!marketMatches(entries[0], "map", "provider"),
+                     "a provider filter excludes middleware");
+        LR_CHECK_MSG(marketMatches(entries[1], "", "provider"),
+                     "a provider-plugin kind still matches the provider filter");
+        LR_CHECK_MSG(marketMatches(entries[0], "official", "middleware"),
+                     "search reaches the source");
+        for (const auto &id : {"model-map", "system-prompt", "word-guard", "think-tags",
+                              "param-override", "example-provider", "codex-subscription"}) {
+            const Label description = marketDescription(id);
+            LR_CHECK_MSG(description.en != nullptr && *description.en != '\0', id);
+            LR_CHECK_MSG(description.zh != nullptr && *description.zh != '\0', id);
+        }
+        LR_CHECK(marketDescription("unknown").en == nullptr);
+
+        LR_CHECK(validPluginId("local-test_2"));
+        LR_CHECK(!validPluginId(""));
+        LR_CHECK(!validPluginId("Bad"));
+        LR_CHECK(!validPluginId("bad.id"));
+
+        const std::vector<std::pair<std::string, std::string>> rows{
+            {"gpt-4o", "big"}, {"claude", "sonnet"}};
+        const std::string joined = joinPluginMapRows(rows);
+        LR_CHECK_EQ(joined, std::string{"gpt-4o=big\nclaude=sonnet"});
+        LR_CHECK(pluginMapRows(joined) == rows);
+        LR_CHECK_EQ(pluginMapRows("  a = b  \nc \n").size(), std::size_t{2});
+        LR_CHECK_EQ(pluginMapRows("  a = b  \n")[0].first, std::string{"a"});
+        LR_CHECK_EQ(pluginMapRows("  a = b  ")[0].second, std::string{"b"});
+
+        const std::string flat = R"({"gpt-4o":"big","keep_upstream_name":false})";
+        const auto normalized = Json::parse(normalizeModelMapOptions(flat));
+        LR_CHECK_EQ(normalized["mapping"]["gpt-4o"].get<std::string>(), std::string{"big"});
+        LR_CHECK_EQ(normalized["keep_upstream_name"].get<bool>(), false);
+        LR_CHECK_EQ(normalized.contains("gpt-4o"), false);
+        LR_CHECK_EQ(normalizeModelMapOptions("[]"), std::string{"{}"});
+
+        // The per-model price editor commits one row at a time, so a half-typed
+        // row has to survive the round trip; an empty row must not become a
+        // config entry named "". The save path is what refuses a real mistake.
+        const auto price_rows = detail::modelPriceRows("gpt-4o, 2.5, 10\nclaude, , 3");
+        LR_CHECK_EQ(price_rows.size(), std::size_t{2});
+        LR_CHECK_EQ(price_rows[0][0], std::string{"gpt-4o"});
+        LR_CHECK_EQ(price_rows[0][1], std::string{"2.5"});
+        LR_CHECK_EQ(price_rows[1][1], std::string{});
+        LR_CHECK_EQ(detail::joinModelPriceRows(price_rows), std::string{"gpt-4o, 2.5, 10\nclaude, 0, 3"});
+        LR_CHECK_EQ(detail::joinModelPriceRows({{"", "1", "2"}}), std::string{});
+        LR_CHECK_EQ(detail::joinModelPriceRows({}), std::string{});
+        LR_CHECK_EQ(detail::modelPriceRows("").size(), std::size_t{0});
+        // The mapping dialog's search box: a proposal is found by its route
+        // name or by either half of any target, because "which relay carries
+        // claude" is asked with the relay's name as often as with the model's.
+        const MappingProposal probe{.key = "gpt-4o",
+                                    .model = "gpt-4o",
+                                    .selected = true,
+                                    .targets = {{"primary", "openai/gpt-4o", true},
+                                                {"backup", "gpt-4o", false}}};
+        LR_CHECK_MSG(mappingMatches(probe, ""), "an empty query matches everything");
+        LR_CHECK_MSG(mappingMatches(probe, "GPT-4"), "the route name matches, case-folded");
+        LR_CHECK_MSG(mappingMatches(probe, "backup"), "a relay name matches");
+        LR_CHECK_MSG(mappingMatches(probe, "openai/"), "a target model matches");
+        LR_CHECK_MSG(!mappingMatches(probe, "claude"), "an absent name does not match");
+
+        // The sidebar's gateway card reports the state of the last read, not a
+        // constant. The two failure states are the ones an operator opens the
+        // window to diagnose, so an "Online" badge there is actively wrong.
+        {
+            PageData reachable;
+            reachable.status = 200;
+            reachable.valid = true;
+            LR_CHECK_MSG(gatewayState(reachable) == GatewayState::Online,
+                         "a 200 read reports Online");
+            LR_CHECK_MSG(std::string{gatewayLabel(gatewayState(reachable)).zh}.size() > 0,
+                         "the Online badge has a Chinese column");
+
+            PageData down;
+            down.error = "connection refused";
+            LR_CHECK_MSG(gatewayState(down) == GatewayState::Offline,
+                         "a transport failure reports Offline");
+            LR_CHECK_MSG(std::string{gatewayLabel(gatewayState(down)).zh}.size() > 0,
+                         "the Offline badge has a Chinese column");
+
+            PageData denied;
+            denied.status = 401;
+            LR_CHECK_MSG(gatewayState(denied) == GatewayState::AuthRequired,
+                         "a 401 reports Auth required");
+            PageData forbidden;
+            forbidden.status = 403;
+            LR_CHECK_MSG(gatewayState(forbidden) == GatewayState::AuthRequired,
+                         "a 403 reports Auth required");
+            LR_CHECK_MSG(
+                std::string{gatewayLabel(gatewayState(denied)).zh}.size() > 0,
+                "the Auth required badge has a Chinese column");
+
+            // The window opens on this snapshot before the first reply lands;
+            // showing Offline for the first frame would flash a false alarm.
+            PageData pending;
+            LR_CHECK_MSG(gatewayState(pending) == GatewayState::Online,
+                         "the unread snapshot does not report a failure");
+        }
+
+        // A row the parser would refuse on save still round-trips as written,
+        // so the operator sees their own text instead of losing it.
+        LR_CHECK_EQ(detail::joinModelPriceRows(detail::modelPriceRows("only-a-model")),
+                    std::string{"only-a-model, 0, 0"});
+
+        const std::vector<PluginField> fields{
+            PluginField{.key = "mapping", .kind = "string-map", .label = "Mapping", .hint = "",
+                        .value = ""},
+            PluginField{.key = "aliases", .kind = "string-list", .label = "Aliases", .hint = "",
+                        .value = ""},
+            PluginField{.key = "region", .kind = "text", .label = "Region", .hint = "",
+                        .value = ""},
+            PluginField{.key = "retries", .kind = "number", .label = "Retries", .hint = "",
+                        .value = ""},
+            PluginField{.key = "enabled", .kind = "boolean", .label = "Enabled", .hint = "",
+                        .value = ""},
+        };
+        const auto values = pluginFormValues(
+            fields, R"({"gpt-4o":"big","keep_upstream_name":false,"aliases":["a","b"],"region":"eu","retries":3,"enabled":true})");
+        LR_CHECK_EQ(values.size(), fields.size());
+        LR_CHECK_EQ(values[0], std::string{"gpt-4o=big\nregion=eu"});
+        LR_CHECK_EQ(values[1], std::string{"a\nb"});
+        LR_CHECK_EQ(values[2], std::string{"eu"});
+        LR_CHECK_EQ(values[3], std::string{"3"});
+        LR_CHECK_EQ(values[4], std::string{"true"});
+
+        const auto endpoints = parsePage(4, 200, R"({"plugins":[{"id":"acct","login_endpoints":{
+            "authorize":"https://auth.test/a","token":"https://auth.test/t",
+            "upstream":"https://auth.test/u"}}]})");
+        LR_CHECK_EQ(endpoints.plugins.size(), std::size_t{1});
+        if (!endpoints.plugins.empty()) {
+            const auto &list = endpoints.plugins[0].login_endpoints;
+            LR_CHECK_EQ(list.size(), std::size_t{3});
+            if (list.size() == 3) {
+                LR_CHECK_EQ(list[0].name, std::string{"authorize"});
+                LR_CHECK_EQ(list[0].url, std::string{"https://auth.test/a"});
+                LR_CHECK_EQ(list[2].name, std::string{"upstream"});
+            }
+        }
     }
 
     LR_GROUP("2D transform decomposition avoids GTK Cairo matrix fallback while preserving 3D");

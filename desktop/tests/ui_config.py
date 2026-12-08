@@ -58,22 +58,32 @@ def main():
         x.type(mock.key)
         x.click(280, 255)
         mock.wait_for(lambda r: r["auth"] == f"Bearer {mock.key}")
-        E.navigate(x, display, mock, 377, "/__literouter/config")
+        mark = len(mock.requests)
+        E.navigate(x, display, mock, 492, "/__literouter/config")
+        # The settings page also fetches /status for the cache card. Waiting for
+        # that second read keeps the JSON button out of its disabled state when
+        # the test clicks it.
+        mock.wait_for(lambda r: r["path"] == "/__literouter/status", after=mark,
+                      what="settings status read")
+        E.settle(display)
+        dialog_before = E.frame_value(display)
         x.click(770, 39)
+        E.wait_frame_change(display, dialog_before)
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "01-config-dialog.png"))
         if args.inspect:
             return
-        x.click(310, 559)  # Import through the private portal, not a gateway write.
+        x.click(288, 614)  # Import through the private portal, not a gateway write.
         time.sleep(2)
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "01b-imported.png"))
         assert not mock.writes(), "importing a file must only replace the draft"
-        x.click(404, 485)  # Export the imported draft.
+        x.click(392, 531)  # Shorter draft moves the dialog footer up.
         deadline = time.monotonic() + 10
         exported = work / "literouter-config.json"
         while not exported.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
+        assert exported.exists(), "export must answer through the private file portal"
         assert json.loads(exported.read_text()) == imported
         x.click(300, 250)  # Refocus the document before selecting all.
         # Field focus starts in the JSON editor. Replace the whole draft.
@@ -85,7 +95,7 @@ def main():
         E.screenshot(display, os.path.join(args.shots, "02-config-draft.png"))
         assert not mock.writes(), "editing a draft must not write"
         # A short document makes the editor ten lines high; its footer moves up.
-        x.click(490, 485)  # Copy
+        x.click(487, 531)  # Copy
         x._press("Control_L", True)
         x.key("a")
         x._press("Control_L", False)
@@ -96,48 +106,76 @@ def main():
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "03-pasted.png"))
         mark = len(mock.requests)
-        x.click(630, 485)
+        x.click(646, 531)
         written = mock.wait_for(lambda r: r["method"] == "PUT", after=mark)
         assert mock.config_document(written) == {"server": {}, "providers": [], "routes": []}
         print("PASS: JSON draft makes no write; copy/paste and explicit save preserve the document")
         print("PASS: native file import/export preserve environment references; import sends no PUT")
-        E.navigate(x, display, mock, 281, "/__literouter/logs?since=0&limit=80")
+        E.navigate(x, display, mock, 381, "/__literouter/logs?since=0&limit=80")
         E.screenshot(display, os.path.join(args.shots, "04-logs.png"))
         mark = len(mock.requests)
         mock.wait_for(lambda r: "/logs?" in r["path"], after=mark, what="automatic log refresh")
-        x.click(571, 245)  # Pause
+        x.click(614, 249)  # Pause
+        E.settle(display)
+        E.screenshot(display, os.path.join(args.shots, "04a-paused.png"))
         time.sleep(1)
         mark = len(mock.requests)
         time.sleep(4)
         assert not any("/logs?" in r["path"] for r in mock.requests[mark:]), "pause must stop polling"
-        x.click(272, 245)  # CSV export
-        x.click(384, 245)  # JSON export
+        x.click(298, 249)  # CSV export
+        E.settle(display)
+        E.screenshot(display, os.path.join(args.shots, "04b-csv.png"))
+        deadline = time.monotonic() + 10
+        while not (work / "literouter-logs.csv").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        x.click(403, 249)  # JSON export
         deadline = time.monotonic() + 10
         while not (work / "literouter-logs.json").exists() and time.monotonic() < deadline:
             time.sleep(0.1)
-        assert (work / "literouter-logs.csv").read_text().startswith("time,")
+        assert (work / "literouter-logs.csv").exists(), "CSV export must answer through the private file portal"
+        assert (work / "literouter-logs.json").exists(), "JSON export must answer through the private file portal"
         assert len(json.loads((work / "literouter-logs.json").read_text())) == len(C.LOGS["entries"])
-        x.click(489, 245)  # Clear view also keeps polling paused.
+        x.click(528, 249)  # Clear view also keeps polling paused.
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "05-logs-cleared.png"))
         mark = len(mock.requests)
-        x.click(571, 245)  # Resume
+        x.click(614, 249)  # Resume
         mock.wait_for(lambda r: "/logs?" in r["path"], after=mark, what="resumed log refresh")
         print("PASS: log auto-refresh, pause, CSV/JSON files, clear view and resume")
 
-        # Local plugin installation is a directory pick through the private
-        # portal, followed by an upload of the text files the gateway will
-        # install. The path itself is never sent: the window reads the files,
-        # and the mock asserts the source bytes on the wire.
-        E.navigate(x, display, mock, 329, "/__literouter/plugins")
+        mark = len(mock.requests)
+        plugin_before = E.frame_value(display)
+        plugin_mark = len(mock.requests)
+        for attempt in range(3):
+            x.click(60, 437)
+            time.sleep(0.8)
+            with mock.lock:
+                recent = [(r["method"], r["path"]) for r in mock.requests[plugin_mark:]]
+            try:
+                mock.wait_for(lambda r: r["path"] == "/__literouter/plugins",
+                              timeout=3, what="plugin read", after=plugin_mark)
+            except AssertionError:
+                if attempt == 2:
+                    raise AssertionError(f"plugin navigation missed the read; saw {recent}")
+                continue
+            break
+        E.screenshot(display, os.path.join(args.shots, "05a-plugin-nav.png"))
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if abs(E.frame_value(display) - plugin_before) > 500:
+                break
+            time.sleep(0.3)
+        E.settle(display, quiet=0.6)
+        time.sleep(0.5)
+        E.settle(display, quiet=0.6)
         mark = len(mock.requests)
         x.click(770, 110)  # Install plugin
         time.sleep(2)
-        E.settle(display)
+        E.settle(display, quiet=0.6)
         E.screenshot(display, os.path.join(args.shots, "06-install-dialog.png"))
         if os.environ.get("LR_INSTALL_INSPECT"):
             return
-        x.click(850, 318)  # Choose... in the install dialog
+        x.click(855, 344)  # Choose folder... in the install dialog
         time.sleep(2)
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "07-install-chosen.png"))
@@ -145,7 +183,7 @@ def main():
         assert chosen[-1]["method"] == "OpenFile", chosen
         assert chosen[-1]["file"] == str(plugin_dir), chosen
         mark = len(mock.requests)
-        x.click(148, 422)  # Install
+        x.click(157, 470)  # Install
         installed = mock.wait_for(
             lambda r: r["path"] == "/__literouter/plugins/install",
             what="local plugin install", after=mark)

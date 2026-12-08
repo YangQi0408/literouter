@@ -53,7 +53,21 @@ STATUS = {"version": "0.5.1", "total_requests": 1, "active_requests": 0,
 LOGS = {"seq": 0, "entries": []}
 PLUGINS = {"supported": True, "plugins": [
     {"id": "claude-code", "enabled": True, "login": "oauth2_pkce",
-     "login_status": "connected"},
+     "login_status": "connected",
+     "login_endpoints": {
+         "authorize": "https://auth.example/authorize",
+         "token": "https://auth.example/token",
+         "upstream": "https://api.example/v1",
+     },
+     "options": {"region": "eu", "retries": 3},
+     "ui": {
+         "fields": [
+             {"key": "region", "type": "text",
+              "label": {"en": "Region", "zh": "区域"}},
+             {"key": "retries", "type": "number",
+              "label": {"en": "Retries", "zh": "重试次数"}},
+         ],
+     }},
     {"id": "model-map", "enabled": True,
      "options": {"mapping": {"gpt-4o": "claude-sonnet-4"}, "keep_upstream_name": False},
      "ui": {
@@ -95,6 +109,12 @@ class Mock:
             with self.lock:
                 CONFIG["config"] = saved["config"]
             return self.reply(handler, 200, {"ok": True, "saved": True})
+        if handler.path == "/__literouter/plugins/login/start":
+            return self.reply(handler, 200, {
+                "id": "acct-login",
+                "url": "https://auth.example/authorize?state=abc",
+                "status": "waiting",
+            })
         if handler.path == "/__literouter/plugins/action":
             return self.reply(handler, 200, {"values": {
                 "models": 9,
@@ -103,8 +123,11 @@ class Mock:
             }})
         if handler.command == "POST" and handler.path == "/__literouter/plugins":
             return self.reply(handler, 200, PLUGINS)
+        if handler.path.startswith("/__literouter/logs"):
+            # The page polls by cursor (`?since=<last seq>`), so the mock answers
+            # any cursor with the same window rather than only `since=0`.
+            return self.reply(handler, 200, LOGS)
         page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/logs?since=0&limit=80": LOGS,
                 "/__literouter/plugins": PLUGINS,
                 "/__literouter/plugins/market": MARKET}
         if handler.path in page:
@@ -166,21 +189,33 @@ def main():
                 time.sleep(0.25)
                 if abs(frame_value(display) - before) > 60.0:
                     settle(display)
+                    time.sleep(0.5)
                     return
         raise AssertionError(f"{what} never opened")
 
     def navigate(y, path, what):
         """Click a sidebar row and wait for both the request and the repaint.
 
-        On this software X11 path the request arrives well before the new page
-        reaches the compositor. Taking a screenshot or clicking again in that
-        gap captures the old page and lands on the old row.
+        The initial page already reads config, so only a request made after the
+        click counts. Otherwise this step returns on the old page and the next
+        click lands on the outgoing page.
         """
         before = frame_value(display)
-        x11.click(57, y)
-        mock.wait_for(lambda r: r["path"] == path, what=what)
-        wait_frame_change(display, before)
-        settle(display)
+        mark = len(mock.requests)
+        x11.click(60, y)
+        mock.wait_for(lambda r: r["path"] == path, what=what, after=mark)
+        deadline = time.time() + 30.0
+        while time.time() < deadline:
+            if abs(frame_value(display) - before) > 500.0:
+                settle(display)
+                # The request lands before this software X11 path finishes the
+                # new page. A second settle after a short hold keeps the next
+                # click off the outgoing page.
+                time.sleep(1.0)
+                settle(display)
+                return
+            time.sleep(0.3)
+        raise AssertionError(f"{what} never painted")
 
     try:
         mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
@@ -195,12 +230,14 @@ def main():
         settle(display)
 
         # 1. A provider preset seeds the normal editor and saves as a relay.
-        navigate(185, "/__literouter/config", "provider read")
+        navigate(270, "/__literouter/config", "provider read")
         shot("01-providers-preset.png")
-        open_dialog(282, 185, "plugin preset")
+        open_dialog(382, 225, "plugin preset")
+        time.sleep(0.5)
+        settle(display)
         shot("02-preset-dialog.png")
         mark = len(mock.requests)
-        x11.click(148, 585)
+        x11.click(856, 623)
         saved = mock.wait_for(lambda r: r["method"] == "PUT", what="preset save", after=mark)
         mock.wait_for(lambda r: r["method"] == "GET" and
                       r["path"] == "/__literouter/config",
@@ -218,16 +255,12 @@ def main():
 
         # 2. A plugin action is a real window button. The reply carries an
         # undeclared token; only the declared Models row may be drawn.
-        before_plugins = frame_value(display)
-        x11.click(57, 329)
-        mock.wait_for(lambda r: r["path"] == "/__literouter/plugins",
-                      what="plugin read")
+        navigate(437, "/__literouter/plugins", "plugin read")
         mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
                       what="market read")
-        wait_frame_change(display, before_plugins)
         settle(display)
         shot("04-plugin-actions.png")
-        action = press(x11, display, mock, 271, 267,
+        action = press(x11, display, mock, 302, 428,
                        lambda r: r["path"] == "/__literouter/plugins/action",
                        "plugin action")
         assert action["method"] == "POST", action["method"]
@@ -238,7 +271,7 @@ def main():
 
         # 3. A panel on Routes opens the same options dialog after a fresh
         # plugin read. The shortcut must not be a second, divergent UI.
-        navigate(233, "/__literouter/config", "route read")
+        navigate(325, "/__literouter/config", "route read")
         shot("06-route-panel.png")
         before = frame_value(display)
         x11.click(884, 185)

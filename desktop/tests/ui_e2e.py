@@ -86,7 +86,7 @@ STATUS = {"version": "0.5.1", "running": True, "uptime_sec": 3723,
               {"provider": "backup", "requests": 5, "successes": 4,
                "failures": 1, "latency_ms_avg": 130.0},
           ],
-          "provider_health": [
+          "health": [
               {"provider": "backup", "state": "open", "last_error": "upstream refused"},
           ]}
 LOGS = {"seq": 3, "entries": [
@@ -151,8 +151,11 @@ class Mock:
             return self.reply(handler, 200, {"status": "connected"})
         if handler.command == "POST" and handler.path == "/__literouter/plugins":
             return self.reply(handler, 200, PLUGINS)
+        if handler.path.startswith("/__literouter/logs"):
+            # The page polls by cursor (`?since=<last seq>`), so the mock answers
+            # any cursor with the same window rather than only `since=0`.
+            return self.reply(handler, 200, LOGS)
         page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/logs?since=0&limit=80": LOGS,
                 "/__literouter/plugins": PLUGINS,
                 "/__literouter/plugins/market": MARKET}
         if handler.path in page:
@@ -496,6 +499,27 @@ def frame_value(display):
     return float(out.stdout.decode().strip())
 
 
+def badge_color(display):
+    """The sidebar gateway badge's dot colour, sampled from the real window.
+
+    The card's whole job is to say whether the gateway is reachable and whether
+    it accepts this key, so the two failure states are asserted on pixels rather
+    than on a label a screenshot would only show if it were read by eye.
+    """
+    raw = subprocess.run(["magick", "import", "-display", display, "-window", _target(display),
+                          "png:-"], check=True, capture_output=True).stdout
+    out = subprocess.run(["magick", "-", "-crop", "1x1+37+93", "-format", "%[pixel:p{0,0}]",
+                          "info:"], input=raw, check=True, capture_output=True)
+    return out.stdout.decode().strip()
+
+
+# The badge dots. Each tone has a light and a dark value, and step 14 runs after
+# the theme pass above, so the assertion has to accept whichever is on screen.
+BADGE_OK = {"srgb(4,120,87)", "srgb(110,231,183)"}
+BADGE_WARN = {"srgb(180,83,9)", "srgb(252,211,77)"}
+BADGE_ERROR = {"srgb(190,18,60)", "srgb(253,164,175)"}
+
+
 def assert_no_fallback_paint(display, what):
     """Fail if GTK4's GskCairoRenderer drew its #FF69B4 fallback rectangle."""
     raw = subprocess.run(["magick", "import", "-display", display, "-window", _target(display),
@@ -652,7 +676,7 @@ def main():
         # 3. The provider page, its edit dialog, and a save that must not carry
         #    a secret. The dialog is opened by clicking, so this also proves the
         #    page rendered the rows it parsed.
-        x11.click(57, 185)           # Providers
+        x11.click(60, 270)           # Providers
         providers = mock.wait_for(lambda r: r["path"] == "/__literouter/config",
                                   what="provider read")
         assert providers["auth"] == f"Bearer {mock.key}", "a read after connect carries the key"
@@ -661,23 +685,34 @@ def main():
             screenshot(display, os.path.join(shots, "04-providers.png"))
 
         before_edit = frame_value(display)
-        x11.click(742, 178)          # Edit on the first provider
+        x11.click(458, 529)          # Edit on the first provider
         wait_frame_change(display, before_edit)
         settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "05-edit-dialog.png"))
-        x11.click(78, 210)           # the name field
+        x11.click(400, 312)          # the name field
+        time.sleep(0.4)
         x11.key("End")               # clear from the end: a click may land mid-word
         for _ in range(32):
             x11.key("BackSpace")
+        time.sleep(0.4)
         x11.type("Renamed")
         time.sleep(0.5)
         if shots:
             screenshot(display, os.path.join(shots, "06-name-typed.png"))
-        x11.click(148, 581)          # Save
+        before_save = frame_value(display)
+        x11.click(856, 631)          # Save
         saved = mock.wait_for(lambda r: r["method"] == "PUT", what="config save")
+        wait_frame_change(display, before_save)
+        settle(display)
 
         saved_index = mock.index_of(lambda r: r["method"] == "PUT")
+        # The save refreshes the provider page. Navigate only after that read,
+        # or the provider dialog is still closing when the next click lands.
+        mock.wait_for(lambda r: r["method"] == "GET"
+                      and r["path"] == "/__literouter/config",
+                      after=saved_index, what="post-save provider refresh")
+        settle(display)
         body = json.loads(saved["body"])
         assert "config" in body, body.keys()
         providers_out = body["config"]["providers"]
@@ -701,9 +736,13 @@ def main():
         # Cancel must not do is write, so the count that matters is the writes.
         writes = lambda: [r for r in mock.requests if r["method"] != "GET"]
         before = len(writes())
-        x11.click(742, 178)          # Edit
+        before_reopen = frame_value(display)
+        x11.click(458, 529)          # Edit
+        wait_frame_change(display, before_reopen)
         settle(display)
-        x11.click(75, 581)           # Cancel
+        before_cancel = frame_value(display)
+        x11.click(762, 631)          # Cancel
+        wait_frame_change(display, before_cancel)
         settle(display)
         time.sleep(0.5)
         assert len(writes()) == before, \
@@ -712,17 +751,29 @@ def main():
         # 5. The automatic mapping: preview, drop one proposal, apply. The
         #    routes that reach the gateway must name the relay's own model id,
         #    and the secrets must be exactly what the read returned.
-        x11.click(57, 233)           # Routes
-        mock.wait_for(lambda r: r["path"] == "/__literouter/config"
-                      and len(mock.requests) > before, what="route read")
+        route_mark = len(mock.requests)
+        route_before = frame_value(display)
+        x11.click(60, 325)           # Routes
+        mock.wait_for(lambda r: r["path"] == "/__literouter/config",
+                      after=route_mark, what="route read")
+        wait_frame_change(display, route_before)
         settle(display)
-        x11.click(782, 110)          # Preview mapping
+        before_mapping = frame_value(display)
+        x11.click(731, 132)      # Auto-map models
+        deadline = time.monotonic() + 20
+        while abs(frame_value(display) - before_mapping) < 1000:
+            if time.monotonic() >= deadline:
+                raise AssertionError("Auto-map did not paint its modal")
+            time.sleep(0.3)
         settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "08-mapping-preview.png"))
-        x11.click(222, 316)          # uncheck gpt-4.1: one spelling, one target
+        # Each proposal now carries an editable route name and a checkbox per
+        # target, so the rows are taller and gpt-4.1's "include" box sits well
+        # below the first proposal's targets.
+        x11.click(43, 466)           # uncheck gpt-4.1: one spelling, one target
         time.sleep(0.4)
-        x11.click(313, 488)          # Apply
+        x11.click(149, 563)          # Apply
         # Past the rename's save: the first PUT is step 3's, and matching it
         # again would assert against the wrong body.
         applied = mock.wait_for(lambda r: r["method"] == "PUT", what="mapping save",
@@ -751,7 +802,7 @@ def main():
         # 6. Logs: the page asks for a window of entries, and typing a query
         #    filters what is on screen. A filter is a view concern, so the only
         #    request it may make is the one that opened the page.
-        navigate(x11, display, mock, 281, "/__literouter/logs?since=0&limit=80")
+        navigate(x11, display, mock, 381, "/__literouter/logs?since=0&limit=80")
         before_typing = frame_mean(display)
         writes_before = len(writes())
         x11.click(400, 112)          # the search field
@@ -766,7 +817,7 @@ def main():
 
         # A chip narrows by outcome. Same rule: no request, but the picture moves.
         before_chip = frame_mean(display)
-        x11.click(520, 154)          # 错误 / errors
+        x11.click(510, 177)          # 错误 / errors
         time.sleep(0.8)
         assert frame_mean(display) != before_chip, "an outcome chip must redraw the list"
         if shots:
@@ -774,7 +825,7 @@ def main():
 
         # 7. Plugins: the installed list and the market are two reads, and the
         #    market marks what is already installed instead of hiding it.
-        navigate(x11, display, mock, 329, "/__literouter/plugins")
+        navigate(x11, display, mock, 437, "/__literouter/plugins")
         mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
                       what="market read")
         settle(display)
@@ -789,7 +840,7 @@ def main():
 
         # 8. A login is started on request and cancelled on request. Neither
         #    step may be reached by merely opening the page.
-        started = press(x11, display, mock, 731, 164,
+        started = press(x11, display, mock, 704, 311,
                         lambda r: r["path"].endswith("/plugins/login/start"), "login start")
         assert started["method"] == "POST", started["method"]
         # `/plugins/login/start` names the provider; only the later complete and
@@ -799,7 +850,7 @@ def main():
         if shots:
             screenshot(display, os.path.join(shots, "13-login-dialog.png"))
 
-        cancelled = press(x11, display, mock, 349, 445,
+        cancelled = press(x11, display, mock, 422, 488,
                           lambda r: r["path"].endswith("/plugins/login/cancel"), "login cancel")
         assert json.loads(cancelled["body"])["id"] == "s1", cancelled["body"]
         settle(display)
@@ -807,50 +858,144 @@ def main():
         # 8b. The native OAuth dialog is exercised all the way through: start,
         # read the address on screen, paste the callback, and complete. This
         # is the flow described in plugins.md — cancel alone is not enough.
-        started = press(x11, display, mock, 731, 164,
+        started = press(x11, display, mock, 704, 311,
                         lambda r: r["path"].endswith("/plugins/login/start"), "login start again")
         assert json.loads(started["body"])["provider"] == "claude-code", started["body"]
         settle(display)
-        x11.click(470, 399)          # the callback URL field in the login dialog
+        x11.click(470, 428)          # the callback URL field in the login dialog
         x11.type("http://127.0.0.1:1/cb?code=abc")
         time.sleep(0.5)
         if shots:
             screenshot(display, os.path.join(shots, "13b-login-callback.png"))
-        completed = press(x11, display, mock, 269, 441,
+        completed = press(x11, display, mock, 328, 488,
                           lambda r: r["path"].endswith("/plugins/login/complete"),
                           "login complete")
         assert json.loads(completed["body"])["id"] == "s1", completed["body"]
-        assert json.loads(completed["body"])["callback"].startswith("http://127.0.0.1:1/cb"), \
+        assert json.loads(completed["body"])["callback"] == "http://127.0.0.1:1/cb?code=abc", \
             completed["body"]
         settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "13c-login-complete.png"))
 
         # 9. Installing from the market is one POST naming the entry.
-        installed = press(x11, display, mock, 884, 334,
-                          lambda r: r["path"].endswith("/plugins/market/install"),
-                          "market install")
+        # The tab strip is repainted after the login dialog closes, and a click
+        # that lands during that repaint is swallowed. Retry until the pixels
+        # show the market list, which is what the install button needs.
+        # The market list is already fetched when the page opens, so switching
+        # tabs sends nothing and there is no request to wait on. Retry the tab
+        # switch and the install click together instead: the install POST only
+        # exists on the market tab, so it is the honest signal that both landed.
+        installed = None
+        for _ in range(3):
+            settle(display)
+            before_market = frame_value(display)
+            x11.click(750, 175)      # Discover Market
+            try:
+                wait_frame_change(display, before_market, timeout=6.0)
+            except AssertionError:
+                pass
+            settle(display)
+            if shots:
+                screenshot(display, os.path.join(shots, "13d-market.png"))
+            start = len(mock.requests)
+            x11.click(862, 527)      # Install on the first market row
+            deadline = time.time() + 5.0
+            while time.time() < deadline and installed is None:
+                for request in list(mock.requests[start:]):
+                    if request["path"].endswith("/plugins/market/install"):
+                        installed = request
+                        break
+                time.sleep(0.1)
+            if installed is not None:
+                break
+        assert installed is not None, "the market tab never reached the install button"
+        settle(display)
         assert json.loads(installed["body"])["id"] == "model-map", installed["body"]
+        install_index = mock.index_of(lambda r: r["path"].endswith("/plugins/market/install"))
+        mock.wait_for(lambda r: r["method"] == "GET"
+                      and r["path"] == "/__literouter/plugins/market",
+                      after=install_index + 1, what="installed market refresh")
+        settle(display)
 
         # 10. The enable switch writes {id, enabled} and nothing else, so it
         #     cannot overwrite options this window does not edit.
-        toggled = press(x11, display, mock, 630, 164,
-                        lambda r: r["method"] == "POST"
-                        and r["path"] == "/__literouter/plugins", "plugin toggle")
+        # The market refresh above repaints the list, so `wait_frame_change`
+        # accepted a frame that had changed for that reason while the tab click
+        # was still swallowed — and the switch click then landed on a market row
+        # that has no switch. Retry the tab switch and the switch click as a
+        # pair: the toggle POST only exists on the Installed tab, so it is the
+        # honest signal that both landed.
+        toggled = None
+        for _ in range(3):
+            settle(display)
+            x11.click(420, 175)      # Installed
+            settle(display)
+            if shots:
+                screenshot(display, os.path.join(shots, "13e-installed.png"))
+            start = len(mock.requests)
+            x11.click(584, 311)      # the enable switch on the first row
+            deadline = time.time() + 5.0
+            while time.time() < deadline and toggled is None:
+                for request in list(mock.requests[start:]):
+                    if request["method"] == "POST" and request["path"] == "/__literouter/plugins":
+                        toggled = request
+                        break
+                time.sleep(0.1)
+            if toggled is not None:
+                break
+        assert toggled is not None, "the Installed tab never reached the enable switch"
         toggle_body = json.loads(toggled["body"])
         assert set(toggle_body) == {"id", "enabled"}, toggle_body
         assert toggle_body["id"] == "claude-code", toggle_body
         assert toggle_body["enabled"] is False, "a switch that was on must send off"
 
         # 11. Removing is its own request, and it is not a config write.
-        removed = press(x11, display, mock, 884, 164,
+        settle(display)
+        # The toggle above reloads the list, so the row can still be re-laying
+        # out when this click lands. Retry until the confirm dialog paints
+        # rather than assuming the first pixel still holds the button.
+        # A modal dims the whole window, which moves the frame fingerprint far
+        # more than the row re-layout the toggle above triggers. Waiting for
+        # "any change" broke early on that re-layout, so the confirm click then
+        # landed on a page with no dialog on it.
+        # A modal's dimming is permanent, a row re-layout is not. The first
+        # delta over the threshold can be either, so it only counts once the
+        # frame has settled and the delta is *still* there; without that check
+        # this loop accepted a repaint as a dialog and then clicked a confirm
+        # button that was not on screen.
+        opened = False
+        for attempt in range(3):
+            before_remove = frame_value(display)
+            x11.click(880, 311)
+            deadline = time.time() + 8.0
+            while time.time() < deadline:
+                if abs(frame_value(display) - before_remove) > 200.0:
+                    break
+                time.sleep(0.3)
+            settle(display)
+            if abs(frame_value(display) - before_remove) > 200.0:
+                opened = True
+                break
+        assert opened, "the remove confirmation never opened"
+        time.sleep(0.4)
+        if shots:
+            screenshot(display, os.path.join(shots, "13e-plugin-remove.png"))
+        removed = press(x11, display, mock, 862, 404,
                         lambda r: r["path"].endswith("/plugins/remove"), "plugin remove")
         assert json.loads(removed["body"])["id"] == "claude-code", removed["body"]
 
         # 12. Settings are edited as a draft and written by one save. Typing
         #     alone must not reach the gateway, and the document that is written
         #     keeps every secret reference exactly as it was read.
-        navigate(x11, display, mock, 377, "/__literouter/config")
+        settings_mark = len(mock.requests)
+        settings_before = frame_value(display)
+        navigate(x11, display, mock, 492, "/__literouter/config")
+        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+                      after=settings_mark, what="settings status read")
+        wait_frame_change(display, settings_before)
+        settle(display)
+        x11.mouse_wheel(750, 450, 26)
+        settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "14-settings.png"))
 
@@ -858,7 +1003,7 @@ def main():
         # proves the write path end to end: the document that reaches the
         # gateway keeps the secrets it was read with and only the flag moved.
         switch_index = len(mock.requests)
-        x11.click(243, 316)          # the "reload on config change" switch
+        x11.click(486, 640)          # the "reload on config change" switch
         toggled = mock.wait_for(lambda r: r["method"] == "PUT", what="settings save",
                                 after=switch_index)
         document = json.loads(toggled["body"])["config"]
@@ -869,6 +1014,12 @@ def main():
         assert document["providers"][1]["api_key"] == "${BACKUP_KEY}", \
             "an env reference survives a settings save"
         assert document["routes"] == mapped["routes"], "saving settings keeps the routes"
+        mock.wait_for(lambda r: r["method"] == "GET"
+                      and r["path"] == "/__literouter/status",
+                      after=switch_index, what="settings save refresh")
+        settle(display)
+        x11.mouse_wheel(750, 450, 26)
+        settle(display)
         if shots:
             screenshot(display, os.path.join(shots, "15-settings-saved.png"))
 
@@ -877,14 +1028,14 @@ def main():
         # that land are not the point — the badge and the absent write are.
         writes_before_draft = len(writes())
         draft_before = frame_mean(display)
-        x11.click(500, 205)          # the port field
+        x11.click(600, 530)          # the port field
         time.sleep(0.4)
         x11.type("9")
         time.sleep(0.8)
         assert frame_mean(display) != draft_before, "typing a setting must mark it unsaved"
         if shots:
             screenshot(display, os.path.join(shots, "16-settings-draft.png"))
-        x11.click(814, 621)          # 放弃 / discard
+        x11.click(798, 696)          # 放弃 / discard
         settle(display)
         time.sleep(0.4)
         assert len(writes()) == writes_before_draft, \
@@ -892,18 +1043,58 @@ def main():
 
         # Scrolling the settings page must also render cleanly without GTK fallback.
         settings_scroll_base = frame_value(display)
-        x11.mouse_wheel(500, 450, 20)
+        x11.mouse_wheel(750, 450, 26, down=False)
         wait_frame_change(display, settings_scroll_base)
         settle(display)
-        assert_no_fallback_paint(display, "settings scrolled down")
-        x11.mouse_wheel(500, 450, 26, down=False)
+        assert_no_fallback_paint(display, "settings scrolled up")
+        x11.mouse_wheel(750, 450, 26)
         settle(display)
 
         # 13. The window is still alive: closing it is the operator's decision,
         #    and nothing here restarts or stops a gateway.
         assert window.poll() is None, f"window exited: {window.returncode}"
 
-        # 14. A gateway that stops answering is reported, not silently blank.
+        # Both runtime themes must reach every page, not just the sidebar.
+        for theme in ("light", "dark"):
+            if theme == "dark":
+                light_mean = frame_value(display)
+                x11.click(38, 702)
+                wait_frame_change(display, light_mean)
+                settle(display)
+                assert frame_value(display) < light_mean * 0.7, "dark theme did not repaint"
+            for name, y, endpoint in (
+                ("overview", 214, "/__literouter/status"),
+                ("providers", 270, "/__literouter/config"),
+                ("routes", 325, "/__literouter/config"),
+                ("logs", 381, "/__literouter/logs"),
+                ("plugins", 437, "/__literouter/plugins"),
+                ("settings", 492, "/__literouter/config"),
+            ):
+                mark = len(mock.requests)
+                x11.click(60, y)
+                mock.wait_for(lambda r: r["path"].startswith(endpoint),
+                              after=mark, what=f"{theme} {name}")
+                time.sleep(2)
+                settle(display)
+                assert_no_fallback_paint(display, f"{theme} {name}")
+                if shots:
+                    screenshot(display, os.path.join(shots, f"theme-{theme}-{name}.png"))
+            before_dialog = frame_value(display)
+            x11.click(770, 39)
+            wait_frame_change(display, before_dialog)
+            settle(display)
+            assert_no_fallback_paint(display, f"{theme} config dialog")
+            if shots:
+                screenshot(display, os.path.join(shots, f"theme-{theme}-dialog.png"))
+            before_close = frame_value(display)
+            x11.click(574, 608)              # Explicit Cancel; Escape does not close this dialog
+            wait_frame_change(display, before_close)
+            settle(display)
+
+        # 14. A gateway that stops answering is reported, not silently blank —
+        # and the sidebar card says so too. A card reading "Online" beside a
+        # page reading "Gateway unavailable" is the one thing that makes this
+        # card worse than no card, so the badge is asserted on its own pixels.
         server.shutdown()
         time.sleep(0.5)
         before_error = frame_mean(display)
@@ -915,6 +1106,14 @@ def main():
         while time.time() < deadline and frame_mean(display) == before_error:
             time.sleep(0.3)
         assert frame_mean(display) != before_error, "a dead gateway must change the page"
+        # The badge repaints on the same read that produced the error page, but
+        # the screenshot above can still catch the frame before it lands.
+        deadline = time.time() + 20.0
+        while time.time() < deadline and badge_color(display) not in BADGE_ERROR:
+            time.sleep(0.4)
+        assert badge_color(display) in BADGE_ERROR, (
+            f"an unreachable gateway must turn the sidebar badge red, "
+            f"saw {badge_color(display)}")
         assert window.poll() is None, "an unreachable gateway must not close the window"
         if shots:
             screenshot(display, os.path.join(shots, "17-gateway-down.png"))
