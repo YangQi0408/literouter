@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <format>
+#include <random>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -45,8 +46,8 @@ inline constexpr std::array pages{
     Label{"Overview", "概览"}, Label{"Providers", "中转站"}, Label{"Routes", "路由"},
     Label{"Logs", "日志"},     Label{"Plugins", "插件"},     Label{"Settings", "设置"}};
 
-// Resolved once: a window that switched language mid-run would need a
-// re-composition hook this console has no other reason to carry.
+// Resolved from the environment at startup, then owned by the window so the
+// sidebar can switch language without a restart.
 inline bool chinese() {
     for (const char *var : {"LITEROUTER_LANG", "LC_ALL", "LC_MESSAGES", "LANG"}) {
         const char *value = std::getenv(var);
@@ -57,16 +58,25 @@ inline bool chinese() {
     return false;
 }
 
-// The language is a parameter so a test can read both columns from one
-// process: `chinese()` resolves once, which is right for a window but would make
-// the other column unreachable in a single run.
+// The language is a parameter so a test can read both columns from one process.
 inline const char *tr(Label label, bool use_chinese) {
     return use_chinese ? label.zh : label.en;
 }
 
+// The window's current language. A reference rather than a value so the toggle
+// writes it in place; the UI reads it through the same `tr()` every call site
+// already uses.
+inline bool &languageFlag() {
+    static bool zh = chinese();
+    return zh;
+}
+
+inline void setLanguage(bool use_chinese) {
+    languageFlag() = use_chinese;
+}
+
 inline const char *tr(Label label) {
-    static const bool zh = chinese();
-    return tr(label, zh);
+    return tr(label, languageFlag());
 }
 
 // ── command line ────────────────────────────────────────────────────────────
@@ -239,11 +249,24 @@ struct RelayStat {
     std::uint64_t successes = 0;
     std::uint64_t failures = 0;
     std::uint64_t aborted = 0;
+    std::uint64_t retries_in = 0;
     std::uint64_t bytes_out = 0;
+    std::uint64_t bytes_in = 0;
     std::uint64_t tokens_prompt = 0;
     std::uint64_t tokens_completion = 0;
     double latency_ms_avg = 0.0;
+    double latency_ms_p95 = 0.0;
     double cost_usd = 0.0;
+};
+
+// One row of the `/v1/models` answer. `targets` is the chain the gateway would
+// walk for that name, already formatted by the server, so the panel does not
+// have to re-derive it from the config document.
+struct AvailableModel {
+    std::string id;
+    std::vector<std::string> targets;
+    bool enabled = true;
+    std::string policy;
 };
 
 // Everything the overview draws. Kept as one struct rather than folded into
@@ -266,7 +289,12 @@ struct Overview {
     int traffic_bucket_sec = 3600;
     bool cache_enabled = false;
     std::uint64_t cache_hits = 0;
+    std::uint64_t cache_misses = 0;
     std::uint64_t cache_entries = 0;
+    // What `/v1/models` advertises. `/status` does not send it, so it is empty
+    // unless the caller merged that second answer in.
+    std::vector<std::string> available_models;
+    std::vector<AvailableModel> models_available;
     std::vector<TrafficBucket> hourly;
     std::vector<ModelStat> models;
     std::vector<RelayStat> relays;
@@ -276,6 +304,14 @@ struct Overview {
 struct Header {
     std::string name;
     std::string value;
+};
+
+// One per-model price override. A relay with a single price leaves the list
+// empty and uses `price_in` / `price_out`.
+struct ModelPrice {
+    std::string model;
+    double price_in = 0.0;
+    double price_out = 0.0;
 };
 
 // One relay, as the window shows and edits it. Only the fields the editor can
@@ -308,11 +344,29 @@ struct Provider {
     double price_in = 0.0;
     double price_out = 0.0;
     bool supports_stream = true;
+    std::string embeddings_path;
+    // `openai_responses` relays can be asked to drop the encrypted reasoning
+    // state before the answer is returned.
+    bool strip_responses_state = false;
+    // Where each withheld secret came from: "env" is still a reference the
+    // server resolves, "literal" means it was blanked and is stored in the file.
+    std::string aws_access_key_source;
+    std::string aws_secret_key_source;
+    std::string aws_session_token_source;
+    // The gateway sends a per-header map here; this scalar is filled only when a
+    // document carries a scalar, and stays empty for the map.
+    std::string headers_source;
+    std::vector<ModelPrice> model_prices;
 };
 
+// A target is exactly one of: a relay (`provider`), a relay group (`group`), or
+// another route (`route`). `policy` overrides the scheduling for this hop.
 struct RouteTarget {
     std::string provider;
     std::string model;
+    std::string group;
+    std::string route;
+    std::string policy;
 };
 
 struct Route {
@@ -320,6 +374,8 @@ struct Route {
     std::string policy;
     std::vector<RouteTarget> targets;
     bool enabled = false;
+    // Parsed only, so a save round-trips it: the editor has no field for it.
+    std::string note;
 };
 
 struct LogLine {
@@ -343,6 +399,26 @@ struct LogLine {
     std::uint64_t prompt_tokens = 0;
     std::uint64_t completion_tokens = 0;
     double cost_usd = 0.0;
+    // The ring's own ordering, and what the incremental fetch pages by.
+    std::uint64_t seq = 0;
+    std::string ingress_protocol;
+    std::string upstream_protocol;
+    std::string client_ip;
+    std::string user_agent;
+    bool stream = false;
+    // `bytes_in` is what was sent upstream, `bytes_out` the response size.
+    std::uint64_t bytes_in = 0;
+    std::uint64_t bytes_out = 0;
+    int attempt = 0;
+    int attempts_total = 0;
+    // Where the latency went: queueing, first byte, then the stream.
+    double wait_ms = 0.0;
+    double ttfb_ms = 0.0;
+    double stream_ms = 0.0;
+    std::string error;
+    std::string request_body;
+    std::string response_body;
+    std::string datetime;
 };
 
 // One button a plugin declares under `ui.actions`. `key` is what
@@ -379,6 +455,22 @@ struct ProviderPreset {
     bool supports_stream = false;
 };
 
+// One control a plugin declares under `ui.fields`. `kind` is one of
+// `boolean`, `text`, `number`, `string-map` or `string-list`, and decides which
+// control the options dialog draws.
+struct PluginField {
+    std::string key;
+    std::string kind;
+    std::string label;
+    std::string hint;
+    std::string value;
+};
+
+struct LoginEndpoint {
+    std::string name;
+    std::string url;
+};
+
 struct Plugin {
     std::string id;
     std::string login_status;
@@ -399,6 +491,11 @@ struct Plugin {
     // document: the shape is the plugin's business, and a fixed form would have
     // to be rebuilt every time a plugin added a key.
     std::string options = "{}";
+    // `ui.fields`, already localized. Empty means the plugin declares no form
+    // and the dialog edits its options as JSON.
+    std::vector<PluginField> fields;
+    // The OAuth endpoints a login walks through, named by the plugin.
+    std::vector<LoginEndpoint> login_endpoints;
 };
 
 // A server setting the window can edit. `kind` decides which control draws it:
@@ -431,6 +528,14 @@ struct MarketEntry {
 // One page's parsed state. `valid` is false when the body was not the shape the
 // page expects: a wrong response is a different problem from an empty one, and
 // the window says which rather than drawing a blank table.
+// One entry of the gateway's `validation.issues`. `path` is a config path such
+// as `providers[2].base_url`, which is what makes the message locatable.
+struct ValidationIssue {
+    std::string level; // "error" | "warning" | "info"
+    std::string path;
+    std::string message;
+};
+
 struct PageData {
     int status = 0;
     bool valid = false;
@@ -455,7 +560,45 @@ struct PageData {
     // `api_key` in a PUT means "keep the stored one", and only
     // `api_key_clear: true` empties it.
     std::string config_json;
+    // `validation.issues`: what the gateway would refuse, shown before a save.
+    std::vector<ValidationIssue> issues;
+    // The config file cannot be written on this deployment, so Save is refused
+    // before it is sent.
+    bool config_read_only = false;
 };
+
+// Which of the three states the sidebar's gateway card reports. It answers
+// "is this thing running and does it accept me" before any page is read, so it
+// is derived from the same reply the page body renders: a card that said
+// "Online" beside "Gateway unavailable" misinformed the operator exactly in the
+// two situations they opened the window to diagnose.
+enum class GatewayState { Online, Offline, AuthRequired };
+
+inline GatewayState gatewayState(const PageData &page) {
+    if (!page.error.empty()) {
+        return GatewayState::Offline;
+    }
+    if (page.status == 401 || page.status == 403) {
+        return GatewayState::AuthRequired;
+    }
+    // 0 is the not-yet-read snapshot the window opens with.
+    if (page.status == 0 || page.status == 200) {
+        return GatewayState::Online;
+    }
+    return GatewayState::Offline;
+}
+
+inline Label gatewayLabel(GatewayState state) {
+    switch (state) {
+        case GatewayState::Offline:
+            return {"Offline", "离线"};
+        case GatewayState::AuthRequired:
+            return {"Auth required", "需要密钥"};
+        case GatewayState::Online:
+            break;
+    }
+    return {"Online", "在线"};
+}
 
 inline std::string_view pagePath(std::size_t page) {
     constexpr std::array paths{"/status", "/config", "/config", "/logs?since=0&limit=80",
@@ -463,7 +606,112 @@ inline std::string_view pagePath(std::size_t page) {
     return page > paths.size() ? std::string_view{} : std::string_view{paths[page]};
 }
 
+// A log read that starts after the newest entry this window already holds. The
+// gateway numbers its ring, so `since` is a cursor rather than a timestamp: a
+// poll asks for what arrived, not for a time window that would re-send rows.
+inline std::string logsPath(std::uint64_t since, std::size_t limit = 80) {
+    return std::format("/logs?since={}&limit={}", since, limit);
+}
+
 // ── small readers ───────────────────────────────────────────────────────────
+
+// Case-folded copy for the search boxes. Shared by the page filters, so it sits
+// above them rather than inside one of the two `detail` blocks.
+inline std::string lower(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+// What the market search and kind filter show. Market entries have no localized
+// description on the wire here, so the human-facing names are paired in both
+// languages and the id stays filterable in either.
+inline Label marketKindLabel(std::string_view kind) {
+    if (kind == "middleware") return {"Middleware", "中间件"};
+    if (kind == "provider") return {"Provider", "中转提供方"};
+    return {"All types", "全部类型"};
+}
+
+// Short descriptions for the market entries the project ships. Unknown ids get
+// no invented copy: the id, kind, version and source are still shown.
+inline Label marketDescription(std::string_view id) {
+    if (id == "model-map") return {"Rewrites model names before a request reaches a relay.",
+                                  "请求到达中转站前重写模型名。"};
+    if (id == "system-prompt") return {"Adds a system prompt to requests that do not carry one.",
+                                      "为没有系统提示词的请求补上系统提示词。"};
+    if (id == "word-guard") return {"Blocks or replaces configured words in prompts.",
+                                   "拦截或替换提示词中配置的词语。"};
+    if (id == "think-tags") return {"Normalizes reasoning tags between protocols.",
+                                   "在不同协议间规范思考标签。"};
+    if (id == "param-override") return {"Overrides request parameters with configured values.",
+                                        "用配置值覆盖请求参数。"};
+    if (id == "example-provider") return {"A minimal provider plugin example.", "最小中转提供方插件示例。"};
+    if (id == "codex-subscription") return {"Signs Codex subscription requests in with a local browser flow.",
+                                           "用本地浏览器流程登录 Codex 订阅请求。"};
+    return {};
+}
+
+// The gateway accepts lowercase letters, digits, underscores and hyphens.
+// Checking before upload turns a rejected install into a field error instead of
+// a failed request.
+inline bool validPluginId(std::string_view id) {
+    if (id.empty()) {
+        return false;
+    }
+    for (const char c : id) {
+        const bool letter = c >= 'a' && c <= 'z';
+        const bool digit = c >= '0' && c <= '9';
+        if (!letter && !digit && c != '_' && c != '-') {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool marketMatches(const MarketEntry &entry, std::string_view query,
+                          std::string_view kind) {
+    if (kind == "middleware" || kind == "provider") {
+        const std::string actual = lower(entry.kind);
+        // Provider plugins declare either `provider` or `example-provider`.
+        if (kind == "provider" ? actual.find("provider") == std::string::npos
+                                : actual.find("provider") != std::string::npos) {
+            return false;
+        }
+    }
+    if (query.empty()) {
+        return true;
+    }
+    const std::string needle = lower(query);
+    for (const std::string *field : {&entry.id, &entry.kind, &entry.source, &entry.url}) {
+        if (lower(*field).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A config document the deployment cannot write (a read-only bind mount, a
+// container layer). Both the root and the server object are checked because the
+// gateway has reported it in each place across versions.
+inline bool isConfigReadOnly(const Json &root) {
+    for (const auto *object : {&root}) {
+        const auto flag = object->find("read_only");
+        if (flag != object->end() && flag->is_boolean()) {
+            return flag->get<bool>();
+        }
+    }
+    const auto server = root.find("server");
+    if (server != root.end() && server->is_object()) {
+        const auto flag = server->find("read_only");
+        if (flag != server->end() && flag->is_boolean()) {
+            return flag->get<bool>();
+        }
+    }
+    return false;
+}
 
 namespace detail {
 
@@ -494,6 +742,56 @@ inline bool flag(const Json &object, const char *key, bool fallback) {
     const auto it = object.find(key);
     return it == object.end() || !it->is_boolean() ? fallback : it->get<bool>();
 }
+
+// `/v1/models` answers an OpenAI-shaped list where each entry may carry a
+// `literouter` block naming the chain the gateway would walk. Read here so the
+// overview panel and the page loader agree on what a model row is.
+inline std::vector<AvailableModel> readModels(const Json &root) {
+    std::vector<AvailableModel> out;
+    const auto items = root.find("data");
+    if (items == root.end() || !items->is_array()) {
+        return out;
+    }
+    for (const auto &item : *items) {
+        if (!item.is_object()) {
+            continue;
+        }
+        AvailableModel row;
+        row.id = text(item, "id");
+        if (row.id.empty()) {
+            continue;
+        }
+        if (const auto meta = item.find("literouter");
+            meta != item.end() && meta->is_object()) {
+            row.enabled = flag(*meta, "enabled", true);
+            row.policy = text(*meta, "policy");
+            if (const auto hops = meta->find("targets");
+                hops != meta->end() && hops->is_array()) {
+                for (const auto &hop : *hops) {
+                    if (hop.is_string()) {
+                        row.targets.push_back(hop.get<std::string>());
+                    }
+                }
+            }
+        }
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+
+// A non-200 answer advertises nothing rather than pretending the gateway has no
+// models.
+inline std::vector<AvailableModel> parseModels(int status, std::string_view body) {
+    if (status != 200) {
+        return {};
+    }
+    const Json root = Json::parse(body, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        return {};
+    }
+    return readModels(root);
+}
+
 
 inline int integer(const Json &object, const char *key, int fallback) {
     const auto it = object.find(key);
@@ -528,7 +826,7 @@ inline std::string localized(const Json &label) {
     if (!label.is_object()) {
         return {};
     }
-    std::string value = text(label, chinese() ? "zh" : "en");
+    std::string value = text(label, languageFlag() ? "zh" : "en");
     if (value.empty()) {
         value = text(label, "en");
     }
@@ -565,6 +863,11 @@ inline Provider readProvider(const Json &entry) {
         provider.protocol = "openai";
     }
     provider.chat_path = text(entry, "chat_path");
+    provider.embeddings_path = text(entry, "embeddings_path");
+    provider.strip_responses_state = flag(entry, "strip_responses_state", false);
+    provider.aws_access_key_source = text(entry, "aws_access_key_source");
+    provider.aws_secret_key_source = text(entry, "aws_secret_key_source");
+    provider.aws_session_token_source = text(entry, "aws_session_token_source");
     provider.api_version = text(entry, "api_version");
     provider.region = text(entry, "region");
     provider.project = text(entry, "project");
@@ -598,6 +901,34 @@ inline Provider readProvider(const Json &entry) {
             }
         }
     }
+    // The gateway reports the source per header; the editor wants one verdict,
+    // and "a secret is stored literally" is the part that changes what it does.
+    if (const auto sources = entry.find("headers_source");
+        sources != entry.end() && sources->is_object()) {
+        provider.headers_source = "env";
+        for (auto it = sources->begin(); it != sources->end(); ++it) {
+            if (it.value().is_string() && it.value().get<std::string>() == "literal") {
+                provider.headers_source = "literal";
+                break;
+            }
+        }
+    } else {
+        provider.headers_source = text(entry, "headers_source");
+    }
+    if (const auto prices = entry.find("model_prices"); prices != entry.end() && prices->is_object()) {
+        for (auto it = prices->begin(); it != prices->end(); ++it) {
+            if (!it.value().is_object()) {
+                continue;
+            }
+            ModelPrice price;
+            price.model = it.key();
+            price.price_in = number(it.value(), "price_in_per_million", 0.0);
+            price.price_out = number(it.value(), "price_out_per_million", 0.0);
+            provider.model_prices.push_back(std::move(price));
+        }
+        // Sorted so the editor's rows do not jump around between refreshes.
+        std::ranges::sort(provider.model_prices, {}, &ModelPrice::model);
+    }
     return provider;
 }
 
@@ -611,6 +942,41 @@ inline std::vector<Provider> readProviders(const Json &doc) {
         if (entry.is_object()) {
             out.push_back(readProvider(entry));
         }
+    }
+    return out;
+}
+
+inline std::vector<Route> readRoutes(const Json &doc) {
+    std::vector<Route> out;
+    const auto routes = doc.find("routes");
+    if (routes == doc.end() || !routes->is_array()) {
+        return out;
+    }
+    for (const auto &entry : *routes) {
+        if (!entry.is_object()) {
+            continue;
+        }
+        Route route;
+        route.model = text(entry, "model");
+        route.policy = text(entry, "policy");
+        route.note = text(entry, "note");
+        route.enabled = flag(entry, "enabled", true);
+        const auto targets = entry.find("targets");
+        if (targets != entry.end() && targets->is_array()) {
+            for (const auto &target : *targets) {
+                if (!target.is_object()) {
+                    continue;
+                }
+                RouteTarget parsed;
+                parsed.provider = text(target, "provider");
+                parsed.model = text(target, "model");
+                parsed.group = text(target, "group");
+                parsed.route = text(target, "route");
+                parsed.policy = text(target, "policy");
+                route.targets.push_back(std::move(parsed));
+            }
+        }
+        out.push_back(std::move(route));
     }
     return out;
 }
@@ -637,6 +1003,7 @@ inline Overview readOverview(const Json &root) {
     out.traffic_bucket_sec = integer(root, "traffic_bucket_sec", 3600);
     out.cache_enabled = flag(root, "cache_enabled", false);
     out.cache_hits = count(root, "cache_hits");
+    out.cache_misses = count(root, "cache_misses");
     out.cache_entries = count(root, "cache_entries");
 
     if (const auto items = root.find("hourly"); items != root.end() && items->is_array()) {
@@ -692,10 +1059,13 @@ inline Overview readOverview(const Json &root) {
             stat.successes = count(item, "successes");
             stat.failures = count(item, "failures");
             stat.aborted = count(item, "aborted");
+            stat.retries_in = count(item, "retries_in");
             stat.bytes_out = count(item, "bytes_out");
+            stat.bytes_in = count(item, "bytes_in");
             stat.tokens_prompt = count(item, "tokens_prompt");
             stat.tokens_completion = count(item, "tokens_completion");
             stat.latency_ms_avg = number(item, "latency_ms_avg", 0.0);
+            stat.latency_ms_p95 = number(item, "latency_ms_p95", 0.0);
             stat.cost_usd = number(item, "cost_usd", 0.0);
             out.relays.push_back(std::move(stat));
         }
@@ -832,6 +1202,67 @@ inline Setting readAdminKey(const Json &server) {
 
 } // namespace detail
 
+// The `@group` chips the providers page offers, without the `@` the UI adds.
+inline std::vector<std::string> allGroupNames(const std::vector<Provider> &providers) {
+    std::vector<std::string> out;
+    for (const auto &provider : providers) {
+        for (const auto &group : provider.groups) {
+            if (!group.empty() && std::ranges::find(out, group) == out.end()) {
+                out.push_back(group);
+            }
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+// The providers page's search box and two chips. `query` is a substring of any
+// field an operator would type; an empty query matches, so the unfiltered page
+// needs no special case.
+inline bool filterProviders(const Provider &provider, std::string_view query,
+                            std::string_view status, std::string_view group) {
+    if (status == "enabled" && !provider.enabled) {
+        return false;
+    }
+    if (status == "disabled" && provider.enabled) {
+        return false;
+    }
+    if (!group.empty() && std::ranges::find(provider.groups, group) == provider.groups.end()) {
+        return false;
+    }
+    const std::string needle = lower(query);
+    if (needle.empty()) {
+        return true;
+    }
+    if (lower(provider.id).find(needle) != std::string::npos ||
+        lower(provider.name).find(needle) != std::string::npos ||
+        lower(provider.base_url).find(needle) != std::string::npos ||
+        lower(provider.protocol).find(needle) != std::string::npos) {
+        return true;
+    }
+    for (const auto &list : {&provider.groups, &provider.models}) {
+        for (const auto &item : *list) {
+            if (lower(item).find(needle) != std::string::npos) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// What a probe discovered merged into what the relay already lists. The current
+// order is kept so a save does not reorder a hand-written list.
+inline std::vector<std::string> mergeDiscoveredModels(const std::vector<std::string> &current,
+                                                     const std::vector<std::string> &discovered) {
+    std::vector<std::string> out = current;
+    for (const auto &model : discovered) {
+        if (!model.empty() && std::ranges::find(out, model) == out.end()) {
+            out.push_back(model);
+        }
+    }
+    return out;
+}
+
 // ── page parsing ────────────────────────────────────────────────────────────
 
 inline PageData parsePage(std::size_t page, int status, std::string_view body) {
@@ -859,6 +1290,35 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
         metric({"Failures", "失败数"}, detail::text(root, "total_failure"));
         metric({"Average latency (ms)", "平均延迟（毫秒）"}, detail::text(root, "latency_ms_avg"));
         out.overview = detail::readOverview(root);
+        // `/status` carries no model list; a caller that merged `/v1/models`
+        // in gets it read here so one page object holds both.
+        if (const auto models = root.find("models"); models != root.end() && models->is_array()) {
+            for (const auto &model : *models) {
+                const std::string id =
+                    model.is_string() ? model.get<std::string>() : detail::text(model, "id");
+                if (id.empty()) {
+                    continue;
+                }
+                out.overview.available_models.push_back(id);
+                AvailableModel row;
+                row.id = id;
+                row.enabled = true;
+                const auto meta = model.is_object() ? model.find("literouter") : model.end();
+                if (meta != model.end() && meta->is_object()) {
+                    row.enabled = detail::flag(*meta, "enabled", true);
+                    row.policy = detail::text(*meta, "policy");
+                    if (const auto hops = meta->find("targets");
+                        hops != meta->end() && hops->is_array()) {
+                        for (const auto &hop : *hops) {
+                            if (hop.is_string()) {
+                                row.targets.push_back(hop.get<std::string>());
+                            }
+                        }
+                    }
+                }
+                out.overview.models_available.push_back(std::move(row));
+            }
+        }
         out.valid = true;
         return out;
     }
@@ -895,6 +1355,25 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
             line.cost_usd = entry.contains("cost_usd") && entry["cost_usd"].is_number()
                                 ? entry["cost_usd"].get<double>()
                                 : 0.0;
+            line.seq = detail::count(entry, "seq");
+            line.ingress_protocol = detail::text(entry, "ingress_protocol");
+            line.upstream_protocol = detail::text(entry, "upstream_protocol");
+            line.client_ip = detail::text(entry, "client_ip");
+            line.user_agent = detail::text(entry, "user_agent");
+            line.stream = detail::flag(entry, "stream", false);
+            line.bytes_in = detail::count(entry, "request_bytes");
+            line.bytes_out = detail::count(entry, "bytes");
+            line.attempt = detail::integer(entry, "attempt", 0);
+            line.attempts_total = detail::integer(entry, "attempts_total", 0);
+            line.wait_ms = detail::number(entry, "wait_ms", 0.0);
+            line.ttfb_ms = detail::number(entry, "ttfb_ms", 0.0);
+            line.stream_ms = detail::number(entry, "stream_ms", 0.0);
+            // The gateway writes a refusal into `message`; `error` is only
+            // present when the relay itself returned one.
+            line.error = detail::text(entry, "error");
+            line.request_body = detail::text(entry, "request_body");
+            line.response_body = detail::text(entry, "response_body");
+            line.datetime = detail::text(entry, "datetime");
             out.logs.push_back(std::move(line));
         }
         // Newest first, without asking the gateway for a second page.
@@ -922,9 +1401,67 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
                 options != entry.end() && options->is_object()) {
                 plugin.options = options->dump(2);
             }
+            // Either `{authorize, token, upstream}` or a list of strings/objects.
+            if (const auto endpoints = entry.find("login_endpoints"); endpoints != entry.end()) {
+                if (endpoints->is_array()) {
+                    for (const auto &endpoint : *endpoints) {
+                        if (endpoint.is_string()) {
+                            const std::string value = endpoint.get<std::string>();
+                            if (!value.empty()) {
+                                plugin.login_endpoints.push_back({value, value});
+                            }
+                        } else if (endpoint.is_object()) {
+                            LoginEndpoint item;
+                            item.name = detail::text(endpoint, "name");
+                            item.url = detail::text(endpoint, "url");
+                            if (item.name.empty()) {
+                                item.name = item.url;
+                            }
+                            if (!item.url.empty()) {
+                                plugin.login_endpoints.push_back(std::move(item));
+                            }
+                        }
+                    }
+                } else if (endpoints->is_object()) {
+                    for (auto it = endpoints->begin(); it != endpoints->end(); ++it) {
+                        if (it.value().is_string() && !it.value().get<std::string>().empty()) {
+                            plugin.login_endpoints.push_back(
+                                {it.key(), it.value().get<std::string>()});
+                        }
+                    }
+                }
+            }
             if (const auto ui = entry.find("ui"); ui != entry.end() && ui->is_object()) {
                 plugin.title = detail::localized(detail::child(*ui, "title"));
                 plugin.page = detail::flag(*ui, "page", false);
+                if (const auto fields = ui->find("fields");
+                    fields != ui->end() && fields->is_array()) {
+                    for (const auto &item : *fields) {
+                        if (!item.is_object()) {
+                            continue;
+                        }
+                        PluginField field;
+                        field.key = detail::text(item, "key");
+                        if (field.key.empty()) {
+                            continue;
+                        }
+                        // The plugin spells the control `type`; the docs show
+                        // both, so either key is accepted.
+                        field.kind = detail::text(item, "kind");
+                        if (field.kind.empty()) {
+                            field.kind = detail::text(item, "type");
+                        }
+                        if (field.kind.empty()) {
+                            field.kind = "text";
+                        }
+                        field.label = detail::localized(detail::child(item, "label"));
+                        if (field.label.empty()) {
+                            field.label = field.key;
+                        }
+                        field.hint = detail::localized(detail::child(item, "hint"));
+                        plugin.fields.push_back(std::move(field));
+                    }
+                }
                 if (const auto actions = ui->find("actions");
                     actions != ui->end() && actions->is_array()) {
                     for (const auto &item : *actions) {
@@ -1031,6 +1568,22 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
     }
 
     if (page == 5) {
+        // The validation banner and the read-only warning are drawn above the
+        // form, so they are read before the server block is checked.
+        if (const auto validation = root.find("validation");
+            validation != root.end() && validation->is_object()) {
+            if (const auto issues = validation->find("issues");
+                issues != validation->end() && issues->is_array()) {
+                for (const auto &item : *issues) {
+                    if (!item.is_object()) {
+                        continue;
+                    }
+                    out.issues.push_back({detail::text(item, "level"), detail::text(item, "path"),
+                                          detail::text(item, "message")});
+                }
+            }
+        }
+        out.config_read_only = isConfigReadOnly(root);
         const auto server = doc->find("server");
         if (server == doc->end() || !server->is_object()) {
             return out;
@@ -1060,27 +1613,7 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
         // mapping preview needs both halves, and a second GET for the same
         // document would only open a window where the two disagree.
         out.providers = detail::readProviders(*doc);
-        const auto routes = doc->find("routes");
-        if (routes == doc->end() || !routes->is_array()) {
-            return out;
-        }
-        for (const auto &entry : *routes) {
-            if (!entry.is_object()) {
-                continue;
-            }
-            Route route;
-            route.model = detail::text(entry, "model");
-            route.policy = detail::text(entry, "policy");
-            route.enabled = detail::flag(entry, "enabled", true);
-            if (const auto targets = entry.find("targets"); targets != entry.end() && targets->is_array()) {
-                for (const auto &target : *targets) {
-                    if (target.is_object()) {
-                        route.targets.push_back({detail::text(target, "provider"), detail::text(target, "model")});
-                    }
-                }
-            }
-            out.routes.push_back(std::move(route));
-        }
+        out.routes = detail::readRoutes(*doc);
         out.valid = true;
         return out;
     }
@@ -1133,13 +1666,17 @@ inline constexpr std::array outcomes{Label{"All", "全部"}, Label{"Cache hits",
                                      Label{"Errors", "错误"}};
 inline constexpr std::array outcomeIds{"all", "cache", "failover", "errors"};
 
-inline std::string lower(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
-    for (const char c : text) {
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-    return out;
+// The filter selects the console offers, as ids rather than labels: the id is
+// what `filterLogs` compares against.
+inline const std::vector<std::string> &levelIds() {
+    static const std::vector<std::string> ids{"all", "info", "warn", "error"};
+    return ids;
+}
+
+inline const std::vector<std::string> &kindIds() {
+    static const std::vector<std::string> ids{"all",    "chat",       "responses", "anthropic",
+                                              "gemini", "embeddings", "other"};
+    return ids;
 }
 
 // Every field the search box looks at, in the order the web console lists them.
@@ -1167,7 +1704,14 @@ inline std::vector<LogLine> filterLogs(const std::vector<LogLine> &logs, std::st
             continue;
         }
         if (kind != "all" && line.kind != kind) {
-            continue;
+            // `other` is the catch-all chip: it takes every kind the list above
+            // does not name, so a kind this build has never heard of is still
+            // reachable by a filter.
+            const bool unlisted =
+                kind == "other" && std::ranges::find(kindIds(), line.kind) == kindIds().end();
+            if (!unlisted) {
+                continue;
+            }
         }
         if (outcome == "cache" && line.cache_status != "hit") {
             continue;
@@ -1196,6 +1740,60 @@ struct LogTotals {
     std::size_t failed = 0;
 };
 
+// The filter selects the console offers, as ids rather than labels: the id is
+// what `filterLogs` compares against.
+inline std::uint64_t lastLogSeq(const std::vector<LogLine> &logs) {
+    std::uint64_t last = 0;
+    for (const auto &line : logs) {
+        last = std::max(last, line.seq);
+    }
+    return last;
+}
+
+// Merges a poll into the ring the page already shows. The gateway's ring is
+// ordered by `seq`, so an id already present is the same row rather than a new
+// one; `capacity` bounds what the window keeps. A page whose seqs are all lower
+// than what is held means the server restarted and started numbering again, so
+// the incoming page replaces the view instead of being appended behind it.
+inline std::vector<LogLine> appendLogs(std::vector<LogLine> existing,
+                                       const std::vector<LogLine> &incoming,
+                                       std::size_t capacity) {
+    if (incoming.empty()) {
+        return existing;
+    }
+    // Clear view can empty the ring while a poll is in flight: do not read
+    // `front()` until there is a row to read.
+    const bool restart = !existing.empty() && [&] {
+        std::uint64_t lowest = existing.front().seq;
+        for (const auto &line : existing) {
+            lowest = std::min(lowest, line.seq);
+        }
+        return std::ranges::all_of(incoming, [&](const LogLine &line) {
+            return line.seq < lowest;
+        });
+    }();
+    if (restart) {
+        existing = incoming;
+    } else {
+        for (const auto &line : incoming) {
+            const bool known = std::ranges::any_of(
+                existing, [&line](const LogLine &held) { return held.seq == line.seq; });
+            if (!known) {
+                existing.push_back(line);
+            }
+        }
+    }
+    // Newest first, the same order `parsePage` returns, so a polled page and a
+    // freshly loaded one cannot disagree about which row is on top.
+    std::ranges::stable_sort(existing, [](const LogLine &left, const LogLine &right) {
+        return left.seq > right.seq;
+    });
+    if (capacity > 0 && existing.size() > capacity) {
+        existing.erase(existing.begin() + static_cast<std::ptrdiff_t>(capacity), existing.end());
+    }
+    return existing;
+}
+
 inline LogTotals logTotals(const std::vector<LogLine> &logs) {
     LogTotals out;
     out.requests = logs.size();
@@ -1215,6 +1813,58 @@ inline LogTotals logTotals(const std::vector<LogLine> &logs) {
 }
 
 // ── plugin market ───────────────────────────────────────────────────────────
+
+// The strategy names installed plugins offer (`plugin_strategies`). They are
+// accepted by `server.routing_policy` and by a route's `policy`.
+inline std::vector<std::string> pluginStrategies(const Json &configRoot) {
+    std::vector<std::string> out;
+    const auto it =
+        configRoot.is_object() ? configRoot.find("plugin_strategies") : configRoot.end();
+    if (it == configRoot.end() || !it->is_array()) {
+        return out;
+    }
+    for (const auto &item : *it) {
+        if (item.is_string() && !item.get<std::string>().empty()) {
+            out.push_back(item.get<std::string>());
+        }
+    }
+    return out;
+}
+
+// The protocol names plugins contribute (`plugin:js-<id>`). A relay may be
+// saved with one, so the protocol picker has to offer them.
+inline std::vector<std::string> pluginProtocols(const Json &configRoot) {
+    std::vector<std::string> out;
+    const auto it =
+        configRoot.is_object() ? configRoot.find("plugin_protocols") : configRoot.end();
+    if (it == configRoot.end() || !it->is_array()) {
+        return out;
+    }
+    for (const auto &item : *it) {
+        if (item.is_string() && !item.get<std::string>().empty()) {
+            out.push_back(item.get<std::string>());
+        }
+    }
+    return out;
+}
+
+// The market's two kinds, plus `all`. `provider` entries can be added as a
+// relay; `middleware` entries only as a plugin.
+inline bool filterMarket(const MarketEntry &entry, std::string_view query, std::string_view kind) {
+    if (kind != "all" && entry.kind != kind) {
+        return false;
+    }
+    const std::string needle = lower(query);
+    if (needle.empty()) {
+        return true;
+    }
+    for (const std::string *field : {&entry.id, &entry.kind, &entry.version, &entry.source, &entry.url}) {
+        if (lower(*field).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
 
 // `GET /plugins/market` answers `{entries:[{id,kind,version,source,url}]}`. An
 // entry the gateway already has is marked rather than removed: a market that
@@ -1466,7 +2116,8 @@ inline std::string setSetting(std::string_view json, std::string_view key, std::
         return out.dump(2);
     }
     if (field.is_boolean() || key == "reload_on_change" || key == "pass_through_unknown" ||
-        key == "skip_open_circuits" || key == "log_bodies" || key == "persist_telemetry") {
+        key == "skip_open_circuits" || key == "log_bodies" || key == "persist_telemetry" ||
+        key == "api_key_clear") {
         field = value == "true";
         return out.dump(2);
     }
@@ -1474,6 +2125,84 @@ inline std::string setSetting(std::string_view json, std::string_view key, std::
     // only an explicit request sends `api_key_clear`.
     field = std::string{value};
     return out.dump(2);
+}
+
+enum class SettingsSection : std::size_t {
+    Connection,
+    Routing,
+    Cache,
+    Compaction,
+    Telemetry,
+    Configuration,
+};
+
+inline SettingsSection settingsSectionOfKey(std::string_view key) {
+    if (key == "api_key" || key == "api_key_clear" || key == "host" || key == "port" ||
+        key == "tls_cert_file" || key == "tls_key_file" || key == "reload_on_change") {
+        return SettingsSection::Connection;
+    }
+    if (key == "routing_policy" || key == "max_attempts" || key == "request_deadline_sec" ||
+        key == "session_affinity_sec" || key == "pass_through_unknown" ||
+        key == "circuit_failure_threshold" || key == "circuit_cooldown_sec" ||
+        key == "skip_open_circuits") {
+        return SettingsSection::Routing;
+    }
+    if (key == "response_cache_ttl_sec" || key == "response_cache_max_entries") {
+        return SettingsSection::Cache;
+    }
+    if (key == "compact_after_turns" || key == "compaction_model" ||
+        key == "compaction_keep_recent" || key == "compaction_timeout_sec") {
+        return SettingsSection::Compaction;
+    }
+    if (key == "log_capacity" || key == "log_bodies" || key == "log_body_limit" ||
+        key == "persist_telemetry" || key == "traffic_bucket_sec" ||
+        key == "traffic_bucket_count" || key == "otlp_endpoint") {
+        return SettingsSection::Telemetry;
+    }
+    return SettingsSection::Configuration;
+}
+
+inline Label settingsSectionLabel(SettingsSection section) {
+    switch (section) {
+        case SettingsSection::Connection:
+            return {"Connection & Access", "连接与访问"};
+        case SettingsSection::Routing:
+            return {"Routing & Resilience", "路由与容错"};
+        case SettingsSection::Cache:
+            return {"Response Cache", "响应缓存"};
+        case SettingsSection::Compaction:
+            return {"Compaction", "上下文压缩"};
+        case SettingsSection::Telemetry:
+            return {"Logs & Telemetry", "日志与遥测"};
+        case SettingsSection::Configuration:
+        default:
+            return {"Configuration File", "配置文件"};
+    }
+}
+
+// The validation banner is a jump list: a path naming `server.port` opens the
+// Connection section, while a problem under `providers` opens the JSON file.
+inline SettingsSection settingsSectionForIssue(std::string_view path) {
+    if (path.starts_with("providers") || path.starts_with("routes") ||
+        path.starts_with("plugin")) {
+        return SettingsSection::Configuration;
+    }
+    const std::size_t dot = path.find('.');
+    if (dot == std::string_view::npos) {
+        return SettingsSection::Configuration;
+    }
+    return settingsSectionOfKey(path.substr(dot + 1));
+}
+
+inline std::string generateAdminKey() {
+    std::random_device device;
+    std::mt19937_64 generator((std::uint64_t{device()} << 32) ^ device());
+    std::uniform_int_distribution<int> digit(0, 9);
+    std::string out{"lr_"};
+    for (int i = 0; i < 32; ++i) {
+        out.push_back(static_cast<char>('0' + digit(generator)));
+    }
+    return out;
 }
 
 // The key is cleared only on request, and the request is a separate flag rather
@@ -1500,6 +2229,37 @@ inline std::string clearAdminKey(std::string_view json, std::string &error) {   
 
 inline std::string probeRequest(std::string_view id) {
     return Json{{"provider", id}}.dump();
+}
+
+// The model ids a probe discovered, in the order the relay listed them. The
+// discovery panel merges these into the draft; nothing here writes.
+inline std::vector<std::string> probeModels(std::string_view body) {
+    std::vector<std::string> out;
+    const Json root = Json::parse(body, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        return out;
+    }
+    const auto models = root.find("models");
+    if (models == root.end() || !models->is_array()) {
+        return out;
+    }
+    for (const auto &model : *models) {
+        if (model.is_string() && !model.get<std::string>().empty()) {
+            out.push_back(model.get<std::string>());
+        }
+    }
+    return out;
+}
+
+// A probe can also test a draft that is not in the config yet: `/probe` accepts
+// the whole provider object in place of an id, so an unsaved relay can be
+// checked before it is added. An entry that already wraps itself is passed
+// through untouched.
+inline std::string inlineProbeRequest(const Json &providerEntry) {
+    if (providerEntry.is_object() && providerEntry.contains("provider")) {
+        return providerEntry.dump();
+    }
+    return Json{{"provider", providerEntry}}.dump();
 }
 
 inline std::string formatProbe(int status, std::string_view body) {
@@ -1549,6 +2309,16 @@ struct ProviderDraft {
     std::string models;
     std::string groups;
     std::string headers;
+    // `model, price_in, price_out` per line. A text area is the only repeating
+    // control this toolkit offers, so the per-model price table is edited as
+    // text and parsed on save.
+    std::string model_prices;
+    std::string embeddings_path;
+    std::string aws_access_key;
+    std::string aws_secret_key;
+    std::string aws_session_token;
+    bool clear_aws = false;
+    bool strip_responses_state = false;
     std::string timeout_sec = "120";
     std::string connect_timeout_sec = "15";
     std::string max_concurrent = "0";
@@ -1615,6 +2385,87 @@ inline bool amount(std::string_view text, double &out) {
     }
     const auto [end, failure] = std::from_chars(text.data(), text.data() + text.size(), out);
     return failure == std::errc{} && end == text.data() + text.size() && out >= 0.0;
+}
+
+// The per-model price table as rows, and back again. A row is
+// `model, in, out`; a half-typed row is kept as written rather than dropped,
+// because the editor commits on every keystroke and losing one would look like
+// a rejected edit. `parseModelPrices` is what refuses an incomplete row on save.
+inline std::vector<std::array<std::string, 3>> modelPriceRows(std::string_view text) {
+    std::vector<std::array<std::string, 3>> out;
+    for (const auto &line : lines(text)) {
+        std::array<std::string, 3> row{};
+        std::size_t slot = 0;
+        for (const auto part : std::views::split(line, ',')) {
+            if (slot >= row.size()) {
+                break;
+            }
+            std::string item{part.begin(), part.end()};
+            const auto first = item.find_first_not_of(" \t");
+            const auto last = item.find_last_not_of(" \t");
+            row[slot++] = first == std::string::npos
+                              ? std::string{}
+                              : item.substr(first, last - first + 1);
+        }
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+
+// A row with no model is dropped: an empty row is what "+ Add model price"
+// creates, and it must not turn into a config entry named "".
+inline std::string joinModelPriceRows(const std::vector<std::array<std::string, 3>> &rows) {
+    std::string out;
+    for (const auto &row : rows) {
+        if (row[0].empty()) {
+            continue;
+        }
+        if (!out.empty()) {
+            out.push_back('\n');
+        }
+        out += std::format("{}, {}, {}", row[0], row[1].empty() ? "0" : row[1],
+                           row[2].empty() ? "0" : row[2]);
+    }
+    return out;
+}
+
+// `model, price_in, price_out` per line into the `model_prices` object. A line
+// with the wrong number of parts is an error rather than a skipped row: a
+// silently ignored price is a bill nobody expected.
+inline bool parseModelPrices(std::string_view text, Json &out, std::string &error) {
+    out = Json::object();
+    for (const auto &line : lines(text)) {
+        std::vector<std::string> parts;
+        for (const auto part : std::views::split(line, ',')) {
+            std::string item{part.begin(), part.end()};
+            const auto first = item.find_first_not_of(" \t");
+            const auto last = item.find_last_not_of(" \t");
+            parts.push_back(first == std::string::npos ? std::string{}
+                                                      : item.substr(first, last - first + 1));
+        }
+        if (parts.size() != 3 || parts[0].empty()) {
+            error = std::format("{} · {}",
+                                tr({"Expected `model, price in, price out`",
+                                    "应写成 `模型, 输入价, 输出价`"}),
+                                line);
+            return false;
+        }
+        double price_in = 0.0;
+        double price_out = 0.0;
+        if (!amount(parts[1], price_in) || !amount(parts[2], price_out)) {
+            error = std::format("{} · {}", tr({"Not a price", "不是价格"}), line);
+            return false;
+        }
+        Json entry = Json::object();
+        if (price_in > 0.0) {
+            entry["price_in_per_million"] = price_in;
+        }
+        if (price_out > 0.0) {
+            entry["price_out_per_million"] = price_out;
+        }
+        out[parts[0]] = std::move(entry);
+    }
+    return true;
 }
 
 // Writes the fields an editor owns onto one provider entry. Fields absent from
@@ -1714,11 +2565,42 @@ inline bool applyProviderEdit(Json &entry, const ProviderDraft &edit, bool creat
         }
     };
     assign("chat_path", edit.chat_path);
+    assign("embeddings_path", edit.embeddings_path);
     assign("api_version", edit.api_version);
     assign("region", edit.region);
     assign("project", edit.project);
     assign("credentials_file", edit.credentials_file);
     assign("note", edit.note);
+    if (edit.strip_responses_state) {
+        entry["strip_responses_state"] = true;
+    } else {
+        entry.erase("strip_responses_state");
+    }
+    Json prices = Json::object();
+    if (!parseModelPrices(edit.model_prices, prices, error)) {
+        return false;
+    }
+    if (prices.empty()) {
+        entry.erase("model_prices");
+    } else {
+        entry["model_prices"] = std::move(prices);
+    }
+    // The AWS triple is write-only like `api_key`: empty keeps the stored value,
+    // and `clear_aws` is the explicit way to drop all three at once.
+    for (const auto *field : {"aws_access_key", "aws_secret_key", "aws_session_token"}) {
+        if (edit.clear_aws) {
+            entry[std::string{field} + "_clear"] = true;
+        }
+    }
+    if (!edit.aws_access_key.empty()) {
+        entry["aws_access_key"] = edit.aws_access_key;
+    }
+    if (!edit.aws_secret_key.empty()) {
+        entry["aws_secret_key"] = edit.aws_secret_key;
+    }
+    if (!edit.aws_session_token.empty()) {
+        entry["aws_session_token"] = edit.aws_session_token;
+    }
     // The key is write-only. Empty keeps what the server has stored (matched by
     // id), and only an explicit request clears it.
     if (edit.clear_key) {
@@ -1731,6 +2613,24 @@ inline bool applyProviderEdit(Json &entry, const ProviderDraft &edit, bool creat
 }
 
 } // namespace detail
+
+// `models` and `groups` are edited as one id per line, so the text control's
+// value and the stored array need a pair of converters. Trimming and dropping
+// blank lines is what makes a trailing newline harmless.
+inline std::vector<std::string> parseStringList(std::string_view text) {
+    return detail::lines(text);
+}
+
+inline std::string joinStringList(const std::vector<std::string> &items) {
+    std::string out;
+    for (const auto &item : items) {
+        if (!out.empty()) {
+            out.push_back('\n');
+        }
+        out += item;
+    }
+    return out;
+}
 
 // Replaces one provider's editable fields in the redacted document. The `id`
 // stays as it was: it is the key the server matches a stored secret against, so
@@ -1878,6 +2778,78 @@ inline std::string removeProvider(std::string_view json, std::string_view id, st
         *routes = std::move(kept);
     }
     return out.dump(2);
+}
+
+// One relay's raw entry, for the editor that wants the untouched object rather
+// than the parsed struct. Empty when the index is past the end.
+inline Json providerEntryAt(std::string_view json, std::size_t index) {
+    const Json root = Json::parse(json, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        return Json::object();
+    }
+    const Json &target = root.contains("config") && root["config"].is_object() ? root["config"] : root;
+    const auto providers = target.find("providers");
+    if (providers == target.end() || !providers->is_array() || index >= providers->size()) {
+        return Json::object();
+    }
+    return (*providers)[index];
+}
+
+// The protocols the dropdown offers: the built-in eight, then whatever the
+// installed plugins declare. A plugin protocol is `plugin:<id>`, which is what
+// the server stores, so the choice is used verbatim.
+inline std::vector<std::string> providerProtocolChoices(const Json &configRoot) {
+    std::vector<std::string> out{"openai",    "anthropic", "gemini", "openai_responses",
+                                 "azure",     "vertex",    "bedrock", "ollama"};
+    for (const auto &protocol : pluginProtocols(configRoot)) {
+        if (std::ranges::find(out, protocol) == out.end()) {
+            out.push_back(protocol);
+        }
+    }
+    return out;
+}
+
+// A free id derived from `base`, for the duplicate action. Two relays sharing an
+// id make every route that names it ambiguous, so the copy is renamed on the
+// way in rather than refused after a save.
+inline std::string uniqueProviderId(const std::vector<Provider> &providers, std::string_view base) {
+    const auto taken = [&providers](const std::string &id) {
+        return std::ranges::any_of(providers, [&id](const Provider &p) { return p.id == id; });
+    };
+    for (int suffix = 2;; ++suffix) {
+        const std::string candidate = std::format("{}-{}", base, suffix);
+        if (!taken(candidate)) {
+            return candidate;
+        }
+    }
+}
+
+// One relay's `enabled` flag, flipped in place. The card's switch saves at once,
+// so this writes the smallest possible change: every other field of every other
+// relay is re-sent exactly as the gateway sent it.
+inline std::string setProviderEnabled(std::string_view json, std::string_view id, bool enabled,
+                                     std::string &error) {
+    error.clear();
+    const Json root = Json::parse(json, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        error = tr({"Not a config document", "不是配置文档"});
+        return std::string{json};
+    }
+    Json out = root;
+    Json &target = out.contains("config") ? out["config"] : out;
+    auto providers = target.find("providers");
+    if (providers == target.end() || !providers->is_array()) {
+        error = tr({"No relays to change", "没有可修改的中转站"});
+        return std::string{json};
+    }
+    for (auto &entry : *providers) {
+        if (detail::text(entry, "id") == id) {
+            entry["enabled"] = enabled;
+            return out.dump(2);
+        }
+    }
+    error = tr({"No such provider", "没有这个中转站"});
+    return std::string{json};
 }
 
 // The body of `PUT /config`. The document this console holds is the whole
@@ -2258,6 +3230,23 @@ inline MappingPreview buildMappingPreview(const std::vector<Provider> &providers
     return preview;
 }
 
+// The mapping dialog's search box. A proposal matches when its own route name
+// or any of its targets mentions the query: "which relay carries claude" is
+// asked with the relay's name as often as with the model's.
+inline bool mappingMatches(const MappingProposal &proposal, std::string_view query) {
+    if (query.empty()) {
+        return true;
+    }
+    const std::string needle = lower(query);
+    if (lower(proposal.model).find(needle) != std::string::npos) {
+        return true;
+    }
+    return std::ranges::any_of(proposal.targets, [&](const MappingTarget &target) {
+        return lower(target.provider).find(needle) != std::string::npos ||
+               lower(target.model).find(needle) != std::string::npos;
+    });
+}
+
 inline std::vector<Route> mappingRoutes(const std::vector<MappingProposal> &proposals) {
     std::vector<Route> routes;
     for (const auto &proposal : proposals) {
@@ -2356,6 +3345,8 @@ inline ProviderDraft draftOf(const Provider &provider) {
     draft.weight = std::to_string(provider.weight);
     draft.protocol = provider.protocol;
     draft.chat_path = provider.chat_path;
+    draft.embeddings_path = provider.embeddings_path;
+    draft.strip_responses_state = provider.strip_responses_state;
     draft.api_version = provider.api_version;
     draft.region = provider.region;
     draft.project = provider.project;
@@ -2377,7 +3368,24 @@ inline ProviderDraft draftOf(const Provider &provider) {
     for (const auto &header : provider.headers) {
         draft.headers += (draft.headers.empty() ? "" : "\n") + header.name + ": " + header.value;
     }
+    for (const auto &price : provider.model_prices) {
+        draft.model_prices += (draft.model_prices.empty() ? "" : "\n") +
+                              std::format("{}, {:.6g}, {:.6g}", price.model, price.price_in,
+                                          price.price_out);
+    }
     return draft;
+}
+
+// The provider object a draft describes, for probing a relay that has not been
+// saved. It goes through the same writer the save path uses, so a probe cannot
+// test a field a save would not send.
+inline Json providerEntryFromDraft(const ProviderDraft &draft, bool creating, const Json &existing,
+                                   std::string &error) {
+    Json entry = existing.is_object() ? existing : Json::object();
+    if (!detail::applyProviderEdit(entry, draft, creating, error)) {
+        return Json{};
+    }
+    return entry;
 }
 
 // ── route editing ───────────────────────────────────────────────────────────
@@ -2387,53 +3395,80 @@ inline ProviderDraft draftOf(const Provider &provider) {
 // route with no targets is rejected by the server, so it can never be saved in
 // a half-built state.
 
+// Whether adding `targets` to the route named `model` would make the chain loop
+// back on itself. A forward target names another route, and the server follows
+// those, so a cycle is not a cosmetic problem: it is a request that never
+// leaves the gateway. `routes` is the config as it stands, `model` the route
+// being written, so a target that forwards to itself is caught too.
+inline bool createsRouteCycle(const std::vector<Route> &routes, std::string_view model,
+                              const std::vector<RouteTarget> &targets) {
+    // A malformed config could describe a cycle longer than the route list; the
+    // budget keeps the walk finite whatever it is handed.
+    const std::size_t budget = routes.size() + targets.size() + 8;
+    std::vector<std::string> visited;
+    std::vector<std::string> pending;
+    for (const auto &target : targets) {
+        if (!target.route.empty()) {
+            pending.push_back(target.route);
+        }
+    }
+    while (!pending.empty()) {
+        if (visited.size() >= budget) {
+            return true;
+        }
+        const std::string current = std::move(pending.back());
+        pending.pop_back();
+        if (current == model) {
+            return true;
+        }
+        if (std::ranges::find(visited, current) != visited.end()) {
+            continue;
+        }
+        visited.push_back(current);
+        for (const auto &route : routes) {
+            if (route.model != current) {
+                continue;
+            }
+            for (const auto &target : route.targets) {
+                if (!target.route.empty()) {
+                    pending.push_back(target.route);
+                }
+            }
+        }
+    }
+    return false;
+}
+
 struct RouteDraft {
     std::string model;
     std::string policy;
     bool enabled = true;
-    // One target per line: `provider` or `provider · upstream-model`. The
-    // separator is a middle dot so a model id containing a slash still parses.
-    std::string targets;
+    // The chain, in the order it is tried. Structured rather than a text blob:
+    // the previous editor asked the operator to type `relay · model` with a
+    // Unicode middle dot, which is a character no keyboard has.
+    std::vector<RouteTarget> targets;
 };
 
 namespace detail {
-
-inline std::vector<RouteTarget> parseTargets(std::string_view text, std::string &error) {
-    std::vector<RouteTarget> out;
-    for (const auto &line : lines(text)) {
-        RouteTarget target;
-        const auto dot = line.find("\xc2\xb7"); // U+00B7 middle dot
-        if (dot == std::string::npos) {
-            target.provider = line;
-        } else {
-            target.provider = line.substr(0, dot);
-            target.model = line.substr(dot + 2);
-            const auto first = target.model.find_first_not_of(" \t");
-            const auto last = target.model.find_last_not_of(" \t");
-            target.model = first == std::string::npos ? std::string{}
-                                                      : target.model.substr(first, last - first + 1);
-        }
-        const auto pfirst = target.provider.find_first_not_of(" \t");
-        const auto plast = target.provider.find_last_not_of(" \t");
-        target.provider = pfirst == std::string::npos
-                              ? std::string{}
-                              : target.provider.substr(pfirst, plast - pfirst + 1);
-        if (target.provider.empty()) {
-            error = tr({"A target needs a relay id", "目标需要中转站 id"});
-            return {};
-        }
-        out.push_back(std::move(target));
-    }
-    return out;
-}
 
 inline Json targetsJson(const std::vector<RouteTarget> &targets) {
     Json array = Json::array();
     for (const auto &target : targets) {
         Json one = Json::object();
-        one["provider"] = target.provider;
+        if (!target.provider.empty()) {
+            one["provider"] = target.provider;
+        }
+        if (!target.group.empty()) {
+            one["group"] = target.group;
+        }
+        if (!target.route.empty()) {
+            one["route"] = target.route;
+        }
         if (!target.model.empty()) {
             one["model"] = target.model;
+        }
+        if (!target.policy.empty()) {
+            one["policy"] = target.policy;
         }
         array.push_back(std::move(one));
     }
@@ -2441,39 +3476,60 @@ inline Json targetsJson(const std::vector<RouteTarget> &targets) {
 }
 
 // Rejects what the server would reject anyway, before the write, so the
-// operator reads one message instead of a 422 with a path in it.
-inline bool applyRouteDraft(Json &entry, const RouteDraft &draft, const Json &providers,
+// operator reads one message instead of a 422 with a path in it. `config` is
+// the inner config object, because a group hop and a forward hop are only
+// checkable against the relays and routes it declares.
+inline bool applyRouteDraft(Json &entry, const RouteDraft &draft, const Json &config,
                             std::string &error) {
     if (draft.model.empty()) {
         error = tr({"A route needs a model name", "路由需要一个模型名"});
         return false;
     }
-    std::vector<RouteTarget> targets = parseTargets(draft.targets, error);
-    if (!error.empty()) {
-        return false;
-    }
-    if (targets.empty()) {
+    if (draft.targets.empty()) {
         error = tr({"A route needs at least one target", "路由至少需要一个目标"});
         return false;
     }
-    for (const auto &target : targets) {
-        bool known = false;
-        if (providers.is_array()) {
-            for (const auto &provider : providers) {
-                if (text(provider, "id") == target.provider) {
-                    known = true;
-                    break;
-                }
-            }
+    const std::vector<Provider> providers = readProviders(config);
+    const std::vector<Route> routes = readRoutes(config);
+    for (const auto &target : draft.targets) {
+        const int kinds = (!target.provider.empty() ? 1 : 0) + (!target.group.empty() ? 1 : 0) +
+                          (!target.route.empty() ? 1 : 0);
+        if (kinds != 1) {
+            error = tr({"Each target names exactly one relay, group, or route",
+                        "每个目标只能指定中转站、分组或路由其中之一"});
+            return false;
         }
-        if (!known) {
-            error = std::format("{} · {}", tr({"No such relay", "没有这个中转站"}), target.provider);
+        if (!target.provider.empty() &&
+            std::ranges::none_of(providers, [&](const Provider &provider) {
+                return provider.id == target.provider;
+            })) {
+            error = std::format("{} · {}", tr({"No such relay", "没有这个中转站"}),
+                                target.provider);
+            return false;
+        }
+        if (!target.group.empty() &&
+            std::ranges::none_of(providers, [&](const Provider &provider) {
+                return std::ranges::find(provider.groups, target.group) != provider.groups.end();
+            })) {
+            error = std::format("{} · {}", tr({"No relay is in that group", "没有中转站属于该分组"}),
+                                target.group);
+            return false;
+        }
+        if (!target.route.empty() &&
+            std::ranges::none_of(routes, [&](const Route &route) {
+                return route.model == target.route;
+            })) {
+            error = std::format("{} · {}", tr({"No such route", "没有这条路由"}), target.route);
             return false;
         }
     }
+    if (createsRouteCycle(routes, draft.model, draft.targets)) {
+        error = tr({"That chain loops back on itself", "目标链会绕回自身"});
+        return false;
+    }
     entry["model"] = draft.model;
     entry["enabled"] = draft.enabled;
-    entry["targets"] = targetsJson(targets);
+    entry["targets"] = targetsJson(draft.targets);
     if (draft.policy.empty()) {
         entry.erase("policy");
     } else {
@@ -2499,8 +3555,8 @@ inline std::string editRoute(std::string_view json, std::size_t index, const Rou
         error = tr({"No such route", "没有这条路由"});
         return std::string{json};
     }
-    const Json providers = target.contains("providers") ? target["providers"] : Json::array();
-    if (!detail::applyRouteDraft((*routes)[index], draft, providers, error)) {
+    const Json config = target;
+    if (!detail::applyRouteDraft((*routes)[index], draft, config, error)) {
         return std::string{json};
     }
     return out.dump(2);
@@ -2525,9 +3581,9 @@ inline std::string addRoute(std::string_view json, const RouteDraft &draft, std:
             return std::string{json};
         }
     }
-    const Json providers = target.contains("providers") ? target["providers"] : Json::array();
+    const Json config = target;
     Json entry = Json::object();
-    if (!detail::applyRouteDraft(entry, draft, providers, error)) {
+    if (!detail::applyRouteDraft(entry, draft, config, error)) {
         return std::string{json};
     }
     target["routes"].push_back(std::move(entry));
@@ -2564,16 +3620,227 @@ inline RouteDraft draftOf(const Route &route) {
     draft.model = route.model;
     draft.policy = route.policy;
     draft.enabled = route.enabled;
-    for (const auto &target : route.targets) {
-        if (!draft.targets.empty()) {
-            draft.targets += "\n";
+    draft.targets = route.targets;
+    return draft;
+}
+
+// What a target points at, in the form the editor stores it: one of the three
+// kinds plus a name. `kind` is `provider`, `group`, or `route`; an empty kind
+// means the row is still blank.
+inline std::string targetKind(const RouteTarget &target) {
+    if (!target.provider.empty()) {
+        return "provider";
+    }
+    if (!target.group.empty()) {
+        return "group";
+    }
+    if (!target.route.empty()) {
+        return "route";
+    }
+    return {};
+}
+
+inline std::string targetName(const RouteTarget &target) {
+    if (!target.provider.empty()) {
+        return target.provider;
+    }
+    if (!target.group.empty()) {
+        return target.group;
+    }
+    return target.route;
+}
+
+// Writes `name` into the field `kind` selects, clearing the other two. The
+// server refuses a target that names more than one, so the three fields are
+// never written independently.
+inline void setTargetName(RouteTarget &target, std::string_view kind, std::string name) {
+    target.provider.clear();
+    target.group.clear();
+    target.route.clear();
+    if (kind == "provider") {
+        target.provider = std::move(name);
+    } else if (kind == "group") {
+        target.group = std::move(name);
+    } else if (kind == "route") {
+        target.route = std::move(name);
+    }
+}
+
+// What is wrong with one hop, in the words the operator needs. Empty when the
+// hop will serve. The server reports the same problems as `validation.issues`
+// with a `routes[i].targets[j]` path; a route card is read without scrolling to
+// a banner, so the reason is attached to the hop it belongs to.
+inline std::string targetProblem(const RouteTarget &target, const std::vector<Provider> &providers,
+                                 const std::vector<Route> &routes) {
+    if (!target.provider.empty()) {
+        const auto found = std::ranges::find(providers, target.provider, &Provider::id);
+        if (found == providers.end()) {
+            return std::format("{}{}", tr({"no relay ", "没有中转站 "}), target.provider);
         }
-        draft.targets += target.provider;
-        if (!target.model.empty()) {
-            draft.targets += " \xc2\xb7 " + target.model;
+        if (!found->enabled) {
+            return std::format("{}{}{}", tr({"relay ", "中转站 "}), target.provider,
+                               tr({" is disabled, so this hop is skipped",
+                                   " 已停用，这一跳会被跳过"}));
+        }
+        return {};
+    }
+    if (!target.group.empty()) {
+        std::size_t members = 0;
+        std::size_t enabled = 0;
+        for (const auto &provider : providers) {
+            if (std::ranges::find(provider.groups, target.group) == provider.groups.end()) {
+                continue;
+            }
+            ++members;
+            enabled += provider.enabled ? 1 : 0;
+        }
+        if (members == 0) {
+            return std::format("{}@{}", tr({"no relay in ", "没有中转站属于 "}), target.group);
+        }
+        if (enabled == 0) {
+            return std::format("{}@{}{}", tr({"every relay in ", ""}), target.group,
+                               tr({" is disabled, so this hop is skipped",
+                                   " 都已停用，这一跳会被跳过"}));
+        }
+        return {};
+    }
+    if (!target.route.empty()) {
+        const auto found = std::ranges::find(routes, target.route, &Route::model);
+        if (found == routes.end()) {
+            return std::format("{}{}", tr({"no route ", "没有路由 "}), target.route);
+        }
+        if (!found->enabled) {
+            return std::format("{}{}{}", tr({"route ", "路由 "}), target.route,
+                               tr({" is disabled, so this hop is skipped",
+                                   " 已停用，这一跳会被跳过"}));
+        }
+        return {};
+    }
+    return tr({"this hop names nothing", "这一跳没有指定目标"});
+}
+
+// How many enabled relays a group hop actually offers, for the `N members`
+// caption. Zero for a hop that is not a group.
+inline std::size_t enabledGroupMembers(const RouteTarget &target,
+                                       const std::vector<Provider> &providers) {
+    if (target.group.empty()) {
+        return 0;
+    }
+    return static_cast<std::size_t>(std::ranges::count_if(providers, [&](const Provider &provider) {
+        return provider.enabled &&
+               std::ranges::find(provider.groups, target.group) != provider.groups.end();
+    }));
+}
+
+// The models a hop can actually answer with, for the quick-pick chips under the
+// upstream-model box: the relay's own list, or every model the enabled members
+// of a group advertise. A forward hop offers nothing because its models belong
+// to the route it names.
+inline std::vector<std::string> targetModels(const RouteTarget &target,
+                                             const std::vector<Provider> &providers) {
+    std::vector<std::string> out;
+    for (const auto &provider : providers) {
+        if (!target.provider.empty() && provider.id != target.provider) {
+            continue;
+        }
+        if (!target.group.empty() &&
+            std::ranges::find(provider.groups, target.group) == provider.groups.end()) {
+            continue;
+        }
+        if (target.provider.empty() && target.group.empty()) {
+            return out;
+        }
+        for (const auto &model : provider.models) {
+            if (!model.empty() && std::ranges::find(out, model) == out.end()) {
+                out.push_back(model);
+            }
         }
     }
-    return draft;
+    std::ranges::sort(out);
+    return out;
+}
+
+// ── routes: the chain, read and written ─────────────────────────────────────
+
+// The policies a route or a hop may override with: the server's four, then
+// whatever the installed plugins contribute. The empty string comes first and
+// means "inherit", which is what an absent `policy` key already says.
+inline std::vector<std::string> routePolicyChoices(const Json &configRoot) {
+    std::vector<std::string> out{"", "priority", "fastest", "cheapest", "round_robin"};
+    for (const auto &strategy : pluginStrategies(configRoot)) {
+        if (std::ranges::find(out, strategy) == out.end()) {
+            out.push_back(strategy);
+        }
+    }
+    return out;
+}
+
+// `server.routing_policy`, with the server's own default when the key is absent.
+inline std::string routingPolicyOf(const Json &configRoot) {
+    const Json &doc = configRoot.contains("config") && configRoot["config"].is_object()
+                          ? configRoot["config"]
+                          : configRoot;
+    const auto server = doc.find("server");
+    if (server == doc.end() || !server->is_object()) {
+        return std::string{"priority"};
+    }
+    const std::string policy = detail::text(*server, "routing_policy");
+    return policy.empty() ? std::string{"priority"} : policy;
+}
+
+// Flips one route's `enabled`. A separate write from `editRoute` because the
+// card's switch must not re-send the chain: a save that rewrote the targets
+// from a stale view would silently undo an edit made in another window.
+inline std::string setRouteEnabled(std::string_view json, std::string_view model, bool enabled,
+                                   std::string &error) {
+    error.clear();
+    const Json root = Json::parse(json, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        error = tr({"Not a config document", "不是配置文档"});
+        return std::string{json};
+    }
+    Json out = root;
+    Json &target = out.contains("config") ? out["config"] : out;
+    auto routes = target.find("routes");
+    if (routes == target.end() || !routes->is_array()) {
+        error = tr({"No routes to change", "没有可修改的路由"});
+        return std::string{json};
+    }
+    for (auto &entry : *routes) {
+        if (detail::text(entry, "model") == model) {
+            entry["enabled"] = enabled;
+            return out.dump(2);
+        }
+    }
+    error = tr({"No such route", "没有这条路由"});
+    return std::string{json};
+}
+
+// The routes page's search box and status chips. Matches a hop's name and its
+// upstream model too: an operator hunting for "the route that still points at
+// the retired relay" types the relay, not the route name.
+inline bool filterRoutes(const Route &route, std::string_view query, std::string_view status) {
+    if (status == "enabled" && !route.enabled) {
+        return false;
+    }
+    if (status == "disabled" && route.enabled) {
+        return false;
+    }
+    const std::string needle = lower(query);
+    if (needle.empty()) {
+        return true;
+    }
+    if (lower(route.model).find(needle) != std::string::npos ||
+        lower(route.policy).find(needle) != std::string::npos) {
+        return true;
+    }
+    for (const auto &target : route.targets) {
+        if (lower(targetName(target)).find(needle) != std::string::npos ||
+            lower(target.model).find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ── logs: export and clear ──────────────────────────────────────────────────
@@ -2708,6 +3975,186 @@ inline std::string pluginOptionsRequest(std::string_view id, std::string_view js
     return Json{{"id", id}, {"options", parsed}}.dump();
 }
 
+// A `string-map` value is edited as `key=value` lines and a `string-list` as one
+// value per line, because that is all a text area can carry. A line without `=`
+// in a map keeps its text as the key with an empty value rather than being
+// dropped, so a typo stays visible in the field.
+inline Json pluginFieldValue(const PluginField &field, std::string_view text) {
+    if (field.kind == "boolean") {
+        return text == "true";
+    }
+    if (field.kind == "number") {
+        double parsed = 0.0;
+        const auto [end, failure] =
+            std::from_chars(text.data(), text.data() + text.size(), parsed);
+        // A non-numeric entry stays a string here and is refused by
+        // `validatePluginOptions`, so the operator sees the value they typed.
+        return failure == std::errc{} && end == text.data() + text.size()
+                   ? Json{parsed}
+                   : Json{std::string{text}};
+    }
+    if (field.kind == "string-map") {
+        Json out = Json::object();
+        for (const auto &line : detail::lines(text)) {
+            const auto equals = line.find('=');
+            if (equals == std::string::npos) {
+                out[line] = std::string{};
+                continue;
+            }
+            out[detail::trim(std::string_view{line}.substr(0, equals))] =
+                detail::trim(std::string_view{line}.substr(equals + 1));
+        }
+        return out;
+    }
+    if (field.kind == "string-list") {
+        Json out = Json::array();
+        for (const auto &line : detail::lines(text)) {
+            out.push_back(line);
+        }
+        return out;
+    }
+    return std::string{text};
+}
+
+// A flat model-map options object is what the plugin stores until somebody
+// edits it with a structured form. Normalising it keeps one rule shape for the
+// form and the preview without rewriting the gateway's own options.
+inline std::string normalizeModelMapOptions(std::string_view options) {
+    const Json root = Json::parse(options, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        return "{}";
+    }
+    if (root.contains("mapping") && root["mapping"].is_object()) {
+        return root.dump(2);
+    }
+    Json mapping = Json::object();
+    Json out = Json::object();
+    for (auto it = root.begin(); it != root.end(); ++it) {
+        if (it.value().is_string()) {
+            mapping[it.key()] = it.value();
+        } else {
+            out[it.key()] = it.value();
+        }
+    }
+    out["mapping"] = std::move(mapping);
+    return out.dump(2);
+}
+
+// The plain-text values a declared form starts from. Maps are `key=value`
+// lines, lists one value per line, and model-map's flat rules are shown as a
+// nested `mapping` so the same form edits both shapes.
+inline std::vector<std::string> pluginFormValues(const std::vector<PluginField> &fields,
+                                                 std::string_view options) {
+    const Json root = Json::parse(options, nullptr, false);
+    std::vector<std::string> out;
+    out.reserve(fields.size());
+    for (const auto &field : fields) {
+        std::string value;
+        const auto it = root.is_object() ? root.find(field.key) : root.end();
+        if (it != root.end()) {
+            if (it->is_string()) value = it->get<std::string>();
+            else if (it->is_boolean()) value = it->get<bool>() ? "true" : "false";
+            else if (it->is_number()) value = it->dump();
+            else value = it->dump(2);
+        }
+        if (field.kind == "string-map") {
+            value.clear();
+            const Json *source = it != root.end() && it->is_object() ? &*it : nullptr;
+            if (source == nullptr && field.key == "mapping" && root.is_object()) {
+                for (auto entry = root.begin(); entry != root.end(); ++entry) {
+                    if (entry.key() == "keep_upstream_name" || !entry.value().is_string()) {
+                        continue;
+                    }
+                    if (!value.empty()) value += "\n";
+                    value += entry.key() + "=" + entry.value().get<std::string>();
+                }
+            } else if (source != nullptr) {
+                for (auto entry = source->begin(); entry != source->end(); ++entry) {
+                    if (!value.empty()) value += "\n";
+                    value += entry.key() + "=" +
+                             (entry.value().is_string() ? entry.value().get<std::string>()
+                                                        : entry.value().dump());
+                }
+            }
+        }
+        if (field.kind == "string-list" && it != root.end() && it->is_array()) {
+            value.clear();
+            for (const auto &item : *it) {
+                if (!value.empty()) value += "\n";
+                value += item.is_string() ? item.get<std::string>() : item.dump();
+            }
+        }
+        out.push_back(std::move(value));
+    }
+    return out;
+}
+
+inline std::vector<std::pair<std::string, std::string>> pluginMapRows(
+    std::string_view text) {
+    std::vector<std::pair<std::string, std::string>> rows;
+    for (const std::string &line : detail::lines(text)) {
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) {
+            rows.emplace_back(line, std::string{});
+        } else {
+            rows.emplace_back(detail::trim(std::string_view{line}.substr(0, equals)),
+                              detail::trim(std::string_view{line}.substr(equals + 1)));
+        }
+    }
+    return rows;
+}
+
+inline std::string joinPluginMapRows(
+    const std::vector<std::pair<std::string, std::string>> &rows) {
+    std::string out;
+    for (const auto &[key, value] : rows) {
+        if (!out.empty()) out += "\n";
+        out += key + "=" + value;
+    }
+    return out;
+}
+
+// The options object a form submits: every declared field from its form value,
+// then every key the form does not declare carried over from `previous`. Without
+// the carry-over, opening a plugin's form and saving would erase the settings the
+// plugin wrote itself.
+inline std::string buildPluginOptionsFromForm(const std::vector<PluginField> &fields,
+                                              const Json &previous) {
+    Json out = previous.is_object() ? previous : Json::object();
+    for (const auto &field : fields) {
+        if (field.key.empty()) {
+            continue;
+        }
+        out[field.key] = pluginFieldValue(field, field.value);
+    }
+    return out.dump(2);
+}
+
+// Pretty-prints the options a form produced, refusing a `number` field whose text
+// was not a number. The gateway would accept the string and then behave
+// unpredictably, so the field is named here instead.
+inline std::string validatePluginOptions(const std::vector<PluginField> &fields,
+                                        const Json &options, std::string &error) {
+    error.clear();
+    if (!options.is_object()) {
+        error = tr({"Options must be a JSON object", "选项必须是 JSON 对象"});
+        return {};
+    }
+    for (const auto &field : fields) {
+        if (field.kind != "number") {
+            continue;
+        }
+        const auto it = options.find(field.key);
+        if (it == options.end() || !it->is_string()) {
+            continue;
+        }
+        error = std::format("{} · {}", tr({"Not a number", "不是数字"}),
+                            field.label.empty() ? field.key : field.label);
+        return {};
+    }
+    return options.dump(2);
+}
+
 // ── plugin login ────────────────────────────────────────────────────────────
 
 inline std::string loginStartRequest(std::string_view provider) {
@@ -2749,6 +4196,43 @@ inline LoginReply parseLoginReply(int status, std::string_view body) {
 }
 
 // ── formatting ──────────────────────────────────────────────────────────────
+
+// Token counts read as `1.2k` / `3.4M`. A trailing `.0` is dropped because a
+// round number is not more precise for being written as one.
+inline std::string humanTokens(std::uint64_t value) {
+    const auto scaled = [](double amount, std::string_view suffix) {
+        std::string text = std::format("{:.1f}", amount);
+        if (text.ends_with(".0")) {
+            text.erase(text.size() - 2);
+        }
+        return text + std::string{suffix};
+    };
+    if (value < 1000) {
+        return std::to_string(value);
+    }
+    if (value < 1000000) {
+        return scaled(static_cast<double>(value) / 1000.0, "k");
+    }
+    if (value < 1000000000) {
+        return scaled(static_cast<double>(value) / 1000000.0, "M");
+    }
+    return scaled(static_cast<double>(value) / 1000000000.0, "G");
+}
+
+// The exact count with thousands separators, for the dialog behind a rounded
+// tile. Copyable as-is, which `humanTokens` deliberately is not.
+inline std::string exactTokenString(std::uint64_t value) {
+    const std::string digits = std::to_string(value);
+    std::string out;
+    out.reserve(digits.size() + digits.size() / 3);
+    for (std::size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && (digits.size() - i) % 3 == 0) {
+            out.push_back(',');
+        }
+        out.push_back(digits[i]);
+    }
+    return out;
+}
 
 inline std::string humanCount(std::uint64_t value) {
     if (value < 1000) {
@@ -2849,6 +4333,33 @@ inline std::string trendOffsetLabel(std::size_t position, std::size_t total, int
         return tr({"now", "现在"});
     }
     return std::format("-{}", humanUptime(static_cast<double>(back)));
+}
+
+// A wall-clock label for one bucket. The chart itself only needs offsets, but
+// the bucket detail names the moment a spike happened.
+inline std::string clockLabel(double unix_seconds) {
+    if (unix_seconds <= 0.0) {
+        return "—";
+    }
+    const std::time_t when = static_cast<std::time_t>(unix_seconds);
+    std::tm parts{};
+#if defined(_WIN32)
+    localtime_s(&parts, &when);
+#else
+    localtime_r(&when, &parts);
+#endif
+    return std::format("{:02}:{:02}", parts.tm_hour, parts.tm_min);
+}
+
+// The one-line answer for a selected interval: when it was, how much traffic it
+// carried, and what that cost. Kept pure so the chart's selection is testable
+// without a window.
+inline std::string bucketDetail(const TrafficBucket &bucket) {
+    return std::format("{} · {} {} · {} {} · {} {} · {} · {}", clockLabel(bucket.hour_unix),
+                       humanCount(bucket.requests), tr({"requests", "请求"}),
+                       humanCount(bucket.successes), tr({"ok", "成功"}),
+                       humanCount(bucket.failures), tr({"failed", "失败"}),
+                       humanBytes(bucket.bytes_out), usd(bucket.cost_usd));
 }
 
 // The relay health table's verdict for one row. A relay with a healthy breaker
