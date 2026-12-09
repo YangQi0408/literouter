@@ -206,7 +206,7 @@ def main():
         mock.wait_for(lambda r: r["path"] == path, what=what, after=mark)
         deadline = time.time() + 30.0
         while time.time() < deadline:
-            if abs(frame_value(display) - before) > 500.0:
+            if abs(frame_value(display) - before) > 20.0:
                 settle(display)
                 # The request lands before this software X11 path finishes the
                 # new page. A second settle after a short hold keeps the next
@@ -230,14 +230,14 @@ def main():
         settle(display)
 
         # 1. A provider preset seeds the normal editor and saves as a relay.
-        navigate(270, "/__literouter/config", "provider read")
+        navigate(249, "/__literouter/config", "provider read")
         shot("01-providers-preset.png")
-        open_dialog(382, 225, "plugin preset")
+        open_dialog(400, 202, "plugin preset")
         time.sleep(0.5)
         settle(display)
         shot("02-preset-dialog.png")
         mark = len(mock.requests)
-        x11.click(856, 623)
+        x11.click(860, 636)
         saved = mock.wait_for(lambda r: r["method"] == "PUT", what="preset save", after=mark)
         mock.wait_for(lambda r: r["method"] == "GET" and
                       r["path"] == "/__literouter/config",
@@ -255,12 +255,12 @@ def main():
 
         # 2. A plugin action is a real window button. The reply carries an
         # undeclared token; only the declared Models row may be drawn.
-        navigate(437, "/__literouter/plugins", "plugin read")
+        navigate(380, "/__literouter/plugins", "plugin read")
         mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
                       what="market read")
         settle(display)
         shot("04-plugin-actions.png")
-        action = press(x11, display, mock, 302, 428,
+        action = press(x11, display, mock, 312, 462,
                        lambda r: r["path"] == "/__literouter/plugins/action",
                        "plugin action")
         assert action["method"] == "POST", action["method"]
@@ -271,14 +271,17 @@ def main():
 
         # 3. A panel on Routes opens the same options dialog after a fresh
         # plugin read. The shortcut must not be a second, divergent UI.
-        navigate(325, "/__literouter/config", "route read")
+        navigate(294, "/__literouter/config", "route read")
         shot("06-route-panel.png")
         before = frame_value(display)
-        x11.click(884, 185)
+        x11.click(885, 288)
         panel_read = mock.wait_for(lambda r: r["method"] == "GET"
                                    and r["path"] == "/__literouter/plugins",
                                    what="panel plugin read")
-        wait_frame_change(display, before)
+        deadline = time.time() + 20.0
+        while time.time() < deadline and abs(frame_value(display) - before) < 200.0:
+            time.sleep(0.3)
+        assert abs(frame_value(display) - before) >= 200.0, "panel options dialog never painted"
         settle(display)
         assert panel_read["auth"] == f"Bearer {mock.key}", panel_read["auth"]
         shot("07-panel-options.png")
@@ -287,10 +290,11 @@ def main():
         # preview runs in the window while these options are still a draft;
         # it must not write anything to the gateway.
         writes_before = len([r for r in mock.requests if r["method"] != "GET"])
-        x11.click(470, 399)
+        preview_before = frame_value(display)
+        x11.click(420, 460)
         x11.type("gpt-4o")
-        x11.click(210, 428)
-        time.sleep(0.5)
+        x11.click(858, 460)
+        wait_frame_change(display, preview_before)
         settle(display)
         shot("08-model-map-preview.png")
         writes_after = len([r for r in mock.requests if r["method"] != "GET"])
