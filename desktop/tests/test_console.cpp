@@ -1803,5 +1803,48 @@ int main() {
         LR_CHECK_EQ(static_cast<int>(classifyMatrix2D(inf_val.data(), out)),
                     static_cast<int>(TransformKind::Fallback3D));
     }
+
+    LR_GROUP("GSettings schema fallback repairs non-empty XDG_DATA_DIRS missing compiled schemas");
+    {
+        namespace fs = std::filesystem;
+        const auto tmp_root = fs::temp_directory_path() / "literouter-test-schemas";
+        std::error_code ec;
+        fs::remove_all(tmp_root, ec);
+        const auto subos_share = tmp_root / "subos" / "share";
+        const auto host_share = tmp_root / "host" / "share";
+        fs::create_directories(subos_share, ec);
+        fs::create_directories(host_share / "glib-2.0" / "schemas", ec);
+        {
+            std::ofstream out(host_share / "glib-2.0" / "schemas" / "gschemas.compiled");
+            out << "stub";
+        }
+
+        const std::vector<std::string> fallbacks{
+            (tmp_root / "missing" / "share").string(),
+            host_share.string(),
+        };
+
+        // Empty / unset XDG_DATA_DIRS already lets GLib fall back on its own.
+        LR_CHECK(!resolveLinuxSchemaDataDirs(nullptr, nullptr, fallbacks).has_value());
+        LR_CHECK(!resolveLinuxSchemaDataDirs(nullptr, "", fallbacks).has_value());
+
+        // Caller-supplied GSETTINGS_SCHEMA_DIR takes precedence untouched.
+        LR_CHECK(!resolveLinuxSchemaDataDirs("/custom/schemas", subos_share.c_str(), fallbacks)
+                      .has_value());
+
+        // Subos share without compiled schemas appends the fallback host dir after subos.
+        const auto repaired =
+            resolveLinuxSchemaDataDirs(nullptr, subos_share.c_str(), fallbacks);
+        LR_CHECK(repaired.has_value());
+        if (repaired.has_value()) {
+            LR_CHECK_EQ(*repaired, subos_share.string() + ":" + host_share.string());
+        }
+
+        // Already containing a schema dir leaves XDG_DATA_DIRS untouched.
+        const std::string already = subos_share.string() + ":" + host_share.string();
+        LR_CHECK(!resolveLinuxSchemaDataDirs(nullptr, already.c_str(), fallbacks).has_value());
+
+        fs::remove_all(tmp_root, ec);
+    }
     return LR_SUMMARY("desktop console logic");
 }

@@ -23,11 +23,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <format>
+#include <optional>
 #include <random>
 #include <regex>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -4401,6 +4404,79 @@ inline std::string trendBar(std::uint64_t value, std::uint64_t peak, int width =
     std::string bar(static_cast<std::size_t>(filled), '#');
     bar.append(static_cast<std::size_t>(width - filled), '.');
     return bar;
+}
+
+// `mcpp run` / xlings subos prepends `${subosdir}/share` to `XDG_DATA_DIRS`.
+// When `XDG_DATA_DIRS` was unset beforehand, GLib sees a non-empty list
+// without `/usr/local/share:/usr/share`, stops using its built-in fallback,
+// finds zero compiled GSettings schemas, and aborts `RunApplication()`.
+// Preserve every caller-supplied entry and append existing standard data dirs
+// that provide `glib-2.0/schemas/gschemas.compiled`.
+inline std::optional<std::string> resolveLinuxSchemaDataDirs(
+    const char *current_schema_dir,
+    const char *current_data_dirs,
+    const std::vector<std::string> &fallback_data_dirs = {"/usr/local/share", "/usr/share"}) {
+#if defined(_WIN32)
+    (void)current_schema_dir;
+    (void)current_data_dirs;
+    (void)fallback_data_dirs;
+    return std::nullopt;
+#else
+    if (current_schema_dir != nullptr && *current_schema_dir != '\0') {
+        return std::nullopt;
+    }
+    if (current_data_dirs == nullptr || *current_data_dirs == '\0') {
+        return std::nullopt;
+    }
+
+    auto has_compiled_schema = [](const std::filesystem::path &data_dir) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(
+            data_dir / "glib-2.0" / "schemas" / "gschemas.compiled", ec);
+    };
+
+    std::vector<std::string> entries;
+    bool already_has_schemas = false;
+    std::string_view remaining(current_data_dirs);
+    while (!remaining.empty()) {
+        const std::size_t colon = remaining.find(':');
+        const std::string_view part = colon == std::string_view::npos
+                                          ? remaining
+                                          : remaining.substr(0, colon);
+        if (!part.empty()) {
+            entries.emplace_back(part);
+            if (has_compiled_schema(std::filesystem::path(part))) {
+                already_has_schemas = true;
+            }
+        }
+        if (colon == std::string_view::npos) break;
+        remaining.remove_prefix(colon + 1);
+    }
+    if (already_has_schemas) {
+        return std::nullopt;
+    }
+
+    bool added = false;
+    for (const std::string &candidate : fallback_data_dirs) {
+        if (candidate.empty() || !has_compiled_schema(std::filesystem::path(candidate))) {
+            continue;
+        }
+        if (std::ranges::find(entries, candidate) == entries.end()) {
+            entries.push_back(candidate);
+            added = true;
+        }
+    }
+    if (!added) {
+        return std::nullopt;
+    }
+
+    std::string joined;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i > 0) joined.push_back(':');
+        joined += entries[i];
+    }
+    return joined;
+#endif
 }
 
 } // namespace lrdesktop

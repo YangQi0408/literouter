@@ -6592,6 +6592,12 @@ export int configureDesktop(int argc, char **argv) {
         // typed it expects the application to come up afterwards.
     }
     autostart_state = queryAutostart().state;
+#if defined(__linux__)
+    if (const auto updated = resolveLinuxSchemaDataDirs(
+            std::getenv("GSETTINGS_SCHEMA_DIR"), std::getenv("XDG_DATA_DIRS"))) {
+        setPathEnvironment("XDG_DATA_DIRS", *updated);
+    }
+#endif
 
     options.https = args.https;
     options.port = args.port;
