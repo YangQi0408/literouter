@@ -32,7 +32,7 @@ default = "llvm@22.1.8"
 literouter-js = { path = "build-support/js-index" }
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 license = "Apache-2.0"
 authors = ["literouter contributors"]
 

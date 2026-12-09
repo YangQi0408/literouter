@@ -5,6 +5,28 @@
 
 ---
 
+## [0.7.0] - 2026-12-09
+
+详细说明见 [docs/release-notes/v0.7.0.md](docs/release-notes/v0.7.0.md)。
+
+### Added
+- **桌面控制台全面重构为 Material Design 3**：基于 HuxerUI 原生主题系统与 Cobalt-Indigo 配色方案重做六大页面（Overview / Providers / Routes / Logs / Plugins / Settings），提供四层表面阶梯、五级排版、描边容器与 24dp 线性图标。
+- **运行期明暗主题与双语切换**：应用内常驻 **Light（浅色） / Dark（深色）** 主题切换与 **EN / 中文** 运行期语言切换，无需重启即可生效。
+- **即时保存与工作流完善**：
+  - Overview 新增 Canvas 小时流量与失败率趋势图（支持桶选中）、中转站 inline 探测并跳转该站日志、`model_stats` 与 `/v1` 端点卡；
+  - Providers 提供双列卡片墙、状态/分组筛选、启用开关即时保存、含条件云字段的四标签页编辑器与上游模型自动发现；
+  - Routes 提供可视化上游链、结构化目标编辑器、环路校验与带搜索/重命名/逐项勾选的自动映射建议弹窗；
+  - Logs 支持按序列游标 `since=` 增量轮询、多维过滤与耗时明细弹窗；
+  - Plugins 支持已安装/市场双标签、`ui.fields` 结构化表单及统一表单/JSON 文档编辑；
+  - Settings 采用六分区侧边导航，开关与分段选项即时保存，文本项统一由草稿栏保存，并提供 Admin Key 生成/显隐/复制与原生文件选择。
+- 侧边栏网关状态卡（Online / Offline / Auth required）直接同步页面真实响应，不再在无响应时误报 Online；服务控制弹窗支持重新填写管理密钥。
+
+### Fixed
+- 修复 HuxerUI 列表/条件子视图调和导致的 Settings 表单重置与输入丢失问题：`SettingRow`、`SettingFileRow`、`AdminKeyCard`、校验提示与页头统一改用 `Views` + `.Key(...)` 绑定并同步草稿状态，刷新期间保持已加载页面不闪切为 `Busy`。
+- 修复 Linux 下 `XDG_DATA_DIRS` 被预先覆盖（如 `mcpp run` 注入不含已编译 schema 的目录）时导致 GLib/GTK 触发 `No GSettings schemas are installed on the system` 中止启动的问题：在 `GSETTINGS_SCHEMA_DIR` 未设置且现有目录缺少 `gschemas.compiled` 时自动追加标准的 `/usr/local/share`、`/usr/share`。
+
+---
+
 ## [0.6.0] - 2026-12-06
 
 详细说明见 [docs/release-notes/v0.6.0.md](docs/release-notes/v0.6.0.md)。

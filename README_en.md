@@ -55,7 +55,7 @@ On launch the gateway starts **in the same process**, the console opens as the a
 
 On Linux, `literouter-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
-`v0.6.0` makes the Linux download actually installable: `install.sh` now installs the whole package and writes an application-menu entry, with `--cli-only` keeping the old command-line-only behaviour. It also adds server-level model-backed context compaction (`server.compact_after_turns` plus `compaction_model`). See [v0.6.0 upgrade notes](docs/release-notes/v0.6.0.md) and the [packaging guide](scripts/README.md).
+`v0.7.0` rebuilds the native desktop console on Material Design 3 with runtime Light/Dark theme switching, runtime English/Chinese switching, instant-save toggles and editors, a Canvas traffic chart, structured route mapping, a six-section Settings view, and a Linux GSettings schema lookup fix. See [v0.7.0 upgrade notes](docs/release-notes/v0.7.0.md) and the [packaging guide](scripts/README.md).
 
 The tray menu has two entries:
 

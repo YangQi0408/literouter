@@ -55,7 +55,7 @@
 
 Linux 发布包的 `literouter-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
-`v0.6.0` 让 Linux 发布包真正装得上桌面应用：`install.sh` 现在安装整包并写入应用菜单项，`--cli-only` 保留只装命令行的旧行为；同时新增服务端模型摘要式上下文压缩（`server.compact_after_turns` 与 `compaction_model`）。升级说明见 [v0.6.0](docs/release-notes/v0.6.0.md)，验证步骤见[构建和打包手册](scripts/README.md)。
+`v0.7.0` 基于 Material Design 3 全面重构原生桌面控制台，新增浅色/深色主题与 EN/中文运行期实时切换、开关与分段选项即时保存、Canvas 流量趋势图、结构化路由与自动映射建议，以及六分区设置与 Linux GSettings 启动修复。升级说明见 [v0.7.0](docs/release-notes/v0.7.0.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
 托盘菜单只有两项：
 
