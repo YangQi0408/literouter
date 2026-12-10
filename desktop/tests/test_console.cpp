@@ -115,7 +115,11 @@ int main() {
     // zh_CN: pin English here so the expected strings below are the literal
     // ones. The Chinese table is covered by the same `Label` values, which the
     // compiler checks for presence.
+#ifdef _WIN32
+    _putenv_s("LITEROUTER_LANG", "en");
+#else
     ::setenv("LITEROUTER_LANG", "en", 1);
+#endif
 
     // ── 1. authentication ──────────────────────────────────────────────────
     LR_GROUP("a refused request is reported as refused, not as an empty page");
@@ -1832,13 +1836,17 @@ int main() {
         LR_CHECK(!resolveLinuxSchemaDataDirs("/custom/schemas", subos_share.c_str(), fallbacks)
                       .has_value());
 
-        // Subos share without compiled schemas appends the fallback host dir after subos.
+        // Subos share without compiled schemas appends the fallback host dir after subos on POSIX.
         const auto repaired =
             resolveLinuxSchemaDataDirs(nullptr, subos_share.c_str(), fallbacks);
+#if !defined(_WIN32)
         LR_CHECK(repaired.has_value());
         if (repaired.has_value()) {
             LR_CHECK_EQ(*repaired, subos_share.string() + ":" + host_share.string());
         }
+#else
+        LR_CHECK(!repaired.has_value());
+#endif
 
         // Already containing a schema dir leaves XDG_DATA_DIRS untouched.
         const std::string already = subos_share.string() + ":" + host_share.string();

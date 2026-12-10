@@ -518,6 +518,59 @@ inline AutostartStatus disableAutostart() {
     return {AutostartState::Disabled, path, {}};
 }
 
+// `<windows.h>`, `<objbase.h>`, and `<shlobj.h>` define common lowercase and
+// PascalCase macros (`#define small char` in `<rpcndr.h>`, `#define DrawText
+// DrawTextA` in `<winuser.h>`, etc.). Because `console_logic.hpp` pulls this
+// header into `app.cppm`'s global module fragment, clean those macros up before
+// they reach module code (`huxerui`'s `ThemeShapes::small` and `PaintContext::DrawText`).
+#undef small
+#undef hyper
+#undef interface
+#undef near
+#undef far
+#undef DrawText
+#undef DrawTextEx
+#undef TextOut
+#undef MessageBox
+#undef DialogBox
+#undef CreateDialog
+#undef SendMessage
+#undef PostMessage
+#undef FindWindow
+#undef ShowWindow
+#undef GetObject
+#undef GetMessage
+#undef DispatchMessage
+#undef LoadImage
+#undef LoadIcon
+#undef LoadString
+#undef FormatMessage
+#undef CreateDirectory
+#undef RemoveDirectory
+#undef CopyFile
+#undef MoveFile
+#undef DeleteFile
+#undef CreateFile
+#undef ReadFile
+#undef WriteFile
+#undef OpenFile
+#undef GetUserName
+#undef GetComputerName
+#undef GetCurrentTime
+#undef SetPort
+#undef GetCommandLine
+#undef GetEnvironmentVariable
+#undef SetEnvironmentVariable
+#undef ERROR
+#undef DELETE
+#undef IGNORE
+#undef RELATIVE
+#undef ABSOLUTE
+#undef TRANSPARENT
+#undef OPAQUE
+#undef RGB
+#undef Yield
+
 #endif
 
 } // namespace lrdesktop
