@@ -5,7 +5,7 @@
 
 ---
 
-## [0.7.0] - 2026-12-09
+## [0.7.0] - 2026-12-10
 
 详细说明见 [docs/release-notes/v0.7.0.md](docs/release-notes/v0.7.0.md)。
 
@@ -24,6 +24,7 @@
 ### Fixed
 - 修复 HuxerUI 列表/条件子视图调和导致的 Settings 表单重置与输入丢失问题：`SettingRow`、`SettingFileRow`、`AdminKeyCard`、校验提示与页头统一改用 `Views` + `.Key(...)` 绑定并同步草稿状态，刷新期间保持已加载页面不闪切为 `Busy`。
 - 修复 Linux 下 `XDG_DATA_DIRS` 被预先覆盖（如 `mcpp run` 注入不含已编译 schema 的目录）时导致 GLib/GTK 触发 `No GSettings schemas are installed on the system` 中止启动的问题：在 `GSETTINGS_SCHEMA_DIR` 未设置且现有目录缺少 `gschemas.compiled` 时自动追加标准的 `/usr/local/share`、`/usr/share`。
+- 修复 Windows 桌面端编译冲突：`desktop/src/autostart.hpp` 引入 `<windows.h>` / `<shlobj.h>` 后清理泄露的 Win32 SDK 宏（如 `<rpcndr.h>` 的 `small` 与 `<winuser.h>` 的 `DrawText`），避免破坏 `app.cppm` 中的 `ThemeShapes::small`、`ThemeSpacing::small` 与 `PaintContext::DrawText`。
 
 ---
 
