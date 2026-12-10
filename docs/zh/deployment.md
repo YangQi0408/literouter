@@ -151,6 +151,36 @@ mcpp build --workspace --release
 # 可以直接运行或复制到系统的 PATH 路径中
 ```
 
+#### 构建产物如何装进已有安装
+
+从源码验证一个修复时，只覆盖编译出来的那个文件是最容易出错的地方：桌面应用不是一个可执行文件，而是一份**私有 loader + libc 闭包 + 资源目录**的整体，而 CLI 和桌面又是两条独立的构建路径。`mcpp build -p desktop` **不会**重建 CLI，把上一次的旧 `literouter` 一起拷过去就会把 CLI 降级。
+
+1. **分别构建两个成员**，不要只构建其中一个就同时安装两样东西：
+   ```bash
+   mcpp build -p cli
+   mcpp build -p desktop
+   ```
+2. **用打包脚本生成一份可重定位的整包**（它会复制闭包、重写 PT_INTERP 与 rpath，并检查是否有构建机私有路径残留）：
+   ```bash
+   python3 scripts/stage_linux_release.py \
+     --cli     target/<triple>/<hash>/bin/cli/literouter \
+     --desktop target/<triple>/<hash>/bin/desktop/literouter-desktop \
+     --output  /tmp/lr-stage
+   ```
+   桌面闭包里有 57 个 `.so`，手工逐个拷贝必然漏掉文件或漏掉 `patchelf` 那一步。
+3. **覆盖到已安装目录**。`PREFIX/lib/literouter/lib/desktop/ld-linux-x86-64.so.2` 正被运行中的进程当作解释器映射，直接 `cp` 会报 `文本文件忙 (ETXTBSY)`。要么先退出应用，要么用 rename 原子替换：
+   ```bash
+   # 先退出托盘里的应用（右键托盘 → 退出），或只替换 CLI
+   P=~/.local/lib/literouter
+   cp -a /tmp/lr-stage/literouter                "$P/literouter"
+   cp -a /tmp/lr-stage/literouter-desktop        "$P/literouter-desktop"
+   cp -a /tmp/lr-stage/lib/desktop/.             "$P/lib/desktop/"
+   cp -a /tmp/lr-stage/literouter-desktop.resources/. "$P/literouter-desktop.resources/"
+   ```
+4. **确认版本**：`$P/literouter --version` 应当等于源码 `mcpp.toml` 里的 `version`。对不上说明装的是旧产物。
+
+> `scripts/install.sh --from <路径>` 只接受 CLI 二进制，且会强制 `--cli-only`，装不了桌面应用——它不适用于从源码替换桌面版。
+
 ---
 
 ## 2. 后台常驻与自启动服务

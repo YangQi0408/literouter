@@ -113,6 +113,10 @@ public:
         RequestEcho
     };
 
+    // A relay's base_url carries its path prefix ("http://host/alpha/v1"), and
+    // the endpoints below are registered *under* that prefix, exactly as a real
+    // relay serves them. Registering them at the root would hide the bug where
+    // a protocol endpoint repeated a version segment the base_url already had.
     StubRelay(std::string path_prefix, std::string normal_body)
         : path_prefix_(std::move(path_prefix)), normal_body_(std::move(normal_body)) {}
 
@@ -125,6 +129,11 @@ public:
         // Each stub answers under its own prefix, so a request that leaks to
         // the wrong relay is visible in the counters *and* in the path it was
         // asked for.
+        // The protocol endpoints below carry their own version segment, so they
+        // hang off the relay's root, not off the versioned prefix its base_url
+        // points into: a relay configured with ".../v1" still serves
+        // "/v1/messages" and "/v1beta/models/..." one level up.
+        const std::string api_root = pathPrefixWithoutVersion();
         server_.Post(path_prefix_ + "/chat/completions",
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
@@ -137,19 +146,19 @@ public:
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
                      });
-        server_.Post(path_prefix_ + "/v1/responses",
+        server_.Post(api_root + "/v1/responses",
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
                      });
-        server_.Post(path_prefix_ + "/v1/messages",
+        server_.Post(api_root + "/v1/messages",
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
                      });
-        server_.Post(R"()" + path_prefix_ + R"(/v1beta/models/(.*?):generateContent)",
+        server_.Post(api_root + R"(/v1beta/models/(.*?):generateContent)",
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
                      });
-        server_.Post(path_prefix_ + R"(/v1/projects/(.*?)/locations/(.*?)/publishers/google/models/(.*?):generateContent)",
+        server_.Post(api_root + R"(/v1/projects/(.*?)/locations/(.*?)/publishers/google/models/(.*?):generateContent)",
                      [this](const httplib::Request &req, httplib::Response &res) {
                          serveChat(req, res);
                      });
@@ -170,6 +179,16 @@ public:
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
         return true;
+    }
+
+    // path_prefix_ with a trailing API version segment removed, which is where
+    // the protocol endpoints live.
+    std::string pathPrefixWithoutVersion() const {
+        const auto slash = path_prefix_.rfind('/');
+        if (slash == std::string::npos) return path_prefix_;
+        const std::string_view seg = std::string_view{path_prefix_}.substr(slash + 1);
+        const bool versioned = seg.size() >= 2 && seg[0] == 'v' && seg[1] >= '0' && seg[1] <= '9';
+        return versioned ? path_prefix_.substr(0, slash) : path_prefix_;
     }
 
     void stop() {

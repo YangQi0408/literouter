@@ -248,6 +248,19 @@ std::string redactUserinfo(std::string_view url) {
     return std::format("{}<credentials>@{}", url.substr(0, start), url.substr(at + 1));
 }
 
+// "v1", "v1beta", "v2alpha" — a path segment that names an API version.
+// Callers pass the segment without its leading slash.
+bool isApiVersionSegment(std::string_view segment) {
+    if (!segment.empty() && segment.front() == '/') {
+        segment.remove_prefix(1);
+    }
+    if (segment.size() < 2 || segment.front() != 'v' || segment[1] < '0' || segment[1] > '9') {
+        return false;
+    }
+    return segment.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", 1) ==
+           std::string_view::npos;
+}
+
 } // namespace
 
 UpstreamProxy resolveUpstreamProxy() {
@@ -557,8 +570,21 @@ std::string joinPath(std::string_view prefix, std::string_view path) {
         const std::string_view first_seg = (next_slash == std::string_view::npos)
                                                ? path
                                                : path.substr(0, next_slash);
-        if (out == first_seg) {
+        const auto last_slash = out.rfind('/');
+        const std::string_view last_seg = (last_slash == std::string::npos)
+                                              ? std::string_view{out}
+                                              : std::string_view{out}.substr(last_slash);
+        // The endpoint path always starts with an API version segment, while the
+        // relay's base_url may end in a different one (".../v1" with Gemini's
+        // "/v1beta/models/..." endpoint). Only the version that would repeat is
+        // dropped, and a differing version in the endpoint path wins — it is the
+        // specific one. Keeping both produced "/v1/v1beta/models/...", which
+        // upstreams answer with a 404. A base_url that carries its own sub-path
+        // ("/alpha/v1") keeps it, because the version is all that may vanish.
+        if (last_seg == first_seg) {
             path = (next_slash == std::string_view::npos) ? std::string_view{} : path.substr(next_slash);
+        } else if (isApiVersionSegment(first_seg)) {
+            if (isApiVersionSegment(last_seg)) out.erase(last_slash);
         }
         out.append(path);
     }

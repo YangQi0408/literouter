@@ -153,6 +153,36 @@ mcpp build --workspace --release
 # The executable is produced at target/<triple>/<hash>/bin/cli/literouter
 ```
 
+#### Installing a build over an existing installation
+
+When you build from source to verify a fix, copying the compiled files is the easiest place to get it wrong. The desktop app is not one executable: it is a private loader + libc closure + resource directory. And the CLI and the desktop app are separate build targets — `mcpp build -p desktop` does **not** rebuild the CLI, so copying a stale `literouter` next to it silently downgrades the CLI.
+
+1. **Build both members**, rather than building one and installing both:
+   ```bash
+   mcpp build -p cli
+   mcpp build -p desktop
+   ```
+2. **Stage a relocatable package** with the packaging script. It copies the closure, rewrites PT_INTERP and rpath, and fails if a build-machine path survives:
+   ```bash
+   python3 scripts/stage_linux_release.py \
+     --cli     target/<triple>/<hash>/bin/cli/literouter \
+     --desktop target/<triple>/<hash>/bin/desktop/literouter-desktop \
+     --output  /tmp/lr-stage
+   ```
+   The desktop closure is 57 shared libraries; copying them by hand misses files or skips the `patchelf` step.
+3. **Overwrite the installed tree.** `PREFIX/lib/literouter/lib/desktop/ld-linux-x86-64.so.2` is mapped as the interpreter of the running process, so writing over it fails with `ETXTBSY` (text file busy). Either quit the app first, or replace by rename:
+   ```bash
+   # Quit the app from the tray first, or replace the CLI only
+   P=~/.local/lib/literouter
+   cp -a /tmp/lr-stage/literouter                "$P/literouter"
+   cp -a /tmp/lr-stage/literouter-desktop        "$P/literouter-desktop"
+   cp -a /tmp/lr-stage/lib/desktop/.             "$P/lib/desktop/"
+   cp -a /tmp/lr-stage/literouter-desktop.resources/. "$P/literouter-desktop.resources/"
+   ```
+4. **Check the version**: `$P/literouter --version` must match `version` in `mcpp.toml`. If it does not, you installed an old artifact.
+
+> `scripts/install.sh --from <path>` accepts a CLI binary only and forces `--cli-only`, so it cannot install the desktop app — it is not the path for replacing a source build.
+
 ---
 
 ## 2. Running as a Background Service

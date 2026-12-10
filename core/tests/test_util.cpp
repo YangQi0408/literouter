@@ -590,8 +590,14 @@ void testJoinPath() {
     LR_CHECK_EQ(literouter::joinPath("/v1beta", "/v1beta/models/gemini"), "/v1beta/models/gemini");
     LR_CHECK_EQ(literouter::joinPath("/v1beta/", "/v1beta/models/gemini"), "/v1beta/models/gemini");
     LR_CHECK_EQ(literouter::joinPath("/v1", "/v1"), "/v1");
-    // Nested prefixes like "/alpha/v1" preserve the sub-path
-    LR_CHECK_EQ(literouter::joinPath("/alpha/v1", "/v1/messages"), "/alpha/v1/v1/messages");
+    // A Gemini relay is configured with a ".../v1" base_url while its endpoint
+    // path is "/v1beta/models/...": only the version segment is dropped, and the
+    // endpoint's version wins over the base_url's.
+    LR_CHECK_EQ(literouter::joinPath("/v1", "/v1beta/models/gemini"), "/v1beta/models/gemini");
+    LR_CHECK_EQ(literouter::joinPath("/v1beta", "/v1/messages"), "/v1/messages");
+    // Nested prefixes like "/alpha/v1" keep their sub-path.
+    LR_CHECK_EQ(literouter::joinPath("/alpha/v1", "/v1beta/models/gemini"), "/alpha/v1beta/models/gemini");
+    LR_CHECK_EQ(literouter::joinPath("/alpha/v1", "/v1/messages"), "/alpha/v1/messages");
 }
 
 } // namespace
