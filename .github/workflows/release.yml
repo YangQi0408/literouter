@@ -344,6 +344,10 @@ jobs:
     name: Publish GitHub Release
     needs: [check-release, build-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -354,6 +358,37 @@ jobs:
           pattern: release-assets-*
           path: release-assets
           merge-multiple: true
+
+      - name: Generate unified SHA256SUMS and Ed25519 signature
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            find . -maxdepth 1 -type f ! -name '*.sha256' ! -name 'SHA256SUMS' ! -name 'SHA256SUMS.sig' \
+              -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
+          )
+          if [ -n "${RELEASE_SIGNING_KEY:-}" ]; then
+            key_file="$(mktemp)"
+            trap 'rm -f "$key_file"' EXIT
+            printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key_file"
+            chmod 600 "$key_file"
+            openssl pkeyutl -sign -inkey "$key_file" -rawin -in release-assets/SHA256SUMS \
+              | base64 -w0 > release-assets/SHA256SUMS.sig
+            echo >> release-assets/SHA256SUMS.sig
+          else
+            echo "::warning::RELEASE_SIGNING_KEY secret is not configured; skipping SHA256SUMS.sig"
+          fi
+
+      - name: Generate SLSA build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*
+            !release-assets/*.sha256
+            !release-assets/SHA256SUMS
+            !release-assets/SHA256SUMS.sig
 
       - name: Create tag and GitHub Release
         env:

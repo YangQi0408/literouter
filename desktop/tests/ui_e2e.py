@@ -97,7 +97,10 @@ LOGS = {"seq": 3, "entries": [
      "status": "502", "level": "error", "message": "upstream refused", "failover": True},
     {"time": "10:00:03", "kind": "system", "level": "warn", "message": "config reloaded"}]}
 PLUGINS = {"supported": True, "plugins": [
-    {"id": "claude-code", "enabled": True, "login": "oauth2_pkce", "login_status": "connected"}]}
+    {"id": "claude-code", "enabled": True, "login": "oauth2_pkce", "login_status": "connected",
+     "version": "0.5.1", "source": "literouter", "official": True, "auto_update": "",
+     "auto_update_effective": True, "pinned": False, "latest_version": "0.6.0",
+     "update_available": True}]}
 MARKET = {"entries": [
     {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "literouter",
      "url": "https://example.invalid/claude-code"},
@@ -141,6 +144,11 @@ class Mock:
             return self.reply(handler, 200, {"ok": True, "saved": True})
         if handler.path == "/__literouter/plugins/market/install":
             return self.reply(handler, 201, PLUGINS)
+        if handler.path == "/__literouter/plugins/check-updates":
+            return self.reply(handler, 200, {"checked": [], "updated": [], "errors": [],
+                                             "plugins": PLUGINS["plugins"]})
+        if handler.path == "/__literouter/plugins/update":
+            return self.reply(handler, 200, PLUGINS)
         if handler.path == "/__literouter/plugins/remove":
             return self.reply(handler, 200, {"supported": True, "plugins": []})
         if handler.path == "/__literouter/plugins/login/start":

@@ -18,7 +18,13 @@
 | `NO_COLOR` | 遵循 no-color.org 规范，设为非空值时禁用终端彩色输出 | 未设置 (开启彩色) | CLI |
 | `LITEROUTER_RELEASE_BASE` | 覆盖内置更新与安装脚本下载发布产物的镜像基址 | GitHub Releases 官方地址 | 核心 / 脚本 |
 | `LITEROUTER_UPDATE_API` | 覆盖内置更新查询最新版本元数据所用的 API 基址 | `https://api.github.com/repos/YangQi0408/literouter` | 核心 |
+| `LITEROUTER_MIRRORS` | 设为 `on` / `1` / `cn` 时，为 GitHub 源启用兜底镜像前缀回退 | 未设置 (关闭) | 核心 |
+| `LITEROUTER_GITHUB_MIRROR` | 配合 `LITEROUTER_MIRRORS=on` 使用的自定义 GitHub 镜像前缀 | `https://gh-proxy.com` | 核心 |
 | `LITEROUTER_NO_UPDATE_CHECK` | 设为 `1` 时禁用桌面应用启动时的自动静默更新检查 | 未设置 (受 `server.check_updates` 控制) | 桌面端 |
+| `LITEROUTER_PLUGIN_INDEX_URL` | 覆盖插件市场索引 `index.json` 的下载地址 | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/index.json` | 核心 |
+| `LITEROUTER_PLUGIN_TAGGED_URL` | 覆盖插件市场 `tagged.json` 的下载地址 | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/tagged.json` | 核心 |
+| `LITEROUTER_PLUGIN_DIST_BASE` | 覆盖 `dist_path` 的拼接基址（主要用于自建镜像与测试） | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/` | 核心 |
+| `LITEROUTER_NO_PLUGIN_AUTO_UPDATE` | 设为任意值时，网关不再启动每小时一次的插件自动更新线程 | 未设置 (按插件策略自动更新) | 核心 |
 
 ---
 
@@ -68,7 +74,25 @@
   export LITEROUTER_CA_BUNDLE="/etc/corp-pki/enterprise-ca.pem"
   ```
 
-### 5. 代理环境变量（`LITEROUTER_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）
+### 5. 插件市场与自动更新（`LITEROUTER_PLUGIN_*` / `LITEROUTER_NO_PLUGIN_AUTO_UPDATE`）
+
+```bash
+# 指向自建镜像或测试用 mock 索引（索引仍必须是 version:1 的同一结构）
+export LITEROUTER_PLUGIN_INDEX_URL="https://mirror.example/plugins/index.json"
+export LITEROUTER_PLUGIN_TAGGED_URL="https://mirror.example/plugins/tagged.json"
+# 索引里 dist_path 的拼接基址
+export LITEROUTER_PLUGIN_DIST_BASE="https://mirror.example/plugins/"
+
+# 完全关闭每小时一次的插件自动更新
+export LITEROUTER_NO_PLUGIN_AUTO_UPDATE=1
+```
+
+- 索引只接受 `version: 1`；版本不符视为拉取失败，回落到内置快照。
+- 下载只允许 `raw.githubusercontent.com`、`cdn.jsdelivr.net` 以及回环 `127.0.0.1` / `localhost`（后者仅用于测试）。每个文件都会校验 `sha256`，不匹配即拒绝安装。
+- `server.china_mirror` 为真时先走 jsDelivr，失败再回退官方地址。
+- 自动更新默认只作用于官方（`official: true` 或 `source: "literouter"`）、未 `pinned`、且已启用的插件；显式 `auto_update: "on"/"off"` 会覆盖默认，`pinned` 永远优先。
+
+### 6. 代理环境变量（`LITEROUTER_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）
 
 内网部署下中转站往往只能经企业代理访问，literouter 因此按 curl 的习惯读取标准代理环境变量。代理是**机器与启动它的 shell 的属性**，不是某个中转站的属性，所以它只从环境变量读取，不放进配置文件——一份在多台机器之间拷贝的配置文件，在每台机器上都会是错的。
 
@@ -98,7 +122,7 @@ export NO_PROXY="localhost,127.0.0.1,.corp.example"
 - **代理配置变更需要重启**：连接池按代理配置分桶，但只在建立连接时读取；改完环境变量请重启 `literouter`。
 - **值非法时直连并告警**：无法解析的代理值（例如 `socks5://...`、端口非法）不会被猜测使用，而是回退直连并在 stderr 打印一条说明，避免把请求悄悄送到非预期的代理上。
 
-### 6. 上游密钥环境变量
+### 7. 上游密钥环境变量
 任何在配置文件中以 `${VAR_NAME}` 或 `${VAR:-fallback}` 声明的环境变量，均应在运行 `literouter` 之前在系统或 Shell 中导出：
 
 ```bash

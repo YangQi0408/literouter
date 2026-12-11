@@ -3,6 +3,10 @@
 // atomic binary replacement.
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
+#include <openssl/evp.h>
+#include <openssl/objects.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 import literouter.core;
 
@@ -322,6 +326,284 @@ int main() {
 
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
+    }
+
+    LR_GROUP("Ed25519 signed SHA256SUMS, update channels, and 504 Asset API fallback");
+    {
+        auto b64Encode = [](const unsigned char *data, std::size_t len) -> std::string {
+            std::string out(((len + 2) / 3) * 4 + 1, '\0');
+            const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(out.data()), data,
+                                          static_cast<int>(len));
+            out.resize(n > 0 ? static_cast<std::size_t>(n) : 0);
+            return out;
+        };
+
+        // Generate an ephemeral Ed25519 key pair.
+        std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> kctx{
+            EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr), EVP_PKEY_CTX_free};
+        EVP_PKEY *raw_pkey = nullptr;
+        LR_CHECK(kctx && EVP_PKEY_keygen_init(kctx.get()) == 1 &&
+                 EVP_PKEY_keygen(kctx.get(), &raw_pkey) == 1);
+        std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> pkey{raw_pkey, EVP_PKEY_free};
+
+        unsigned char raw_pub[32]{};
+        std::size_t pub_len = sizeof(raw_pub);
+        LR_CHECK(EVP_PKEY_get_raw_public_key(pkey.get(), raw_pub, &pub_len) == 1 && pub_len == 32);
+        const std::string pub_b64 = b64Encode(raw_pub, pub_len);
+
+        auto signEd = [&](std::string_view msg) -> std::string {
+            std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> mctx{
+                EVP_MD_CTX_new(), EVP_MD_CTX_free};
+            unsigned char sig[64]{};
+            std::size_t sig_len = sizeof(sig);
+            LR_CHECK(mctx && EVP_DigestSignInit(mctx.get(), nullptr, nullptr, nullptr, pkey.get()) == 1 &&
+                     EVP_DigestSign(mctx.get(), sig, &sig_len,
+                                    reinterpret_cast<const unsigned char *>(msg.data()),
+                                    msg.size()) == 1 &&
+                     sig_len == 64);
+            return b64Encode(sig, sig_len);
+        };
+
+        const std::string platform = currentUpdatePlatform();
+        const std::string cli_asset = expectedUpdateAssetName("v9.8.0", platform, UpdateChannelKind::Cli);
+        const std::string payload = "signed-payload-v9.8.0";
+        const auto dir = makeTempDir("signed");
+        const auto sample = dir / "sample.bin";
+        {
+            std::ofstream out{sample, std::ios::binary};
+            out << payload;
+        }
+        const auto expected_sha_res = sha256FileHex(sample);
+        LR_CHECK(expected_sha_res.has_value());
+        const std::string expected_sha = *expected_sha_res;
+
+        const std::string sums = std::format("{}  {}\n", expected_sha, cli_asset);
+        const std::string good_sig = signEd(sums);
+        const std::string bad_sig = signEd(sums + "tampered");
+
+        LR_CHECK(verifyEd25519Signature(sums, good_sig, pub_b64).has_value());
+        LR_CHECK(!verifyEd25519Signature(sums, bad_sig, pub_b64).has_value());
+        LR_CHECK_EQ(lookupSha256Sums(sums, cli_asset).value_or(""), expected_sha);
+        LR_CHECK(!lookupSha256Sums(sums, "missing.bin").has_value());
+
+        MockReleaseServer mock;
+        LR_CHECK(mock.start());
+        bool serve_bad_sig = false;
+        bool return_504_on_web = true;
+        bool hit_api_route = false;
+
+        mock.server.Get("/channels/stable.json", [](const httplib::Request &, httplib::Response &res) {
+            res.set_content(R"({"version":"9.8.0","urgent":false})", "application/json");
+        });
+        mock.server.Get("/releases/tags/v9.8.0", [&](const httplib::Request &, httplib::Response &res) {
+            const std::string base = mock.url();
+            res.set_content(
+                std::format(
+                    R"({{"tag_name":"v9.8.0","html_url":"{0}/rel","assets":[)"
+                    R"({{"name":"{1}","browser_download_url":"{0}/web/{1}","url":"{0}/api/assets/42","size":{2}}},)"
+                    R"({{"name":"SHA256SUMS","browser_download_url":"{0}/web/SHA256SUMS"}},)"
+                    R"({{"name":"SHA256SUMS.sig","browser_download_url":"{0}/web/SHA256SUMS.sig"}}]}})",
+                    base, cli_asset, payload.size()),
+                "application/json");
+        });
+        mock.server.Get("/web/SHA256SUMS", [&](const httplib::Request &, httplib::Response &res) {
+            res.set_content(sums, "text/plain");
+        });
+        mock.server.Get("/web/SHA256SUMS.sig", [&](const httplib::Request &, httplib::Response &res) {
+            res.set_content(serve_bad_sig ? bad_sig : good_sig, "text/plain");
+        });
+        mock.server.Get("/web/" + cli_asset, [&](const httplib::Request &, httplib::Response &res) {
+            if (return_504_on_web) {
+                res.status = 504;
+                res.set_content("gateway timeout", "text/plain");
+                return;
+            }
+            res.set_content(payload, "application/octet-stream");
+        });
+        mock.server.Get("/api/assets/42", [&](const httplib::Request &req, httplib::Response &res) {
+            hit_api_route = (req.get_header_value("Accept") == "application/octet-stream");
+            res.set_content(payload, "application/octet-stream");
+        });
+
+        UpdateCheckOptions opts;
+        opts.kind = UpdateChannelKind::Cli;
+        opts.channel = "stable";
+        opts.api_base = mock.url();
+        opts.channels_base = mock.url() + "/channels";
+        opts.signing_public_key_b64 = pub_b64;
+
+        const auto checked = checkForUpdate(opts);
+        LR_CHECK_MSG(checked.has_value(), checked ? "" : checked.error());
+        if (checked) {
+            LR_CHECK_EQ(checked->tag, std::string{"v9.8.0"});
+            LR_CHECK_EQ(checked->channel, std::string{"stable"});
+            LR_CHECK(checked->signature_verified);
+            LR_CHECK_EQ(checked->asset.sha256, expected_sha);
+            LR_CHECK_EQ(checked->asset.api_url, mock.url() + "/api/assets/42");
+
+            // 504 on web download falls back to API asset route and succeeds.
+            const auto dl = downloadAndVerifyUpdate(*checked, dir / "dl", {}, 15);
+            LR_CHECK_MSG(dl.has_value(), dl ? "" : dl.error());
+            LR_CHECK(hit_api_route);
+            if (dl) {
+                LR_CHECK(dl->signature_verified);
+                LR_CHECK_EQ(dl->sha256, expected_sha);
+            }
+        }
+
+        // Bad Ed25519 signature must be refused even if SHA-256 matches.
+        serve_bad_sig = true;
+        const auto bad_checked = checkForUpdate(opts);
+        LR_CHECK_MSG(!bad_checked.has_value(), "bad SHA256SUMS.sig must be refused");
+
+        // Invalid channel name must be refused.
+        opts.channel = "nightly-invalid";
+        LR_CHECK(!checkForUpdate(opts).has_value());
+
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    LR_GROUP("SLSA build attestation bundle verification (Fulcio chain + OIDC + DSSE)");
+    {
+        auto b64Encode = [](const unsigned char *data, std::size_t len) -> std::string {
+            std::string out(((len + 2) / 3) * 4 + 1, '\0');
+            const int n = EVP_EncodeBlock(reinterpret_cast<unsigned char *>(out.data()), data,
+                                          static_cast<int>(len));
+            out.resize(n > 0 ? static_cast<std::size_t>(n) : 0);
+            return out;
+        };
+
+        auto genEcKey = []() {
+            std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> pctx{
+                EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr), EVP_PKEY_CTX_free};
+            EVP_PKEY *k = nullptr;
+            LR_CHECK(pctx && EVP_PKEY_keygen_init(pctx.get()) == 1 &&
+                     EVP_PKEY_CTX_set_ec_paramgen_curve_nid(pctx.get(), NID_X9_62_prime256v1) == 1 &&
+                     EVP_PKEY_keygen(pctx.get(), &k) == 1);
+            return std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>{k, EVP_PKEY_free};
+        };
+
+        auto addExt = [](X509 *cert, X509 *issuer, int nid, const char *val) {
+            X509V3_CTX vctx{};
+            X509V3_set_ctx(&vctx, issuer, cert, nullptr, nullptr, 0);
+            std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> ext{
+                X509V3_EXT_conf_nid(nullptr, &vctx, nid, val), X509_EXTENSION_free};
+            LR_CHECK(ext && X509_add_ext(cert, ext.get(), -1) == 1);
+        };
+
+        auto addCustomExt = [](X509 *cert, const char *oid, std::string_view value) {
+            std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)> obj{
+                OBJ_txt2obj(oid, 1), ASN1_OBJECT_free};
+            std::unique_ptr<ASN1_OCTET_STRING, decltype(&ASN1_OCTET_STRING_free)> oct{
+                ASN1_OCTET_STRING_new(), ASN1_OCTET_STRING_free};
+            LR_CHECK(obj && oct &&
+                     ASN1_OCTET_STRING_set(oct.get(),
+                                           reinterpret_cast<const unsigned char *>(value.data()),
+                                           static_cast<int>(value.size())) == 1);
+            std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> ext{
+                X509_EXTENSION_create_by_OBJ(nullptr, obj.get(), 0, oct.get()), X509_EXTENSION_free};
+            LR_CHECK(ext && X509_add_ext(cert, ext.get(), -1) == 1);
+        };
+
+        auto certToB64 = [&](X509 *cert) -> std::string {
+            unsigned char *der = nullptr;
+            const int len = i2d_X509(cert, &der);
+            LR_CHECK(len > 0 && der != nullptr);
+            std::string res = b64Encode(der, static_cast<std::size_t>(len));
+            OPENSSL_free(der);
+            return res;
+        };
+
+        // 1. Self-signed Fulcio test Root CA.
+        auto ca_key = genEcKey();
+        std::unique_ptr<X509, decltype(&X509_free)> ca_cert{X509_new(), X509_free};
+        X509_set_version(ca_cert.get(), 2);
+        ASN1_INTEGER_set(X509_get_serialNumber(ca_cert.get()), 1);
+        X509_gmtime_adj(X509_get_notBefore(ca_cert.get()), -3600);
+        X509_gmtime_adj(X509_get_notAfter(ca_cert.get()), 3600);
+        X509_set_pubkey(ca_cert.get(), ca_key.get());
+        X509_NAME_add_entry_by_txt(X509_get_subject_name(ca_cert.get()), "CN", MBSTRING_ASC,
+                                   reinterpret_cast<const unsigned char *>("Test Fulcio Root"), -1, -1, 0);
+        X509_set_issuer_name(ca_cert.get(), X509_get_subject_name(ca_cert.get()));
+        addExt(ca_cert.get(), ca_cert.get(), NID_basic_constraints, "critical,CA:TRUE");
+        addExt(ca_cert.get(), ca_cert.get(), NID_key_usage, "critical,keyCertSign,cRLSign");
+        LR_CHECK(X509_sign(ca_cert.get(), ca_key.get(), EVP_sha256()) > 0);
+
+        // 2. Leaf signing cert with SAN + Fulcio OIDC extensions.
+        auto makeBundle = [&](std::string_view san_uri, std::string_view oidc_issuer,
+                              std::string_view digest_hex) -> std::string {
+            auto leaf_key = genEcKey();
+            std::unique_ptr<X509, decltype(&X509_free)> leaf{X509_new(), X509_free};
+            X509_set_version(leaf.get(), 2);
+            ASN1_INTEGER_set(X509_get_serialNumber(leaf.get()), 2);
+            X509_gmtime_adj(X509_get_notBefore(leaf.get()), -600);
+            X509_gmtime_adj(X509_get_notAfter(leaf.get()), 600);
+            X509_set_pubkey(leaf.get(), leaf_key.get());
+            X509_set_issuer_name(leaf.get(), X509_get_subject_name(ca_cert.get()));
+            const std::string san_val = std::format("URI:{}", san_uri);
+            addExt(leaf.get(), ca_cert.get(), NID_subject_alt_name, san_val.c_str());
+            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.1", oidc_issuer);
+            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.12", "https://github.com/YangQi0408/literouter");
+            LR_CHECK(X509_sign(leaf.get(), ca_key.get(), EVP_sha256()) > 0);
+
+            const std::string pt = "application/vnd.in-toto+json";
+            const std::string stmt = std::format(
+                R"({{"_type":"https://in-toto.io/Statement/v1","subject":[{{"name":"literouter","digest":{{"sha256":"{}"}}}}]}})",
+                digest_hex);
+            const std::string pae =
+                std::format("DSSEv1 {} {} {} ", pt.size(), pt, stmt.size()) + stmt;
+
+            std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> mctx{
+                EVP_MD_CTX_new(), EVP_MD_CTX_free};
+            std::size_t sig_len = 0;
+            LR_CHECK(mctx && EVP_DigestSignInit(mctx.get(), nullptr, EVP_sha256(), nullptr, leaf_key.get()) == 1 &&
+                     EVP_DigestSign(mctx.get(), nullptr, &sig_len,
+                                    reinterpret_cast<const unsigned char *>(pae.data()), pae.size()) == 1);
+            std::vector<unsigned char> sig(sig_len);
+            LR_CHECK(EVP_DigestSign(mctx.get(), sig.data(), &sig_len,
+                                    reinterpret_cast<const unsigned char *>(pae.data()), pae.size()) == 1);
+            sig.resize(sig_len);
+
+            const std::string stmt_b64 = b64Encode(
+                reinterpret_cast<const unsigned char *>(stmt.data()), stmt.size());
+            const std::string sig_b64 = b64Encode(sig.data(), sig.size());
+            return std::format(
+                R"({{"attestations":[{{"bundle":{{"verificationMaterial":{{"certificate":{{"rawBytes":"{0}"}}}},)"
+                R"("dsseEnvelope":{{"payloadType":"{1}","payload":"{2}","signatures":[{{"sig":"{3}"}}]}}}}}}]}})",
+                certToB64(leaf.get()), pt, stmt_b64, sig_b64);
+        };
+
+        const std::string root_json = std::format(
+            R"({{"certificateAuthorities":[{{"certChain":{{"certificates":[{{"rawBytes":"{}"}}]}}}}]}})",
+            certToB64(ca_cert.get()));
+        const std::string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+        const std::string good_bundle = makeBundle(
+            "https://github.com/YangQi0408/literouter/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://token.actions.githubusercontent.com",
+            digest);
+        const auto ok = verifyBuildAttestationBundle(good_bundle, digest, "YangQi0408/literouter", root_json);
+        LR_CHECK_MSG(ok.has_value(), ok ? "" : ok.error());
+
+        // Wrong digest must fail.
+        LR_CHECK(!verifyBuildAttestationBundle(
+            good_bundle, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "YangQi0408/literouter", root_json).has_value());
+
+        // Wrong workflow SAN must fail.
+        const std::string bad_san = makeBundle(
+            "https://github.com/YangQi0408/literouter/.github/workflows/other.yml@refs/heads/main",
+            "https://token.actions.githubusercontent.com",
+            digest);
+        LR_CHECK(!verifyBuildAttestationBundle(bad_san, digest, "YangQi0408/literouter", root_json).has_value());
+
+        // Wrong OIDC issuer must fail.
+        const std::string bad_issuer = makeBundle(
+            "https://github.com/YangQi0408/literouter/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://evil.example.com",
+            digest);
+        LR_CHECK(!verifyBuildAttestationBundle(bad_issuer, digest, "YangQi0408/literouter", root_json).has_value());
     }
 
     return LR_SUMMARY("update engine");

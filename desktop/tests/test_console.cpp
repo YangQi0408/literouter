@@ -863,12 +863,50 @@ int main() {
         LR_CHECK_MSG(!market[1].installed, "an absent plugin is not marked");
         LR_CHECK_EQ(market[1].kind, std::string{"middleware"});
 
+        // Provenance and the catalog's own bilingual copy.
+        const auto described = parsePage(4, 200, R"({"plugins": [
+            {"id":"codex-subscription","enabled":true,"version":"0.7.0","source":"literouter",
+             "official":true,"auto_update":"","auto_update_effective":true,"pinned":false,
+             "latest_version":"0.7.1","update_available":true}
+        ]})");
+        LR_CHECK_EQ(described.plugins.size(), std::size_t{1});
+        if (described.plugins.size() == 1) {
+            const auto &plugin = described.plugins.front();
+            LR_CHECK_EQ(plugin.version, std::string{"0.7.0"});
+            LR_CHECK_EQ(plugin.source, std::string{"literouter"});
+            LR_CHECK_MSG(plugin.official, "an official plugin is marked");
+            LR_CHECK_EQ(plugin.auto_update, std::string{});
+            LR_CHECK_MSG(plugin.auto_update_effective, "the effective flag is read");
+            LR_CHECK_MSG(!plugin.pinned, "an unpinned plugin is not pinned");
+            LR_CHECK_EQ(plugin.latest_version, std::string{"0.7.1"});
+            LR_CHECK_MSG(plugin.update_available, "an update is flagged");
+        }
+        const auto summarised = parseMarket(200, R"({"offline":false,"entries": [
+            {"id":"x","kind":"middleware","version":"1.0.0","source":"literouter","official":true,
+             "name":"X","summary":{"en":"English copy","zh":"中文说明"}}
+        ]})", {});
+        LR_CHECK_EQ(summarised.size(), std::size_t{1});
+        if (summarised.size() == 1) {
+            LR_CHECK_EQ(summarised[0].name, std::string{"X"});
+            LR_CHECK_MSG(summarised[0].official, "official is read");
+            const Label copy = marketSummary(summarised[0]);
+            LR_CHECK_EQ(std::string{tr(copy, true)}, std::string{"中文说明"});
+            LR_CHECK_EQ(std::string{tr(copy, false)}, std::string{"English copy"});
+        }
+        // No catalog copy falls back to the built-in description.
+        const Label fallback = marketSummary(MarketEntry{.id = "model-map"});
+        LR_CHECK_MSG(fallback.en != nullptr && *fallback.en != '\0', "a known id has copy");
+
         LR_CHECK_MSG(parseMarket(404, "{}", installed).empty(),
                      "a refused market read yields no rows");
         LR_CHECK_MSG(parseMarket(200, "not json", installed).empty(),
                      "an unparseable market yields no rows");
 
         LR_CHECK_EQ(marketInstallRequest("model-map"), std::string{R"({"id":"model-map"})"});
+        LR_CHECK_EQ(pluginUpdateRequest("model-map"), std::string{R"({"id":"model-map"})"});
+        LR_CHECK_EQ(pluginCheckUpdatesRequest(false), std::string{R"({"apply_auto":false})"});
+        LR_CHECK_EQ(pluginAutoUpdateRequest("model-map", "off"),
+                    std::string{R"({"auto_update":"off","id":"model-map"})"});
         LR_CHECK_EQ(pluginRemoveRequest("model-map"), std::string{R"({"id":"model-map"})"});
         // A toggle sends no `options`: a stale copy would overwrite what the web
         // console wrote, and this window does not edit them.

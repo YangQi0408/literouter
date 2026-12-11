@@ -1174,6 +1174,55 @@ struct ProxyServer::Impl {
         js_usage_cv.notify_all();
         if (js_usage_worker.joinable()) js_usage_worker.join();
     }
+
+    // ── per-plugin auto-update ───────────────────────────────────────────────
+    //
+    // One hourly pass: ask the catalog what is current, then update the plugins
+    // whose policy says yes. A plain thread with a stop flag, like the flusher —
+    // this toolchain's libc++ does not link <stop_token>. The check runs off the
+    // request path, and a failed download only costs the next tick.
+    static constexpr auto kPluginUpdateInterval = std::chrono::hours(1);
+    std::thread plugin_update_worker;
+    std::atomic<bool> plugin_update_stop{false};
+    std::mutex plugin_update_mutex;
+    std::condition_variable plugin_update_cv;
+
+    void startPluginUpdates() {
+        if (plugin_update_worker.joinable()) return;
+        if (std::getenv("LITEROUTER_NO_PLUGIN_AUTO_UPDATE") != nullptr) return;
+        plugin_update_stop.store(false, std::memory_order_relaxed);
+        plugin_update_worker = std::thread([this] {
+            std::unique_lock lock{plugin_update_mutex};
+            while (true) {
+                plugin_update_cv.wait_for(lock, kPluginUpdateInterval,
+                                          [this] { return plugin_update_stop.load(std::memory_order_relaxed); });
+                if (plugin_update_stop.load(std::memory_order_relaxed)) return;
+                lock.unlock();
+                try {
+                    const auto report = js_plugins.checkPluginUpdates(
+                        snapshotConfig().server.china_mirror, true);
+                    if (!report["updated"].empty()) {
+                        std::scoped_lock write{config_write_mutex};
+                        if (!js_plugins.supportsCodexLogin()) plugin_logins.clearCodex();
+                        plugin_logins.retain(js_plugins.activeOAuth());
+                        recordSystem(std::format("plugin auto-update installed {} plugin(s)",
+                                                 report["updated"].size()));
+                    }
+                } catch (const std::exception &e) {
+                    recordSystem(std::format("plugin auto-update failed: {}", e.what()), "error");
+                } catch (...) {
+                    recordSystem("plugin auto-update failed", "error");
+                }
+                lock.lock();
+            }
+        });
+    }
+
+    void stopPluginUpdates() {
+        plugin_update_stop.store(true, std::memory_order_relaxed);
+        plugin_update_cv.notify_all();
+        if (plugin_update_worker.joinable()) plugin_update_worker.join();
+    }
     Router router;
     // Two more gates in front of a relay, for two questions the breaker cannot
     // answer: is this relay full, and has this exact question already been
@@ -4652,6 +4701,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     const auto allowPluginWrite = [this](const h::Request &req, h::Response &res, std::string_view operation = "install") {
         const bool login = operation == "login";
         const bool removal = operation == "remove";
+        const bool update = operation == "update";
         const auto config = impl_->snapshotConfig();
         const auto localHost = [](std::string_view host) {
             return host == "127.0.0.1" || host == "localhost" || host == "[::1]" ||
@@ -4663,15 +4713,21 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             (config.server.api_key.empty() && !localHost(req.get_header_value("Host")))) {
             sendError(res, 403, login ? "Plugin login requires a loopback listener or an API key" :
                       removal ? "Plugin removal requires a loopback listener or an API key" :
+                      update ? "Plugin updates require a loopback listener or an API key" :
                       "Plugin installation requires a loopback listener or an API key",
-                      "authentication_error", login ? "plugin_login_forbidden" : removal ? "plugin_remove_forbidden" : "plugin_install_forbidden");
+                      "authentication_error", login ? "plugin_login_forbidden" : removal ? "plugin_remove_forbidden" :
+                      update ? "plugin_update_forbidden" : "plugin_install_forbidden");
             return false;
         }
+        // An update request may carry no body at all (`check-updates` defaults
+        // to apply_auto), so only a body has to declare itself as JSON.
+        if (update && req.body.empty()) return true;
         const auto content_type = req.get_header_value("Content-Type");
         if (!ciEqual(trim(std::string_view{content_type}.substr(0, content_type.find(';'))), "application/json")) {
             sendError(res, 415, login ? "Expected a JSON login request" : removal ? "Expected a JSON plugin removal request" :
-                      "Expected a JSON plugin upload", "invalid_request",
-                      login ? "plugin_login_failed" : removal ? "plugin_remove_failed" : "plugin_install_failed");
+                      update ? "Expected a JSON plugin update request" : "Expected a JSON plugin upload", "invalid_request",
+                      login ? "plugin_login_failed" : removal ? "plugin_remove_failed" :
+                      update ? "plugin_update_failed" : "plugin_install_failed");
             return false;
         }
         return true;
@@ -4690,8 +4746,11 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         result["installed"] = *installed;
         res.set_content(dumpJson(result), "application/json");
     };
-    server.Get(admin + "/plugins/market", [](const h::Request &, h::Response &res) {
-        res.set_content(dumpJson(detail::pluginMarketCatalog()), "application/json");
+    server.Get(admin + "/plugins/market", [this](const h::Request &req, h::Response &res) {
+        const bool refresh = req.has_param("refresh") && req.get_param_value("refresh") == "1";
+        res.set_content(dumpJson(detail::pluginMarketCatalog(
+                            impl_->snapshotConfig().server.china_mirror, refresh)),
+                        "application/json");
     });
     server.Post(admin + "/plugins/market/install", [this, allowPluginWrite, installedPluginReply](const h::Request &req, h::Response &res) {
         if (!allowPluginWrite(req, res)) return;
@@ -4700,7 +4759,9 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             sendError(res, 400, "Expected a marketplace plugin ID", "invalid_request", "plugin_install_failed");
             return;
         }
-        installedPluginReply(res, impl_->js_plugins.installFromMarket(body["id"].get_ref<const std::string &>()));
+        installedPluginReply(res, impl_->js_plugins.installFromMarket(
+                                    body["id"].get_ref<const std::string &>(),
+                                    impl_->snapshotConfig().server.china_mirror));
     });
     server.Post(admin + "/plugins/install", [this, allowPluginWrite, installedPluginReply](const h::Request &req, h::Response &res) {
         if (!allowPluginWrite(req, res)) return;
@@ -4833,6 +4894,41 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     server.Post(admin + "/plugins/reload", [this](const h::Request &, h::Response &res) {
         std::scoped_lock write{impl_->config_write_mutex};
         impl_->js_plugins.reload(impl_->jsDirectory());
+        if (!impl_->js_plugins.supportsCodexLogin()) impl_->plugin_logins.clearCodex();
+        impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
+        res.set_content(dumpJson(impl_->js_plugins.describe(&impl_->plugin_logins)), "application/json");
+    });
+    server.Post(admin + "/plugins/check-updates", [this, allowPluginWrite](const h::Request &req, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
+        if (!allowPluginWrite(req, res, "update")) return;
+        const auto body = req.body.size() <= 1024 ? json::parse(req.body, nullptr, false) : json{};
+        const bool apply_auto = body.is_object() && body.value("apply_auto", true);
+        auto report = impl_->js_plugins.checkPluginUpdates(
+            impl_->snapshotConfig().server.china_mirror, apply_auto);
+        if (!impl_->js_plugins.supportsCodexLogin()) impl_->plugin_logins.clearCodex();
+        impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
+        report["plugins"] = impl_->js_plugins.describe(&impl_->plugin_logins)["plugins"];
+        res.set_content(dumpJson(report), "application/json");
+    });
+    server.Post(admin + "/plugins/update", [this, allowPluginWrite](const h::Request &req, h::Response &res) {
+        std::scoped_lock write{impl_->config_write_mutex};
+        if (!allowPluginWrite(req, res, "update")) return;
+        const auto body = req.body.size() <= 1024 ? json::parse(req.body, nullptr, false) : json{};
+        if (!body.is_object() || body.size() != 1 || !body.contains("id") || !body["id"].is_string()) {
+            sendError(res, 400, "Expected a plugin id", "invalid_request", "plugin_update_failed");
+            return;
+        }
+        const auto updated = impl_->js_plugins.updatePlugin(
+            body["id"].get_ref<const std::string &>(), impl_->snapshotConfig().server.china_mirror);
+        if (!updated) {
+            const auto &error = updated.error();
+            const int status = error == "Unknown plugin" ? 404 :
+                               error == "Cannot download marketplace plugin" ||
+                               error == "Marketplace plugin integrity check failed" ||
+                               error == "No downloadable update for this plugin" ? 502 : 422;
+            sendError(res, status, error, "invalid_request", "plugin_update_failed");
+            return;
+        }
         if (!impl_->js_plugins.supportsCodexLogin()) impl_->plugin_logins.clearCodex();
         impl_->plugin_logins.retain(impl_->js_plugins.activeOAuth());
         res.set_content(dumpJson(impl_->js_plugins.describe(&impl_->plugin_logins)), "application/json");
@@ -5219,6 +5315,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
 
     impl_->recordSystem("listening on " + snapshot().base_url);
     impl_->startJsUsage();
+    impl_->startPluginUpdates();
     // Remember what the config file looks like now, so that a change is a change.
     impl_->rememberConfigStamp();
     // Started last: everything above can still fail and return, and a flusher
@@ -5248,6 +5345,7 @@ void ProxyServer::stop() {
         // the branch the destructor takes for a console that never pressed
         // Start.
         impl_->joinFlusher();
+        impl_->stopPluginUpdates();
         impl_->joinShutdownThread();
         return;
     }
@@ -5273,6 +5371,7 @@ void ProxyServer::stop() {
     // still holding the document when the object goes away.
     impl_->stopFlusher();
     impl_->stopJsUsage();
+    impl_->stopPluginUpdates();
     impl_->plugin_logins.clear();
     impl_->joinShutdownThread();
 }

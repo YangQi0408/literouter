@@ -81,7 +81,11 @@ You can override the default configuration path at any time via:
     "compaction_model": "",       // Model used to write the summary (normal routing); empty means deterministic excerpts
     "compaction_keep_recent": 8,  // Recent messages kept verbatim
     "compaction_timeout_sec": 30, // Summarizer deadline in seconds; extraction fallback on timeout
-    "check_updates": true         // Silently check GitHub Releases for updates when the desktop app starts
+    "check_updates": true,        // Silently check GitHub Releases for updates when the desktop app starts
+    "china_mirror": false,        // Prefer byte-identical jsDelivr mirrors in China for catalogs & channels
+    "update_channel": "every",    // Release channel: every | stable | daily
+    "update_source": "auto",      // Update metadata source: auto | github
+    "update_mirror": ""           // Optional GitHub download mirror prefix (e.g. https://gh-proxy.com/)
   },
 
   "providers": [
@@ -189,6 +193,10 @@ You can override the default configuration path at any time via:
 | `compaction_keep_recent` | `int` | `8` | Recent messages kept verbatim. The cut is always a prefix cut, so the newest exchange stays intact; system/developer instructions are never dropped. |
 | `compaction_timeout_sec` | `int` | `30` | Deadline for the summarization call, in seconds. On timeout or error the request still proceeds with an excerpt summary. The extra call's tokens and cost are recorded against that relay. |
 | `check_updates` | `bool` | `true` | Whether the desktop app checks GitHub Releases once silently at startup (default `true`). When `false`, updates are checked only manually from Settings or via `literouter update`. |
+| `china_mirror` | `bool` | `false` | **China mirror switch**. When enabled, trusted GitHub raw files (plugin catalogs, channel picks) are requested via `cdn.jsdelivr.net/gh/...` first with automatic fallback to GitHub. Never routes through untrusted proxies automatically. |
+| `update_channel` | `string` | `"every"` | Application update channel: `every` (every release), `stable`, or `daily`. `stable` and `daily` resolve their target version from `<channel>.json` on the repository's `channels` branch. |
+| `update_source` | `string` | `"auto"` | Update metadata source policy: `auto` (allows China mirror fallback) or `github` (strict GitHub-only endpoints). |
+| `update_mirror` | `string` | `""` | Optional GitHub download mirror prefix (e.g. `https://gh-proxy.com/`) prepended only to GitHub release asset URLs. SHA-256, Ed25519 signature, and SLSA build attestation checks remain enforced. |
 
 ### HTTPS listener
 

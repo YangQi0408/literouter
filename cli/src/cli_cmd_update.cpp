@@ -19,8 +19,13 @@ using literouter::i18n::tr;
 struct UpdateArgs {
     bool checkOnly = false;
     bool force = false;
+    bool chinaMirror = false;
+    bool chinaMirrorSet = false;
     std::string version;
+    std::string channel;
+    std::string source;
     std::string mirror;
+    std::string releaseBase;
 };
 
 void emitJson(const literouter::UpdateInfo &info,
@@ -31,10 +36,12 @@ void emitJson(const literouter::UpdateInfo &info,
     out["current_version"] = info.current_version;
     out["latest_version"] = info.latest_version;
     out["tag"] = info.tag;
+    out["channel"] = info.channel;
     out["platform"] = info.platform;
     out["release_url"] = info.release_url;
     out["update_available"] = info.update_available;
     out["asset_available"] = info.asset_available;
+    out["signature_verified"] = info.signature_verified;
     if (info.asset_available) {
         out["asset"] = {
             {"name", info.asset.name},
@@ -47,6 +54,9 @@ void emitJson(const literouter::UpdateInfo &info,
             {"path", literouter::pathToUtf8(downloaded->file_path)},
             {"sha256", downloaded->sha256},
             {"bytes", downloaded->bytes},
+            {"signature_verified", downloaded->signature_verified},
+            {"attestation_verified", downloaded->attestation_verified},
+            {"attestation_note", downloaded->attestation_note},
         };
     }
     if (applied) {
@@ -63,10 +73,40 @@ void emitJson(const literouter::UpdateInfo &info,
 void runUpdate(Context &ctx, const UpdateArgs &args) {
     configureColor(ctx.noColor);
 
+    literouter::ServerConfig cfg;
+    if (auto store = literouter::ConfigStore::load(ctx.configPath)) {
+        cfg = store->config().server;
+    }
+
+    const std::string effective_channel =
+        !args.channel.empty() ? args.channel : (cfg.update_channel.empty() ? "every" : cfg.update_channel);
+    const std::string effective_source =
+        !args.source.empty() ? args.source : (cfg.update_source.empty() ? "auto" : cfg.update_source);
+    const std::string effective_mirror =
+        !args.mirror.empty() ? args.mirror : cfg.update_mirror;
+    const bool effective_china =
+        args.chinaMirrorSet ? args.chinaMirror : cfg.china_mirror;
+
+    if (!effective_mirror.empty()) {
+        if (auto check = literouter::validateUpdateMirror(effective_mirror); !check) {
+            if (ctx.json) {
+                std::println("{}", dumpJson(json{{"error", check.error()}}, 2));
+            } else {
+                printError(check.error());
+            }
+            ctx.exitCode = kExitFail;
+            return;
+        }
+    }
+
     literouter::UpdateCheckOptions opts;
     opts.kind = literouter::UpdateChannelKind::Cli;
     opts.target_version = args.version;
-    opts.release_base = args.mirror;
+    opts.channel = effective_channel;
+    opts.source = effective_source;
+    opts.mirror = effective_mirror;
+    opts.china_mirror = effective_china;
+    opts.release_base = args.releaseBase;
 
     auto checked = literouter::checkForUpdate(opts);
     if (!checked) {
@@ -90,9 +130,13 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         KeyValues kv;
         kv.add(tr("Current version"), "v" + info.current_version);
         kv.add(tr("Latest version"), info.tag);
+        kv.add(tr("Channel"), info.channel);
         kv.add(tr("Platform"), info.platform);
         kv.add(tr("Status"), info.update_available ? paint(std::string{tr("Update available")}, "33;1")
                                                    : paint(std::string{tr("Up to date")}, "32"));
+        if (info.signature_verified) {
+            kv.add(tr("Signature"), paint(std::string{tr("Ed25519 verified")}, "32"));
+        }
         if (info.asset_available) {
             kv.add(tr("Asset"),
                    info.asset.size > 0
@@ -125,7 +169,8 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
     }
 
     const std::filesystem::path download_dir = literouter::defaultStateDir() / "updates";
-    auto downloaded = literouter::downloadAndVerifyUpdate(info, download_dir);
+    auto downloaded = literouter::downloadAndVerifyUpdate(
+        info, download_dir, {}, 300, effective_mirror);
     if (!downloaded) {
         if (ctx.json) {
             emitJson(info, std::nullopt, std::nullopt, downloaded.error());
@@ -155,6 +200,14 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
     } else {
         printNote(std::format("{} ({})", tr("SHA-256 verified"), downloaded->sha256.substr(0, 16)),
                   ctx.quiet);
+        if (downloaded->signature_verified) {
+            printNote(tr("Ed25519 signature verified"), ctx.quiet);
+        }
+        if (downloaded->attestation_verified) {
+            printNote(tr("SLSA build attestation verified"), ctx.quiet);
+        } else if (!downloaded->attestation_note.empty()) {
+            printNote(downloaded->attestation_note, ctx.quiet);
+        }
         printNote(std::format("{} · {} → {}", tr("Updated successfully"),
                               "v" + info.current_version, info.tag),
                   ctx.quiet);
@@ -177,12 +230,23 @@ void register_update(CLI::App &root, Context &ctx) {
                   std::string{tr("Only check for a newer release without downloading or installing")});
     cmd->add_option("--version", args->version,
                     std::string{tr("Install a specific release tag (e.g. v0.8.0)")});
+    cmd->add_option("--channel", args->channel,
+                    std::string{tr("Release channel: every, stable, or daily")});
+    cmd->add_option("--source", args->source,
+                    std::string{tr("Update metadata source: auto or github")});
     cmd->add_flag("--force", args->force,
                   std::string{tr("Reinstall even if already on the target version")});
     cmd->add_option("--mirror", args->mirror,
-                    std::string{tr("Override the release download mirror base URL")});
+                    std::string{tr("GitHub download mirror prefix (e.g. https://gh-proxy.com/, or off)")});
+    cmd->add_option("--release-base", args->releaseBase,
+                    std::string{tr("Override the release download base URL directly")});
+    auto *china_flag = cmd->add_flag("--china-mirror,!--no-china-mirror", args->chinaMirror,
+                                     std::string{tr("Prefer jsDelivr China mirror for metadata")});
     cmd->fallthrough();
-    cmd->callback([&, args] { runUpdate(ctx, *args); });
+    cmd->callback([&, args, china_flag] {
+        args->chinaMirrorSet = china_flag->count() > 0;
+        runUpdate(ctx, *args);
+    });
 }
 
 } // namespace lrcli

@@ -623,6 +623,24 @@ ValidationReport validate(const AppConfig &config) {
         addIssue(report, ValidationIssue::Level::Error, "server.otlp_endpoint",
                  "otlp_endpoint must start with http:// or https://");
     }
+    if (!config.server.update_channel.empty() &&
+        config.server.update_channel != "every" &&
+        config.server.update_channel != "stable" &&
+        config.server.update_channel != "daily") {
+        addIssue(report, ValidationIssue::Level::Error, "server.update_channel",
+                 "update_channel must be \"every\", \"stable\", or \"daily\"");
+    }
+    if (!config.server.update_source.empty() &&
+        config.server.update_source != "auto" &&
+        config.server.update_source != "github") {
+        addIssue(report, ValidationIssue::Level::Error, "server.update_source",
+                 "update_source must be \"auto\" or \"github\"");
+    }
+    if (!config.server.update_mirror.empty()) {
+        if (const auto check = validateUpdateMirror(config.server.update_mirror); !check) {
+            addIssue(report, ValidationIssue::Level::Error, "server.update_mirror", check.error());
+        }
+    }
 
     // ── providers ────────────────────────────────────────────────────────────
     std::set<std::string, std::less<>> seenIds;

@@ -789,36 +789,63 @@ UpstreamResult detail::postCodexBuffered(const ProviderConfig &transport, std::s
     return out;
 }
 
-std::expected<std::string, std::string> detail::downloadMarketScript(std::string_view path) {
-    constexpr std::size_t kMaxBytes = 512 * 1024;
+namespace {
+
+// Hosts a marketplace download may reach. Anything else is refused before a
+// socket is opened: the catalog URL is operator-overridable, and a fetcher that
+// follows whatever it is handed is an SSRF primitive.
+bool allowedMarketUrl(std::string_view url) {
+    std::string root, prefix, scheme;
+    if (!splitBaseUrl(url, root, prefix, scheme)) return false;
+    const auto host_begin = root.find("://");
+    std::string_view host{root};
+    if (host_begin != std::string::npos) host.remove_prefix(host_begin + 3);
+    if (const auto colon = host.find(':'); colon != std::string_view::npos) host = host.substr(0, colon);
+    const std::string lower = toLower(host);
+    if (scheme == "https") {
+        return lower == "raw.githubusercontent.com" || lower == "cdn.jsdelivr.net";
+    }
+    // Loopback plain HTTP exists for the tests' mock index and nothing else.
+    return lower == "127.0.0.1" || lower == "localhost";
+}
+
+} // namespace
+
+std::expected<std::string, std::string> detail::downloadMarketUrl(std::string_view url, bool china_mirror,
+                                                                 std::size_t max_bytes) {
     constexpr auto kError = "Cannot download marketplace plugin";
-    const std::string origin = "https://raw.githubusercontent.com";
+    if (!allowedMarketUrl(url)) return std::unexpected(kError);
     const auto proxy = resolveUpstreamProxy();
-    if (!isPluginPath(path) || !path.starts_with("/magpie-community/plugins/") ||
-        (proxy.scheme == "https" && !proxy.warning.empty())) {
-        return std::unexpected(kError);
+    if (proxy.scheme == "https" && !proxy.warning.empty()) return std::unexpected(kError);
+    for (const auto &candidate : resolveSourceUrls(url, china_mirror)) {
+        std::string root, prefix, scheme;
+        if (!splitBaseUrl(candidate, root, prefix, scheme) || !allowedMarketUrl(candidate)) continue;
+        const ProviderConfig transport{.base_url = root, .timeout_sec = 5, .connect_timeout_sec = 4};
+        h::Client client{root};
+        if (!client.is_valid()) continue;
+        // Reuse TLS and proxy policy, never the gateway's or a provider's credentials.
+        configure(client, transport);
+        client.set_keep_alive(false);
+        client.set_max_timeout(std::chrono::seconds(12));
+        std::string body;
+        const auto res = client.Get(prefix,
+            [](const h::Response &reply) { return reply.status == 200; },
+            [&](const char *data, std::size_t length) {
+                if (length > max_bytes - body.size()) return false;
+                body.append(data, length);
+                return true;
+            });
+        if (res && res->status == 200 && !body.empty()) return body;
     }
-    const ProviderConfig transport{.base_url = origin, .timeout_sec = 5, .connect_timeout_sec = 4};
-    h::Client client{origin};
-    if (!client.is_valid()) return std::unexpected(kError);
-    // Reuse TLS and proxy policy, never the gateway's or a provider's credentials.
-    configure(client, transport);
-    client.set_keep_alive(false);
-    client.set_max_timeout(std::chrono::seconds(12));
-    std::string source;
-    const auto res = client.Get(std::string{path},
-        [](const h::Response &reply) { return reply.status == 200; },
-        [&](const char *data, std::size_t length) {
-            if (length > kMaxBytes - source.size()) return false;
-            source.append(data, length);
-            return true;
-        });
-    if (!res || res->status != 200 || source.empty()) {
-        std::cerr << "literouter: marketplace download failed: "
-                  << (res ? std::to_string(res->status) : h::to_string(res.error())) << '\n';
-        return std::unexpected(kError);
+    std::cerr << "literouter: marketplace download failed: " << url << '\n';
+    return std::unexpected(kError);
+}
+
+std::expected<std::string, std::string> detail::downloadMarketScript(std::string_view path) {
+    if (!isPluginPath(path) || !path.starts_with("/magpie-community/plugins/")) {
+        return std::unexpected("Cannot download marketplace plugin");
     }
-    return source;
+    return downloadMarketUrl("https://raw.githubusercontent.com" + std::string{path}, false, 512 * 1024);
 }
 
 } // namespace literouter

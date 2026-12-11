@@ -499,6 +499,17 @@ struct Plugin {
     std::vector<PluginField> fields;
     // The OAuth endpoints a login walks through, named by the plugin.
     std::vector<LoginEndpoint> login_endpoints;
+    // Provenance from the marketplace's `.literouter-meta.json`. A plugin
+    // installed from disk has empty strings and `official == false`.
+    std::string version;
+    std::string source;
+    std::string latest_version;
+    bool official = false;
+    // "" means "follow the default policy"; "on"/"off" are explicit choices.
+    std::string auto_update;
+    bool auto_update_effective = false;
+    bool pinned = false;
+    bool update_available = false;
 };
 
 // A server setting the window can edit. `kind` decides which control draws it:
@@ -521,10 +532,16 @@ struct Setting {
 // page; both are shown because two catalogs can carry the same id.
 struct MarketEntry {
     std::string id;
+    std::string name;
     std::string kind;
     std::string version;
     std::string source;
     std::string url;
+    // `summary` is the catalog's own bilingual copy; the window prefers it and
+    // falls back to its built-in description.
+    std::string summary_en;
+    std::string summary_zh;
+    bool official = false;
     bool installed = false;
 };
 
@@ -1182,6 +1199,20 @@ inline std::vector<Setting> readSettings(const Json &server) {
     add("check_updates", {"Check for updates at startup", "启动时自动检查更新"}, updates, "switch",
         0, 0, {},
         {"Silently checks GitHub Releases once on launch", "启动时在后台静默检查一次 GitHub Releases 新版本"});
+    add("china_mirror", {"China mirror", "国内镜像"}, updates, "switch", 0, 0, {},
+        {"Prefer byte-identical jsDelivr mirrors for plugins and channel picks",
+         "优先使用逐字节一致的 jsDelivr 国内镜像拉取插件与更新通道清单"});
+    add("update_channel", {"Update channel", "更新通道"}, updates, "choice", 0, 0,
+        {"every", "stable", "daily"},
+        {"every = every release; stable / daily follow the repository channels branch",
+         "every 跟随每次发布；stable / daily 跟随仓库 channels 分支"});
+    add("update_source", {"Update source", "更新源"}, updates, "choice", 0, 0,
+        {"auto", "github"},
+        {"auto tries China mirror fallback; github uses GitHub endpoints only",
+         "auto 允许国内镜像回退；github 仅使用 GitHub 端点"});
+    add("update_mirror", {"Download mirror prefix", "下载镜像前缀"}, updates, "text", 0, 0, {},
+        {"Optional prefix before GitHub URLs (e.g. https://gh-proxy.com/); SHA-256 & signature are still verified",
+         "可选的 GitHub 下载代理前缀（如 https://gh-proxy.com/），下载后仍严格验签与校验 SHA-256"});
     return out;
 }
 
@@ -1404,6 +1435,14 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
             plugin.error = detail::text(entry, "error");
             plugin.enabled = detail::flag(entry, "enabled", true);
             plugin.failures = detail::integer(entry, "failures", 0);
+            plugin.version = detail::text(entry, "version");
+            plugin.source = detail::text(entry, "source");
+            plugin.latest_version = detail::text(entry, "latest_version");
+            plugin.official = detail::flag(entry, "official", false);
+            plugin.auto_update = detail::text(entry, "auto_update");
+            plugin.auto_update_effective = detail::flag(entry, "auto_update_effective", false);
+            plugin.pinned = detail::flag(entry, "pinned", false);
+            plugin.update_available = detail::flag(entry, "update_available", false);
             if (const auto options = entry.find("options");
                 options != entry.end() && options->is_object()) {
                 plugin.options = options->dump(2);
@@ -1896,10 +1935,20 @@ inline std::vector<MarketEntry> parseMarket(int status, std::string_view body,
         }
         MarketEntry item;
         item.id = detail::text(entry, "id");
+        item.name = detail::text(entry, "name");
         item.kind = detail::text(entry, "kind");
         item.version = detail::text(entry, "version");
         item.source = detail::text(entry, "source");
         item.url = detail::text(entry, "url");
+        item.official = detail::flag(entry, "official", false);
+        if (const auto summary = entry.find("summary");
+            summary != entry.end() && summary->is_object()) {
+            // Kept as strings, not a Label: the Label's views must outlive the
+            // parse, and a std::string member is the copy that survives the
+            // move into the returned vector.
+            item.summary_en = detail::text(*summary, "en");
+            item.summary_zh = detail::text(*summary, "zh");
+        }
         if (item.id.empty()) {
             continue;
         }
@@ -1910,12 +1959,39 @@ inline std::vector<MarketEntry> parseMarket(int status, std::string_view body,
     return out;
 }
 
+// The catalog's own copy, resolved at draw time so the Label points at strings
+// the entry still owns. Falls back to the built-in description.
+inline Label marketSummary(const MarketEntry &entry) {
+    if (!entry.summary_en.empty() && !entry.summary_zh.empty()) {
+        return {entry.summary_en.c_str(), entry.summary_zh.c_str()};
+    }
+    return marketDescription(entry.id);
+}
+
 inline std::string marketInstallRequest(std::string_view id) {
     return Json{{"id", id}}.dump();
 }
 
 inline std::string pluginRemoveRequest(std::string_view id) {
     return Json{{"id", id}}.dump();
+}
+
+// `POST /plugins/update` takes `{id}` and swaps the plugin's files for the
+// catalog version, keeping its options, enabled flag and auto-update choice.
+inline std::string pluginUpdateRequest(std::string_view id) {
+    return Json{{"id", id}}.dump();
+}
+
+// `POST /plugins` also accepts `auto_update` (`""`, `"on"` or `"off"`), which
+// the gateway stores in the plugin's `.literouter-meta.json`.
+inline std::string pluginAutoUpdateRequest(std::string_view id, std::string_view mode) {
+    return Json{{"id", id}, {"auto_update", mode}}.dump();
+}
+
+// `POST /plugins/check-updates` takes `{apply_auto}` and answers
+// `{checked, updated, errors, plugins}`.
+inline std::string pluginCheckUpdatesRequest(bool apply_auto) {
+    return Json{{"apply_auto", apply_auto}}.dump();
 }
 
 // `POST /plugins` takes `{id, enabled}` and answers with the whole plugin list.
@@ -2124,7 +2200,7 @@ inline std::string setSetting(std::string_view json, std::string_view key, std::
     }
     if (field.is_boolean() || key == "reload_on_change" || key == "pass_through_unknown" ||
         key == "skip_open_circuits" || key == "log_bodies" || key == "persist_telemetry" ||
-        key == "check_updates" || key == "api_key_clear") {
+        key == "check_updates" || key == "china_mirror" || key == "api_key_clear") {
         field = value == "true";
         return out.dump(2);
     }
@@ -2167,7 +2243,8 @@ inline SettingsSection settingsSectionOfKey(std::string_view key) {
         key == "traffic_bucket_count" || key == "otlp_endpoint") {
         return SettingsSection::Telemetry;
     }
-    if (key == "check_updates") {
+    if (key == "check_updates" || key == "china_mirror" || key == "update_channel" ||
+        key == "update_source" || key == "update_mirror") {
         return SettingsSection::Updates;
     }
     return SettingsSection::Configuration;

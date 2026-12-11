@@ -18,7 +18,13 @@ This document lists all environment variables supported by `literouter`, their d
 | `NO_COLOR` | Adheres to no-color.org; disables ANSI terminal colors when set | Unset (colors enabled) | CLI |
 | `LITEROUTER_RELEASE_BASE` | Mirror base URL for built-in update downloads and `install.sh` | GitHub Releases | Core / Scripts |
 | `LITEROUTER_UPDATE_API` | API base URL override for built-in release metadata queries | `https://api.github.com/repos/YangQi0408/literouter` | Core |
+| `LITEROUTER_MIRRORS` | Set to `on` / `1` / `cn` to enable fallback GitHub mirror prefix resolution | Unset (disabled) | Core |
+| `LITEROUTER_GITHUB_MIRROR` | Custom GitHub mirror prefix used when `LITEROUTER_MIRRORS=on` | `https://gh-proxy.com` | Core |
 | `LITEROUTER_NO_UPDATE_CHECK` | Set to `1` to skip the desktop app's automatic startup update check | Unset (follows `server.check_updates`) | Desktop |
+| `LITEROUTER_PLUGIN_INDEX_URL` | Overrides the plugin market's `index.json` URL | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/index.json` | Core |
+| `LITEROUTER_PLUGIN_TAGGED_URL` | Overrides the plugin market's `tagged.json` URL | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/tagged.json` | Core |
+| `LITEROUTER_PLUGIN_DIST_BASE` | Overrides the base a `dist_path` is joined onto (self-hosted mirrors and tests) | `https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/` | Core |
+| `LITEROUTER_NO_PLUGIN_AUTO_UPDATE` | Set to any value to skip the gateway's hourly plugin auto-update thread | Unset (per-plugin policy applies) | Core |
 
 ---
 
@@ -68,7 +74,25 @@ Points to a custom certificate authority bundle for corporate proxies or private
   export LITEROUTER_CA_BUNDLE="/etc/ssl/certs/corp-ca.pem"
   ```
 
-### 5. Proxy Variables (`LITEROUTER_PROXY` / `HTTPS_PROXY` / `NO_PROXY`)
+### 5. Plugin Market and Auto-Update (`LITEROUTER_PLUGIN_*` / `LITEROUTER_NO_PLUGIN_AUTO_UPDATE`)
+
+```bash
+# Point at a self-hosted mirror or a test mock index (same version:1 shape)
+export LITEROUTER_PLUGIN_INDEX_URL="https://mirror.example/plugins/index.json"
+export LITEROUTER_PLUGIN_TAGGED_URL="https://mirror.example/plugins/tagged.json"
+# Base that a `dist_path` in the index is joined onto
+export LITEROUTER_PLUGIN_DIST_BASE="https://mirror.example/plugins/"
+
+# Turn the hourly plugin auto-update off entirely
+export LITEROUTER_NO_PLUGIN_AUTO_UPDATE=1
+```
+
+- Only `version: 1` indexes are accepted; a different version counts as a failed fetch and the built-in snapshot is used.
+- Downloads are restricted to `raw.githubusercontent.com`, `cdn.jsdelivr.net`, and loopback `127.0.0.1` / `localhost` (the last only for tests). Every file's `sha256` is verified; a mismatch aborts the install.
+- With `server.china_mirror` on, jsDelivr is tried first and the official URL second.
+- Auto-update defaults to official plugins (`official: true` or `source: "literouter"`) that are enabled and not `pinned`. An explicit `auto_update: "on"/"off"` overrides the default; `pinned` always wins.
+
+### 6. Proxy Variables (`LITEROUTER_PROXY` / `HTTPS_PROXY` / `NO_PROXY`)
 
 Inside a corporate network a relay is usually reachable only through a proxy, so literouter reads the standard proxy environment variables the way curl does. The proxy is a property of **the machine and the shell that started the process**, not of an individual relay, which is why it is read from the environment rather than stored in the config file — a config file copied between machines would be wrong about it on every one of them.
 
@@ -98,7 +122,7 @@ export NO_PROXY="localhost,127.0.0.1,.corp.example"
 - **Changing the proxy needs a restart.** The connection pool is keyed by the proxy configuration, but it is read when a connection is dialled; restart `literouter` after editing the environment.
 - **An unusable value means direct, plus a warning.** A proxy string that cannot be parsed (`socks5://...`, a bad port) is never guessed at: literouter falls back to a direct connection and prints one line to stderr, rather than quietly sending requests to a proxy nobody intended.
 
-### 6. Secret Environment Variables
+### 7. Secret Environment Variables
 Any environment variables referenced in `config.json` via `${VAR_NAME}` or `${VAR:-fallback}` should be exported before starting `literouter`:
 
 ```bash

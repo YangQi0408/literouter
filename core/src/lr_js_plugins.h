@@ -24,7 +24,31 @@ bool isPluginPath(std::string_view path);
 ProviderProbe probePluginProvider(const ProviderConfig &provider, int timeout_sec,
                                   std::string_view models_path);
 std::expected<std::string, std::string> downloadMarketScript(std::string_view path);
-nlohmann::json pluginMarketCatalog();
+// One GET over resolveSourceUrls(url, china_mirror). Only GitHub raw, jsDelivr
+// and loopback http are accepted, so a config field cannot turn this into an
+// arbitrary fetcher. `max_bytes` caps the body; larger replies fail closed.
+std::expected<std::string, std::string> downloadMarketUrl(std::string_view url, bool china_mirror,
+                                                          std::size_t max_bytes = 2 * 1024 * 1024);
+// The merged catalog: the live dist index when reachable, the built-in #embed
+// snapshot otherwise. Cached for ten minutes unless `force_refresh`.
+nlohmann::json pluginMarketCatalog(bool china_mirror = false, bool force_refresh = false);
+// The entry for `id` in pluginMarketCatalog(), or null. Shared by install and
+// the per-plugin update check so both read the same validated shape.
+nlohmann::json pluginMarketEntry(std::string_view id, bool china_mirror, bool force_refresh = false);
+// True when `dist_path` is exactly `files/<id>/<file>` with a portable name.
+bool validMarketDistPath(std::string_view dist_path);
+
+// `.literouter-meta.json`, the per-plugin provenance file the marketplace writes
+// next to the manifest. Missing or unreadable yields an empty object.
+inline constexpr std::string_view kPluginMetaFile = ".literouter-meta.json";
+nlohmann::json readPluginMeta(const std::filesystem::path &dir);
+inline std::filesystem::path pluginDirectory(const std::filesystem::path &root, std::string_view id) {
+    return root.empty() ? std::filesystem::path{} : root / pathFromUtf8(id);
+}
+bool writePluginMeta(const std::filesystem::path &dir, const nlohmann::json &meta);
+// auto_update defaults to on only for official/`literouter` plugins that are
+// neither pinned nor disabled; an explicit "on"/"off" wins unless pinned.
+bool pluginAutoUpdateEffective(const nlohmann::json &meta);
 std::expected<nlohmann::json, std::string> pluginUi(const nlohmann::json &settings, std::string_view id);
 bool validPluginOptions(const nlohmann::json &ui, const nlohmann::json &options);
 
@@ -73,7 +97,13 @@ public:
     // Success returns whether the detached directory was fully cleaned up.
     std::expected<bool, std::string> remove(std::string_view id);
     std::expected<std::string, std::string> install(const nlohmann::json &upload);
-    std::expected<std::string, std::string> installFromMarket(std::string_view id);
+    std::expected<std::string, std::string> installFromMarket(std::string_view id, bool china_mirror = false);
+    // Reads every installed plugin's market version and, when `apply_auto_updates`,
+    // updates the ones whose policy says so. Returns {checked, updated, plugins}.
+    nlohmann::json checkPluginUpdates(bool china_mirror, bool apply_auto_updates);
+    // Downloads the catalog version and swaps files in place, keeping options,
+    // enabled and auto_update.
+    std::expected<void, std::string> updatePlugin(std::string_view id, bool china_mirror);
 private:
     void reloadLocked();
     std::mutex reload_mutex_;

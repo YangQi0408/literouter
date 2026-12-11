@@ -474,6 +474,17 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"Updated successfully", "更新成功"},
     {"No prebuilt release asset is available for this platform", "当前平台没有可用的预编译发布产物"},
     {"Restart any running literouter service to use the new version", "如有正在运行的 literouter 服务，请重启以生效"},
+    {"Channel", "更新通道"},
+    {"Signature", "签名校验"},
+    {"Ed25519 verified", "Ed25519 已验证"},
+    {"Ed25519 signature verified", "Ed25519 签名校验通过"},
+    {"SLSA build attestation verified", "SLSA 构建证明校验通过"},
+    {"Release channel: every, stable, or daily", "发布通道：every、stable 或 daily"},
+    {"Update metadata source: auto or github", "更新元数据来源：auto 或 github"},
+    {"GitHub download mirror prefix (e.g. https://gh-proxy.com/, or off)",
+     "GitHub 下载镜像前缀（如 https://gh-proxy.com/，或 off 关闭）"},
+    {"Override the release download base URL directly", "直接覆盖发布产物下载基址"},
+    {"Prefer jsDelivr China mirror for metadata", "优先通过 jsDelivr 国内镜像获取元数据"},
 };
 
 std::atomic<Lang> g_current_lang{Lang::Auto};

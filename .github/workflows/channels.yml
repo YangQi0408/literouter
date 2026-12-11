@@ -1,0 +1,105 @@
+# Maintain the `channels` branch (`stable.json` and `daily.json`) so clients
+# on the Stable or Daily update channel can resolve their target version from
+# GitHub (or jsDelivr when China mirror is on) with zero external backend.
+name: update-channels
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Channel to update (stable, daily, or both)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - stable
+          - daily
+      version:
+        description: 'Optional version override (e.g. 0.7.0); empty uses latest release'
+        required: false
+        default: ''
+        type: string
+      urgent:
+        description: 'Mark this channel pick as urgent'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: update-channels
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sync-channels:
+    name: Sync release channels branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve latest release version
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ver="${INPUT_VERSION#v}"
+          if [ -z "$ver" ]; then
+            tag="$(gh release list --repo "${{ github.repository }}" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')"
+            ver="${tag#v}"
+          fi
+          if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "No valid release version found (got: '$ver')" >&2
+            exit 1
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: Update channels branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TARGET_CHANNEL: ${{ inputs.channel || 'both' }}
+          URGENT: ${{ inputs.urgent || 'false' }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          git init -b channels
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$remote" channels >/dev/null 2>&1; then
+            git fetch --depth=1 "$remote" channels
+            git checkout -B channels FETCH_HEAD
+          fi
+
+          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          write_channel() {
+            local ch="$1"
+            printf '{"version": "%s", "urgent": %s, "updated_at": "%s"}\n' \
+              "$VERSION" "$URGENT" "$now" > "${ch}.json"
+          }
+
+          if [ "$TARGET_CHANNEL" = "both" ] || [ "$TARGET_CHANNEL" = "daily" ]; then
+            write_channel daily
+          fi
+          if [ "$TARGET_CHANNEL" = "both" ] || [ "$TARGET_CHANNEL" = "stable" ]; then
+            # On scheduled runs, keep stable updated when missing or explicitly requested.
+            if [ "${{ github.event_name }}" != "schedule" ] || [ ! -f stable.json ]; then
+              write_channel stable
+            fi
+          fi
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "channels branch already up to date"
+          else
+            git commit -m "chore(channels): update ${TARGET_CHANNEL} to v${VERSION}"
+            git push "$remote" channels:channels
+          fi

@@ -3,9 +3,13 @@
 module;
 
 #include "lr_http.h"
+#include <openssl/asn1.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
+#include <openssl/objects.h>
 #include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 #if defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -47,10 +51,390 @@ using json = nlohmann::json;
 
 constexpr std::string_view kDefaultUpdateApi = "https://api.github.com/repos/YangQi0408/literouter";
 constexpr std::string_view kDefaultRepoWeb = "https://github.com/YangQi0408/literouter";
+constexpr std::string_view kDefaultRepoRaw = "https://raw.githubusercontent.com/YangQi0408/literouter";
+constexpr std::string_view kDefaultChannelsRef = "channels";
+constexpr std::string_view kReleaseSigningPublicKeyB64 =
+    "QFlmu6Z2yYxXT0wNkHigUaMoCGm0t+I3QfBqILlbDMs=";
 constexpr int kMaxRedirects = 5;
 constexpr std::uint64_t kMaxAssetBytes = 256ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMaxMetadataBytes = 2ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kMaxReleaseNotesChars = 16384;
+
+#if defined(__has_embed)
+#  if __has_embed("attest_root.json")
+#    define LR_HAS_ATTEST_ROOT 1
+#  endif
+#endif
+#ifdef LR_HAS_ATTEST_ROOT
+#  if defined(__clang__)
+#    pragma clang diagnostic push
+#    pragma clang diagnostic ignored "-Wc23-extensions"
+#  endif
+constexpr unsigned char kEmbeddedAttestRoot[] = {
+#embed "attest_root.json"
+};
+#  if defined(__clang__)
+#    pragma clang diagnostic pop
+#  endif
+std::string_view embeddedAttestRootJson() {
+    return {reinterpret_cast<const char *>(kEmbeddedAttestRoot), sizeof(kEmbeddedAttestRoot)};
+}
+#else
+std::string_view embeddedAttestRootJson() { return {}; }
+#endif
+
+std::expected<std::vector<unsigned char>, std::string> decodeBase64Strict(std::string_view input) {
+    std::string clean;
+    clean.reserve(input.size());
+    for (char ch : input) {
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+            continue;
+        }
+        clean.push_back(ch);
+    }
+    if (clean.empty() || (clean.size() % 4) != 0) {
+        return std::unexpected("invalid base64 length");
+    }
+    std::size_t padding = 0;
+    if (!clean.empty() && clean.back() == '=') {
+        ++padding;
+        if (clean.size() >= 2 && clean[clean.size() - 2] == '=') {
+            ++padding;
+        }
+    }
+    std::vector<unsigned char> out((clean.size() / 4) * 3);
+    const int decoded = EVP_DecodeBlock(
+        out.data(), reinterpret_cast<const unsigned char *>(clean.data()),
+        static_cast<int>(clean.size()));
+    if (decoded < 0) {
+        return std::unexpected("invalid base64 encoding");
+    }
+    const std::size_t actual = static_cast<std::size_t>(decoded) - padding;
+    out.resize(actual);
+    return out;
+}
+
+std::string extractFulcioExtensionString(X509 *cert, const char *oid_dotted) {
+    if (cert == nullptr) {
+        return {};
+    }
+    std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)> obj{
+        OBJ_txt2obj(oid_dotted, 1), ASN1_OBJECT_free};
+    if (!obj) {
+        return {};
+    }
+    const int idx = X509_get_ext_by_OBJ(cert, obj.get(), -1);
+    if (idx < 0) {
+        return {};
+    }
+    X509_EXTENSION *ext = X509_get_ext(cert, idx);
+    if (ext == nullptr) {
+        return {};
+    }
+    ASN1_OCTET_STRING *oct = X509_EXTENSION_get_data(ext);
+    if (oct == nullptr || ASN1_STRING_length(oct) <= 0) {
+        return {};
+    }
+    const unsigned char *data = ASN1_STRING_get0_data(oct);
+    const int len = ASN1_STRING_length(oct);
+    // Fulcio v2 extensions (1.3.6.1.4.1.57264.1.8+) wrap a DER UTF8String;
+    // Fulcio v1 extensions (1.3.6.1.4.1.57264.1.1) store raw UTF-8 bytes.
+    if (len >= 2 && data[0] == 0x0c) {
+        const unsigned char *p = data;
+        std::unique_ptr<ASN1_UTF8STRING, decltype(&ASN1_UTF8STRING_free)> utf8{
+            d2i_ASN1_UTF8STRING(nullptr, &p, len), ASN1_UTF8STRING_free};
+        if (utf8 && ASN1_STRING_get0_data(utf8.get()) != nullptr) {
+            return {reinterpret_cast<const char *>(ASN1_STRING_get0_data(utf8.get())),
+                    static_cast<std::size_t>(ASN1_STRING_length(utf8.get()))};
+        }
+    }
+    return {reinterpret_cast<const char *>(data), static_cast<std::size_t>(len)};
+}
+
+std::vector<std::string> extractSanUris(X509 *cert) {
+    std::vector<std::string> uris;
+    if (cert == nullptr) {
+        return uris;
+    }
+    std::unique_ptr<GENERAL_NAMES, decltype(&GENERAL_NAMES_free)> names{
+        static_cast<GENERAL_NAMES *>(X509_get_ext_d2i(cert, NID_subject_alt_name, nullptr, nullptr)),
+        GENERAL_NAMES_free};
+    if (!names) {
+        return uris;
+    }
+    const int count = sk_GENERAL_NAME_num(names.get());
+    for (int i = 0; i < count; ++i) {
+        const GENERAL_NAME *entry = sk_GENERAL_NAME_value(names.get(), i);
+        if (entry != nullptr && entry->type == GEN_URI && entry->d.uniformResourceIdentifier != nullptr) {
+            const unsigned char *ptr = ASN1_STRING_get0_data(entry->d.uniformResourceIdentifier);
+            const int len = ASN1_STRING_length(entry->d.uniformResourceIdentifier);
+            if (ptr != nullptr && len > 0) {
+                uris.emplace_back(reinterpret_cast<const char *>(ptr), static_cast<std::size_t>(len));
+            }
+        }
+    }
+    return uris;
+}
+
+std::string regexEscape(std::string_view input) {
+    std::string out;
+    out.reserve(input.size() * 2);
+    for (char ch : input) {
+        switch (ch) {
+        case '.': case '^': case '$': case '|': case '(': case ')':
+        case '[': case ']': case '{': case '}': case '*': case '+': case '?': case '\\':
+            out.push_back('\\');
+            [[fallthrough]];
+        default:
+            out.push_back(ch);
+        }
+    }
+    return out;
+}
+
+std::expected<void, std::string> verifySingleAttestationBundle(
+    const json &bundle,
+    std::string_view expected_sha256_hex,
+    std::string_view expected_repo,
+    std::string_view trusted_root_json) {
+    if (!bundle.is_object()) {
+        return std::unexpected("attestation bundle is not a JSON object");
+    }
+
+    // 1. Extract leaf certificate DER bytes.
+    std::string cert_b64;
+    if (const auto vm = bundle.find("verificationMaterial"); vm != bundle.end() && vm->is_object()) {
+        if (const auto cert = vm->find("certificate"); cert != vm->end() && cert->is_object()) {
+            if (const auto rb = cert->find("rawBytes"); rb != cert->end() && rb->is_string()) {
+                cert_b64 = rb->get<std::string>();
+            }
+        }
+        if (cert_b64.empty()) {
+            if (const auto chain = vm->find("x509CertificateChain");
+                chain != vm->end() && chain->is_object()) {
+                if (const auto certs = chain->find("certificates");
+                    certs != chain->end() && certs->is_array() && !certs->empty() &&
+                    (*certs)[0].is_object()) {
+                    if (const auto rb = (*certs)[0].find("rawBytes");
+                        rb != (*certs)[0].end() && rb->is_string()) {
+                        cert_b64 = rb->get<std::string>();
+                    }
+                }
+            }
+        }
+    }
+    if (cert_b64.empty()) {
+        return std::unexpected("attestation bundle missing signing certificate");
+    }
+    auto cert_der = decodeBase64Strict(cert_b64);
+    if (!cert_der) {
+        return std::unexpected("attestation certificate base64 decode failed");
+    }
+    const unsigned char *leaf_ptr = cert_der->data();
+    std::unique_ptr<X509, decltype(&X509_free)> leaf{
+        d2i_X509(nullptr, &leaf_ptr, static_cast<long>(cert_der->size())), X509_free};
+    if (!leaf) {
+        return std::unexpected("attestation certificate X.509 parse failed");
+    }
+
+    // 2. Build X509_STORE from trusted root (supports single JSON or NDJSON).
+    const std::string_view root_src =
+        trusted_root_json.empty() ? embeddedAttestRootJson() : trusted_root_json;
+    if (root_src.empty()) {
+        return std::unexpected("no Sigstore trusted root available");
+    }
+
+    struct X509StackDeleter {
+        void operator()(STACK_OF(X509) *s) const { sk_X509_free(s); }
+    };
+    std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> store{X509_STORE_new(), X509_STORE_free};
+    std::unique_ptr<STACK_OF(X509), X509StackDeleter> intermediates{sk_X509_new_null()};
+    std::vector<std::unique_ptr<X509, decltype(&X509_free)>> owned_intermediates;
+    if (!store || !intermediates) {
+        return std::unexpected("cannot allocate OpenSSL X509_STORE");
+    }
+    // Fulcio certificates are short-lived (10 min); validity is bound to signing time.
+    X509_STORE_set_flags(store.get(), X509_V_FLAG_NO_CHECK_TIME);
+
+    int loaded_roots = 0;
+    auto loadRootDoc = [&](const json &doc) {
+        const auto cas = doc.find("certificateAuthorities");
+        if (cas == doc.end() || !cas->is_array()) {
+            return;
+        }
+        for (const auto &ca : *cas) {
+            if (!ca.is_object()) continue;
+            const auto cc = ca.find("certChain");
+            if (cc == ca.end() || !cc->is_object()) continue;
+            const auto certs = cc->find("certificates");
+            if (certs == cc->end() || !certs->is_array()) continue;
+            for (const auto &c : *certs) {
+                if (!c.is_object()) continue;
+                const auto rb = c.find("rawBytes");
+                if (rb == c.end() || !rb->is_string()) continue;
+                auto der = decodeBase64Strict(rb->get<std::string>());
+                if (!der) continue;
+                const unsigned char *p = der->data();
+                std::unique_ptr<X509, decltype(&X509_free)> x{
+                    d2i_X509(nullptr, &p, static_cast<long>(der->size())), X509_free};
+                if (!x) continue;
+                if (X509_check_issued(x.get(), x.get()) == X509_V_OK) {
+                    if (X509_STORE_add_cert(store.get(), x.get()) == 1) {
+                        ++loaded_roots;
+                    }
+                } else {
+                    sk_X509_push(intermediates.get(), x.get());
+                    owned_intermediates.push_back(std::move(x));
+                }
+            }
+        }
+    };
+
+    const json whole = json::parse(root_src, nullptr, false);
+    if (!whole.is_discarded() && whole.is_object()) {
+        loadRootDoc(whole);
+    } else {
+        std::size_t pos = 0;
+        while (pos < root_src.size()) {
+            const std::size_t nl = root_src.find('\n', pos);
+            const std::string_view line =
+                nl == std::string_view::npos ? root_src.substr(pos) : root_src.substr(pos, nl - pos);
+            if (!trim(line).empty()) {
+                const json item = json::parse(line, nullptr, false);
+                if (!item.is_discarded() && item.is_object()) {
+                    loadRootDoc(item);
+                }
+            }
+            if (nl == std::string_view::npos) break;
+            pos = nl + 1;
+        }
+    }
+    if (loaded_roots == 0) {
+        return std::unexpected("Sigstore trusted root contained no root CA certificates");
+    }
+
+    std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> sctx{
+        X509_STORE_CTX_new(), X509_STORE_CTX_free};
+    if (!sctx || X509_STORE_CTX_init(sctx.get(), store.get(), leaf.get(), intermediates.get()) != 1) {
+        return std::unexpected("cannot initialize X.509 verification context");
+    }
+    if (X509_verify_cert(sctx.get()) != 1) {
+        const int err = X509_STORE_CTX_get_error(sctx.get());
+        return std::unexpected(
+            std::format("attestation certificate chain verification failed: {}",
+                        X509_verify_cert_error_string(err)));
+    }
+
+    // 3. Verify Fulcio OIDC issuer & GitHub Actions workflow SAN identity.
+    std::string issuer = extractFulcioExtensionString(leaf.get(), "1.3.6.1.4.1.57264.1.8");
+    if (issuer.empty()) {
+        issuer = extractFulcioExtensionString(leaf.get(), "1.3.6.1.4.1.57264.1.1");
+    }
+    if (issuer != "https://token.actions.githubusercontent.com") {
+        return std::unexpected(
+            std::format("attestation OIDC issuer mismatch: got \"{}\"", issuer));
+    }
+
+    const std::string src_repo = extractFulcioExtensionString(leaf.get(), "1.3.6.1.4.1.57264.1.12");
+    const std::string expected_repo_uri = std::format("https://github.com/{}", expected_repo);
+    if (!src_repo.empty() && src_repo != expected_repo_uri) {
+        return std::unexpected(
+            std::format("attestation source repository mismatch: got \"{}\"", src_repo));
+    }
+
+    const std::regex san_pattern(
+        std::format("^https://github\\.com/{}/\\.github/workflows/release\\.yml@refs/(heads/main|tags/v[0-9A-Za-z.+-]+)$",
+                    regexEscape(expected_repo)));
+    const auto uris = extractSanUris(leaf.get());
+    bool san_matched = false;
+    for (const auto &uri : uris) {
+        if (std::regex_match(uri, san_pattern)) {
+            san_matched = true;
+            break;
+        }
+    }
+    if (!san_matched) {
+        return std::unexpected("attestation certificate SAN did not match release.yml workflow");
+    }
+
+    // 4. Verify DSSE envelope signature using leaf public key.
+    const auto dsse = bundle.find("dsseEnvelope");
+    if (dsse == bundle.end() || !dsse->is_object()) {
+        return std::unexpected("attestation bundle missing dsseEnvelope");
+    }
+    const auto pt_it = dsse->find("payloadType");
+    const auto pl_it = dsse->find("payload");
+    const auto sigs_it = dsse->find("signatures");
+    if (pt_it == dsse->end() || !pt_it->is_string() || pl_it == dsse->end() || !pl_it->is_string() ||
+        sigs_it == dsse->end() || !sigs_it->is_array() || sigs_it->empty()) {
+        return std::unexpected("attestation dsseEnvelope is incomplete");
+    }
+    const std::string payload_type = pt_it->get<std::string>();
+    auto payload_bytes = decodeBase64Strict(pl_it->get<std::string>());
+    if (!payload_bytes) {
+        return std::unexpected("attestation DSSE payload base64 decode failed");
+    }
+    const std::string pae = std::format(
+        "DSSEv1 {} {} {} ", payload_type.size(), payload_type, payload_bytes->size()) +
+        std::string(reinterpret_cast<const char *>(payload_bytes->data()), payload_bytes->size());
+
+    EVP_PKEY *leaf_key = X509_get0_pubkey(leaf.get());
+    if (leaf_key == nullptr) {
+        return std::unexpected("attestation certificate has no public key");
+    }
+    const int key_id = EVP_PKEY_base_id(leaf_key);
+    const EVP_MD *md_alg = (key_id == EVP_PKEY_ED25519 || key_id == EVP_PKEY_ED448) ? nullptr : EVP_sha256();
+
+    bool dsse_sig_ok = false;
+    for (const auto &sig_entry : *sigs_it) {
+        if (!sig_entry.is_object()) continue;
+        const auto s_it = sig_entry.find("sig");
+        if (s_it == sig_entry.end() || !s_it->is_string()) continue;
+        auto sig_bytes = decodeBase64Strict(s_it->get<std::string>());
+        if (!sig_bytes) continue;
+        std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> vctx{
+            EVP_MD_CTX_new(), EVP_MD_CTX_free};
+        if (!vctx) continue;
+        if (EVP_DigestVerifyInit(vctx.get(), nullptr, md_alg, nullptr, leaf_key) == 1 &&
+            EVP_DigestVerify(vctx.get(), sig_bytes->data(), sig_bytes->size(),
+                             reinterpret_cast<const unsigned char *>(pae.data()), pae.size()) == 1) {
+            dsse_sig_ok = true;
+            break;
+        }
+    }
+    if (!dsse_sig_ok) {
+        return std::unexpected("attestation DSSE signature verification failed");
+    }
+
+    // 5. Verify in-toto statement subject digest matches expected SHA-256.
+    const std::string_view payload_view{
+        reinterpret_cast<const char *>(payload_bytes->data()), payload_bytes->size()};
+    const json stmt = json::parse(payload_view, nullptr, false);
+    if (stmt.is_discarded() || !stmt.is_object()) {
+        return std::unexpected("attestation DSSE payload is not valid JSON");
+    }
+    const auto type_it = stmt.find("_type");
+    if (type_it == stmt.end() || !type_it->is_string() ||
+        !startsWith(type_it->get<std::string>(), "https://in-toto.io/Statement/")) {
+        return std::unexpected("attestation payload is not an in-toto Statement");
+    }
+    const std::string want_hex = toLower(trim(expected_sha256_hex));
+    const auto subj_it = stmt.find("subject");
+    if (subj_it == stmt.end() || !subj_it->is_array()) {
+        return std::unexpected("attestation statement has no subjects");
+    }
+    for (const auto &subj : *subj_it) {
+        if (!subj.is_object()) continue;
+        const auto dig_it = subj.find("digest");
+        if (dig_it == subj.end() || !dig_it->is_object()) continue;
+        const auto sha_it = dig_it->find("sha256");
+        if (sha_it != dig_it->end() && sha_it->is_string() &&
+            toLower(trim(sha_it->get<std::string>())) == want_hex) {
+            return {};
+        }
+    }
+    return std::unexpected("attestation statement does not cover the downloaded SHA-256 digest");
+}
 
 struct ParsedUrl {
     std::string scheme;
@@ -713,6 +1097,151 @@ std::filesystem::path currentExecutablePath() {
 #endif
 }
 
+std::expected<void, std::string> verifyEd25519Signature(std::string_view message,
+                                                        std::string_view signature_b64,
+                                                        std::string_view public_key_b64) {
+    auto pub = decodeBase64Strict(public_key_b64);
+    if (!pub || pub->size() != 32) {
+        return std::unexpected("invalid Ed25519 public key");
+    }
+    auto sig = decodeBase64Strict(signature_b64);
+    if (!sig || sig->size() != 64) {
+        return std::unexpected("invalid Ed25519 signature");
+    }
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key{
+        EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, pub->data(), pub->size()),
+        EVP_PKEY_free};
+    if (!key) {
+        return std::unexpected("cannot load Ed25519 public key");
+    }
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx{
+        EVP_MD_CTX_new(), EVP_MD_CTX_free};
+    if (!ctx || EVP_DigestVerifyInit(ctx.get(), nullptr, nullptr, nullptr, key.get()) != 1) {
+        return std::unexpected("cannot initialize Ed25519 verifier");
+    }
+    if (EVP_DigestVerify(ctx.get(), sig->data(), sig->size(),
+                         reinterpret_cast<const unsigned char *>(message.data()),
+                         message.size()) != 1) {
+        return std::unexpected("Ed25519 signature verification failed");
+    }
+    return {};
+}
+
+std::expected<std::string, std::string> lookupSha256Sums(std::string_view sums_text,
+                                                         std::string_view asset_name) {
+    if (asset_name.empty() || !isSafeFilename(asset_name)) {
+        return std::unexpected("invalid asset filename for SHA256SUMS lookup");
+    }
+    std::size_t pos = 0;
+    while (pos < sums_text.size()) {
+        const std::size_t nl = sums_text.find('\n', pos);
+        std::string_view line =
+            nl == std::string_view::npos ? sums_text.substr(pos) : sums_text.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        const std::string trimmed = trim(line);
+        if (!trimmed.empty()) {
+            const std::size_t sep = trimmed.find_first_of(" \t");
+            if (sep != std::string::npos) {
+                const std::string_view digest_tok = std::string_view{trimmed}.substr(0, sep);
+                std::string name_tok = trim(std::string_view{trimmed}.substr(sep + 1));
+                if (!name_tok.empty() && name_tok.front() == '*') {
+                    name_tok.erase(name_tok.begin());
+                }
+                if (name_tok == asset_name) {
+                    return parseSha256ChecksumText(digest_tok);
+                }
+            }
+        }
+        if (nl == std::string_view::npos) break;
+        pos = nl + 1;
+    }
+    return std::unexpected(std::format("`{}` not listed in SHA256SUMS", asset_name));
+}
+
+std::expected<void, std::string> verifyBuildAttestationBundle(
+    std::string_view bundle_json,
+    std::string_view expected_sha256_hex,
+    std::string_view expected_repo,
+    std::string_view trusted_root_json) {
+    const json doc = json::parse(bundle_json, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return std::unexpected("invalid attestation JSON");
+    }
+    if (const auto arr = doc.find("attestations"); arr != doc.end() && arr->is_array()) {
+        if (arr->empty()) {
+            return std::unexpected("no build attestations found for this artifact");
+        }
+        std::string last_err = "attestation verification failed";
+        for (const auto &entry : *arr) {
+            if (!entry.is_object()) continue;
+            const auto b = entry.find("bundle");
+            if (b == entry.end() || !b->is_object()) continue;
+            if (auto res = verifySingleAttestationBundle(*b, expected_sha256_hex, expected_repo,
+                                                         trusted_root_json)) {
+                return {};
+            } else {
+                last_err = res.error();
+            }
+        }
+        return std::unexpected(last_err);
+    }
+    return verifySingleAttestationBundle(doc, expected_sha256_hex, expected_repo, trusted_root_json);
+}
+
+std::expected<std::string, std::string> fetchChannelPick(const UpdateCheckOptions &options,
+                                                         std::string_view channel,
+                                                         std::string_view api_base) {
+    std::vector<std::pair<std::string, std::string>> tries;
+    const std::string filename = std::format("{}.json", channel);
+    if (!options.channels_base.empty()) {
+        const std::string base = trimTrailingSlash(options.channels_base);
+        tries.emplace_back(std::format("{}/{}", base, filename), "application/json");
+    } else {
+        // 1. GitHub API contents endpoint on `channels` branch (when allowed)
+        tries.emplace_back(
+            std::format("{}/contents/{}?ref={}", api_base, filename, kDefaultChannelsRef),
+            "application/vnd.github.raw");
+        // 2. Raw / jsDelivr (respecting china_mirror)
+        const std::string raw_url =
+            std::format("{}/{}/{}", kDefaultRepoRaw, kDefaultChannelsRef, filename);
+        if (options.source == "github") {
+            const std::string u =
+                options.mirror.empty() ? raw_url : applyMirrorPrefix(options.mirror, raw_url);
+            tries.emplace_back(u, "application/json");
+        } else {
+            for (const auto &u : resolveSourceUrls(raw_url, options.china_mirror)) {
+                tries.emplace_back(u, "application/json");
+            }
+        }
+    }
+
+    std::string last_err = "cannot fetch channel release pick";
+    for (const auto &[url, accept] : tries) {
+        auto raw = fetchText(url, accept, options.timeout_sec);
+        if (!raw) {
+            last_err = raw.error();
+            continue;
+        }
+        const json doc = json::parse(*raw, nullptr, false);
+        if (doc.is_discarded() || !doc.is_object()) {
+            last_err = "channel pick is not valid JSON";
+            continue;
+        }
+        std::string version = trim(jsonString(doc, "version"));
+        if (!version.empty() && (version.front() == 'v' || version.front() == 'V')) {
+            version.erase(version.begin());
+        }
+        if (!parseSemVer(version).valid) {
+            last_err = std::format("channel pick named invalid version \"{}\"", version);
+            continue;
+        }
+        return "v" + version;
+    }
+    return std::unexpected(std::format("the {} channel release pick failed: {}", channel, last_err));
+}
+
 std::expected<std::string, std::string> fetchTagFromReleaseRedirect(std::string_view latest_url,
                                                                     int timeout_sec) {
     const auto parsed = parseHttpUrl(latest_url);
@@ -754,6 +1283,13 @@ std::expected<std::string, std::string> fetchTagFromReleaseRedirect(std::string_
 }
 
 std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &options) {
+    const std::string channel = options.channel.empty() ? "every" : toLower(trim(options.channel));
+    if (channel != "every" && channel != "stable" && channel != "daily") {
+        return std::unexpected(
+            std::format("unsupported update channel \"{}\"; expected every, stable, or daily",
+                        options.channel));
+    }
+
     const bool using_default_api =
         options.api_base.empty() && envString("LITEROUTER_UPDATE_API").empty();
     std::string api_base = options.api_base;
@@ -773,17 +1309,52 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
         release_base = trimTrailingSlash(std::move(release_base));
     }
 
+    const std::string pubkey_b64 = options.signing_public_key_b64.empty()
+                                       ? std::string{kReleaseSigningPublicKeyB64}
+                                       : options.signing_public_key_b64;
+
     std::string explicit_tag;
     std::string endpoint;
-    if (options.target_version.empty()) {
-        endpoint = api_base + "/releases/latest";
-    } else {
+    if (!options.target_version.empty()) {
         explicit_tag = options.target_version;
         if (!explicit_tag.empty() && explicit_tag.front() != 'v' && explicit_tag.front() != 'V') {
             explicit_tag = "v" + explicit_tag;
         }
         endpoint = api_base + "/releases/tags/" + explicit_tag;
+    } else if (channel != "every") {
+        auto picked = fetchChannelPick(options, channel, api_base);
+        if (!picked) {
+            return std::unexpected(picked.error());
+        }
+        explicit_tag = std::move(*picked);
+        endpoint = api_base + "/releases/tags/" + explicit_tag;
+    } else {
+        endpoint = api_base + "/releases/latest";
     }
+
+    auto verifySignedSumsIfPresent = [&](UpdateInfo &info, const std::string &sums_url,
+                                         const std::string &sig_url) -> std::expected<void, std::string> {
+        if (sums_url.empty() || sig_url.empty() || info.asset.name.empty()) {
+            return {};
+        }
+        auto sums_text = fetchText(sums_url, "text/plain", options.timeout_sec);
+        auto sig_text = fetchText(sig_url, "text/plain", options.timeout_sec);
+        if (!sums_text || !sig_text) {
+            // Older releases before signing was enabled may not carry SHA256SUMS.sig.
+            return {};
+        }
+        if (auto verified = verifyEd25519Signature(*sums_text, *sig_text, pubkey_b64); !verified) {
+            return std::unexpected(
+                std::format("release SHA256SUMS signature check failed: {}", verified.error()));
+        }
+        auto expected_sha = lookupSha256Sums(*sums_text, info.asset.name);
+        if (!expected_sha) {
+            return std::unexpected(expected_sha.error());
+        }
+        info.asset.sha256 = std::move(*expected_sha);
+        info.signature_verified = true;
+        return {};
+    };
 
     auto raw = fetchText(endpoint, "application/vnd.github+json", options.timeout_sec);
     if (!raw) {
@@ -795,7 +1366,7 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
         }
         // Unauthenticated api.github.com is capped at 60 req/hr per IP (common
         // on shared VPNs/NATs). Fall back to the web releases redirect, which
-        // has no API quota and still downloads + verifies the exact .sha256.
+        // has no API quota and still downloads + verifies SHA256SUMS.sig or .sha256.
         const std::string web_base =
             using_default_api ? std::string{kDefaultRepoWeb} : api_base;
         std::string fallback_tag = explicit_tag;
@@ -811,6 +1382,7 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
         UpdateInfo info;
         info.current_version = std::string{kVersion};
         info.tag = fallback_tag;
+        info.channel = channel;
         info.latest_version =
             (!fallback_tag.empty() && (fallback_tag.front() == 'v' || fallback_tag.front() == 'V'))
                 ? fallback_tag.substr(1)
@@ -828,6 +1400,11 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
             info.asset.name = wanted;
             info.asset.download_url = std::format("{}/{}", dl_base, wanted);
             info.asset.sha256_url = std::format("{}/{}.sha256", dl_base, wanted);
+            if (auto sig_res = verifySignedSumsIfPresent(
+                    info, dl_base + "/SHA256SUMS", dl_base + "/SHA256SUMS.sig");
+                !sig_res) {
+                return std::unexpected(sig_res.error());
+            }
         }
         return info;
     }
@@ -844,6 +1421,7 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
     UpdateInfo info;
     info.current_version = std::string{kVersion};
     info.tag = tag;
+    info.channel = channel;
     info.latest_version =
         (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V')) ? tag.substr(1) : tag;
     info.release_url = jsonString(doc, "html_url");
@@ -854,6 +1432,8 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
 
     const std::string wanted = expectedUpdateAssetName(info.tag, info.platform, options.kind);
     const std::string wanted_sha = wanted.empty() ? std::string{} : (wanted + ".sha256");
+    std::string sums_url;
+    std::string sig_url;
 
     if (!wanted.empty()) {
         if (const auto assets_it = doc.find("assets");
@@ -867,6 +1447,7 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
                     info.asset_available = true;
                     info.asset.name = name;
                     info.asset.download_url = jsonString(item, "browser_download_url");
+                    info.asset.api_url = jsonString(item, "url");
                     info.asset.size = jsonUint64(item, "size");
                     if (const std::string digest = jsonString(item, "digest"); !digest.empty()) {
                         if (auto parsed_digest = parseSha256ChecksumText(digest)) {
@@ -875,6 +1456,10 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
                     }
                 } else if (name == wanted_sha) {
                     info.asset.sha256_url = jsonString(item, "browser_download_url");
+                } else if (name == "SHA256SUMS") {
+                    sums_url = jsonString(item, "browser_download_url");
+                } else if (name == "SHA256SUMS.sig") {
+                    sig_url = jsonString(item, "browser_download_url");
                 }
             }
         }
@@ -883,6 +1468,11 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
             info.asset.name = wanted;
             info.asset.download_url = std::format("{}/{}", release_base, wanted);
             info.asset.sha256_url = std::format("{}/{}", release_base, wanted_sha);
+            sums_url = std::format("{}/SHA256SUMS", release_base);
+            sig_url = std::format("{}/SHA256SUMS.sig", release_base);
+        }
+        if (auto sig_res = verifySignedSumsIfPresent(info, sums_url, sig_url); !sig_res) {
+            return std::unexpected(sig_res.error());
         }
     }
 
@@ -893,11 +1483,18 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
     const UpdateInfo &info,
     const std::filesystem::path &destination_dir,
     std::function<void(std::uint64_t downloaded, std::uint64_t total)> progress,
-    int timeout_sec) {
+    int timeout_sec,
+    std::string_view mirror_prefix,
+    std::string_view attestation_api_base) {
     if (!info.asset_available || info.asset.download_url.empty() ||
         !isSafeFilename(info.asset.name)) {
         return std::unexpected(
             std::format("no release asset available for platform `{}`", info.platform));
+    }
+    if (!mirror_prefix.empty()) {
+        if (auto valid = validateUpdateMirror(mirror_prefix); !valid) {
+            return std::unexpected(valid.error());
+        }
     }
 
     std::string expected_sha = info.asset.sha256;
@@ -909,7 +1506,7 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
         expected_sha = std::move(*normalized);
     }
 
-    if (!info.asset.sha256_url.empty()) {
+    if (!info.signature_verified && !info.asset.sha256_url.empty()) {
         auto sha_text = fetchText(info.asset.sha256_url, "text/plain", std::min(timeout_sec, 30));
         if (!sha_text) {
             if (expected_sha.empty()) {
@@ -946,17 +1543,76 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
         destination_dir / ("." + info.asset.name + ".part." + hexId(6));
     const std::filesystem::path final_path = destination_dir / info.asset.name;
 
-    auto downloaded =
-        downloadFileStreaming(info.asset.download_url, temp_path, std::move(progress), timeout_sec);
+    const std::string primary_url =
+        mirror_prefix.empty() ? info.asset.download_url
+                              : applyMirrorPrefix(mirror_prefix, info.asset.download_url);
+    const bool used_mirror = primary_url != info.asset.download_url;
+
+    auto downloaded = downloadFileStreaming(primary_url, temp_path, progress, timeout_sec);
     if (!downloaded) {
-        return std::unexpected(downloaded.error());
+        // When github.com returns 502/503/504 on a direct download (not via user
+        // mirror), fall back to GitHub's API asset endpoint with Accept: octet-stream.
+        const bool busy_gateway =
+            downloaded.error().find("HTTP 502") != std::string::npos ||
+            downloaded.error().find("HTTP 503") != std::string::npos ||
+            downloaded.error().find("HTTP 504") != std::string::npos;
+        if (!used_mirror && busy_gateway && !info.asset.api_url.empty()) {
+            downloaded =
+                downloadFileStreaming(info.asset.api_url, temp_path, progress, timeout_sec);
+        }
+        if (!downloaded) {
+            if (used_mirror) {
+                return std::unexpected(
+                    std::format("through mirror {}: {}", trim(mirror_prefix), downloaded.error()));
+            }
+            return std::unexpected(downloaded.error());
+        }
     }
 
     if (downloaded->sha256 != expected_sha) {
         std::filesystem::remove(temp_path, ec);
+        if (used_mirror) {
+            return std::unexpected(
+                std::format("through mirror {}: SHA-256 checksum mismatch for `{}` (expected {}, got {})",
+                            trim(mirror_prefix), info.asset.name, expected_sha, downloaded->sha256));
+        }
         return std::unexpected(
             std::format("SHA-256 checksum mismatch for `{}` (expected {}, got {})",
                         info.asset.name, expected_sha, downloaded->sha256));
+    }
+
+    // Optional second-layer verification: GitHub SLSA Build Attestation.
+    // - Verified when signature_verified is true (or an explicit attestation_api_base is provided).
+    // - Invalid bundle or HTTP 404 is a hard refusal (file is deleted).
+    // - Network error / 403 / 429 / 5xx leaves attestation_verified = false with a note so
+    //   a GitHub API outage never blocks an Ed25519 + SHA-256 verified update.
+    bool attestation_verified = false;
+    std::string attestation_note;
+    std::string attest_base = trimTrailingSlash(std::string{attestation_api_base});
+    if (attest_base.empty() && info.signature_verified &&
+        startsWith(info.asset.download_url, "https://github.com/YangQi0408/literouter/")) {
+        attest_base = std::string{kDefaultUpdateApi};
+    }
+    if (!attest_base.empty()) {
+        const std::string attest_url =
+            std::format("{}/attestations/sha256:{}", attest_base, expected_sha);
+        auto attest_raw = fetchText(attest_url, "application/vnd.github+json", std::min(timeout_sec, 20));
+        if (!attest_raw) {
+            if (attest_raw.error().find("HTTP 404") != std::string::npos) {
+                std::filesystem::remove(temp_path, ec);
+                return std::unexpected(
+                    "GitHub reported no build attestation for this release artifact (HTTP 404)");
+            }
+            attestation_note = std::format("attestation unavailable ({})", attest_raw.error());
+        } else {
+            auto verified = verifyBuildAttestationBundle(*attest_raw, expected_sha);
+            if (!verified) {
+                std::filesystem::remove(temp_path, ec);
+                return std::unexpected(
+                    std::format("build attestation verification failed: {}", verified.error()));
+            }
+            attestation_verified = true;
+        }
     }
 
 #if defined(_WIN32)
@@ -976,6 +1632,9 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
         .file_path = final_path,
         .sha256 = std::move(downloaded->sha256),
         .bytes = downloaded->bytes,
+        .signature_verified = info.signature_verified,
+        .attestation_verified = attestation_verified,
+        .attestation_note = std::move(attestation_note),
     };
 }
 

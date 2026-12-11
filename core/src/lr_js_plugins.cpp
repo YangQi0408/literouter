@@ -419,6 +419,19 @@ json JsPlugins::describe(PluginLogins *logins) const {
         out.push_back({{"id", p->id}, {"enabled", p->enabled}, {"provider", p->declares_provider},
                        {"error", p->error}, {"failures", p->failures()}, {"options", p->options},
                        {"strategies", p->strategies()}, {"providers", p->presets}});
+        // Provenance lives in .literouter-meta.json, written by the marketplace.
+        // A locally installed plugin has none, and says so with empty strings
+        // rather than pretending to be official.
+        auto meta = readPluginMeta(directory_.empty() ? std::filesystem::path{} : directory_ / pathFromUtf8(p->id));
+        meta["enabled"] = p->enabled;
+        out.back()["version"] = meta.value("version", "");
+        out.back()["source"] = meta.value("source", "");
+        out.back()["official"] = meta.value("official", false);
+        out.back()["auto_update"] = meta.value("auto_update", "");
+        out.back()["auto_update_effective"] = pluginAutoUpdateEffective(meta);
+        out.back()["pinned"] = meta.value("pinned", false);
+        out.back()["latest_version"] = meta.value("latest_version", "");
+        out.back()["update_available"] = meta.value("update_available", false);
         if (p->enabled && p->provider && p->error.empty() && p->codex_login) out.back()["login"] = "codex";
         if (p->enabled && p->provider && p->error.empty() && p->oauth) {
             out.back()["login"] = "oauth2_pkce";
@@ -439,9 +452,24 @@ std::expected<void, std::string> JsPlugins::edit(std::string_view id, const json
     const auto path = directory_ / pathFromUtf8(id) / "literouter.json";
     auto doc = readObject(path);
     if (!doc.is_object()) return std::unexpected("Cannot read plugin settings");
+    // auto_update is provenance, not plugin settings: it lives in the meta file
+    // beside the manifest so reinstalling never resets the operator's choice.
+    std::optional<std::string> auto_update;
     for (auto it = change.begin(); it != change.end(); ++it) {
         if ((it.key() == "enabled" && it->is_boolean()) || (it.key() == "options" && it->is_object())) doc[it.key()] = *it;
-        else if (it.key() != "id") return std::unexpected("Invalid plugin settings");
+        else if (it.key() == "auto_update" && it->is_string() &&
+                 (it->get_ref<const std::string &>().empty() || *it == "on" || *it == "off")) {
+            auto_update = it->get<std::string>();
+        } else if (it.key() != "id") return std::unexpected("Invalid plugin settings");
+    }
+    if (auto_update) {
+        const auto dir = directory_ / pathFromUtf8(id);
+        auto meta = readPluginMeta(dir);
+        meta["auto_update"] = *auto_update;
+        meta["enabled"] = change.value("enabled", doc.value("enabled", false));
+        if (!writePluginMeta(dir, meta)) {
+            return std::unexpected("Cannot save plugin settings");
+        }
     }
     if (const auto options = change.find("options"); options != change.end()) {
         const auto ui = pluginUi(doc, id);

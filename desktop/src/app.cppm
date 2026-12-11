@@ -69,7 +69,15 @@ struct UpdateRuntime {
     }
 };
 
-void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent) {
+struct UpdatePreferences {
+    bool china_mirror = false;
+    std::string channel = "every";
+    std::string source = "auto";
+    std::string mirror;
+};
+
+void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent,
+                       UpdatePreferences prefs = {}) {
     {
         std::scoped_lock lock{runtime->mutex};
         if (runtime->state.checking || runtime->state.installing) {
@@ -82,9 +90,13 @@ void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent) {
         }
         ++runtime->state.generation;
     }
-    std::thread([runtime = std::move(runtime), silent] {
+    std::thread([runtime = std::move(runtime), silent, prefs = std::move(prefs)] {
         literouter::UpdateCheckOptions opts;
         opts.kind = literouter::UpdateChannelKind::Desktop;
+        opts.china_mirror = prefs.china_mirror;
+        opts.channel = prefs.channel.empty() ? "every" : prefs.channel;
+        opts.source = prefs.source.empty() ? "auto" : prefs.source;
+        opts.mirror = prefs.mirror;
         auto result = literouter::checkForUpdate(opts);
         std::scoped_lock lock{runtime->mutex};
         runtime->state.checking = false;
@@ -102,7 +114,8 @@ void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent) {
 void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
                          literouter::UpdateInfo info,
                          std::filesystem::path executable,
-                         std::vector<std::string> relaunch_args) {
+                         std::vector<std::string> relaunch_args,
+                         std::string mirror_prefix = {}) {
     {
         std::scoped_lock lock{runtime->mutex};
         if (runtime->state.checking || runtime->state.installing) {
@@ -120,7 +133,8 @@ void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
     }
     std::thread([runtime = std::move(runtime), info = std::move(info),
                  executable = std::move(executable),
-                 relaunch_args = std::move(relaunch_args)] {
+                 relaunch_args = std::move(relaunch_args),
+                 mirror_prefix = std::move(mirror_prefix)] {
         const std::filesystem::path download_dir = literouter::defaultStateDir() / "updates";
         auto downloaded = literouter::downloadAndVerifyUpdate(
             info, download_dir,
@@ -131,7 +145,8 @@ void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
                     runtime->state.total = total;
                 }
                 ++runtime->state.generation;
-            });
+            },
+            300, mirror_prefix);
         if (!downloaded) {
             std::scoped_lock lock{runtime->mutex};
             runtime->state.installing = false;
@@ -4724,6 +4739,17 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
         badges.Add(BadgePill(std::format("{} {}", plugin.failures,
                                          tr({"failures", "次失败"})), ToneRole::Error));
     }
+    if (!plugin.version.empty()) {
+        badges.Add(BadgePill(std::format("v{}", plugin.version), ToneRole::Info));
+    }
+    if (plugin.official) {
+        badges.Add(BadgePill(tr({"official", "官方"}), ToneRole::Ok));
+    }
+    if (plugin.update_available && !plugin.latest_version.empty()) {
+        badges.Add(BadgePill(std::format("{} {}", tr({"update", "可更新"}),
+                                         plugin.latest_version),
+                             ToneRole::Warn, true));
+    }
 
     return Card(Column {
         Row {
@@ -4772,6 +4798,11 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
                         });
                     }),
                 true),
+            plugin.update_available
+                ? TonalBtn(Button(tr({"Update", "更新"})).With(Enabled(!busy)).OnClick([=] {
+                      post("/plugins/update", pluginUpdateRequest(plugin.id));
+                  }), true)
+                : View{},
             TonalBtn(
                 Button(tr({"Options", "选项"})).OnClick([=] {
                     options = PluginOptions{.open = true, .id = plugin.id, .options = plugin.options,
@@ -4784,6 +4815,26 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
                     .With(Enabled(!busy))
                     .OnClick([=] { removal = PluginRemoval{.open = true, .id = plugin.id}; }),
                 false),
+        }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+        // Provenance and the per-plugin update policy. The switch writes the
+        // explicit "on"/"off" choice; the effective flag below it is what the
+        // gateway's hourly pass actually obeys, and pinning turns it off.
+        Row {
+            Caption(tr({"Auto-update", "自动更新"})),
+            Switch(tr({"Auto-update", "自动更新"}), plugin.auto_update == "on")
+                .With(Enabled(!busy && !plugin.pinned))
+                .OnChanged([=](bool value) {
+                    if (!busy && !plugin.pinned && value != (plugin.auto_update == "on")) {
+                        post("/plugins",
+                             pluginAutoUpdateRequest(plugin.id, value ? "on" : "off"));
+                    }
+                }),
+            Text(plugin.auto_update_effective
+                     ? tr({"updates automatically", "会自动更新"})
+                     : tr({"updates manually", "需手动更新"}),
+                 TextRole::Label)
+                .With(Grow()),
+            plugin.source.empty() ? View{} : Caption(plugin.source),
         }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
         plugin.actions.empty()
             ? View{}
@@ -5338,14 +5389,18 @@ View MarketRow(const MarketEntry &entry, State<std::string> key, std::function<v
     auto busy = UseState(false);
     auto tasks = UseTaskScope();
     const std::string credential = key;
-    const Label description = marketDescription(entry.id);
+    const Label description = marketSummary(entry);
 
     return Card(Column {
         Row {
             Column {
                 Row {
-                    Text(entry.id).LineLimit(1).With(Grow()),
+                    Text(entry.name.empty() ? entry.id : entry.name)
+                        .LineLimit(1)
+                        .With(Grow()),
                     BadgePill(tr(marketKindLabel(entry.kind))),
+                    entry.official ? View{BadgePill(tr({"official", "官方"}), ToneRole::Ok)}
+                                   : View{},
                 }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
                 description.en == nullptr || *description.en == '\0'
                     ? View{}
@@ -6055,6 +6110,22 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                                      tr({"plugins", "个插件"})),
                          TextRole::Label)
                         .With(Grow()),
+                    OutlinedBtn(Button(tr({"Check updates", "检查更新"})).OnClick([=] {
+                        if (busy) {
+                            return;
+                        }
+                        busy = true;
+                        tasks.Launch([=]() -> Task<void> {
+                            Reply reply = co_await send(*http, credential, HttpMethod::Post,
+                                                        "/plugins/check-updates",
+                                                        pluginCheckUpdatesRequest(false));
+                            busy = false;
+                            toast.Show(reply.reachable() && reply.ok()
+                                           ? tr({"Update check finished", "更新检查完成"})
+                                           : tr({"Update check failed", "更新检查失败"}));
+                            saved();
+                        });
+                    })),
                     Button(tr({"Install plugin", "安装插件"})).OnClick([=] {
                         install = PluginInstall{.open = true};
                     }),
@@ -6230,9 +6301,11 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                 section_body = SettingCard(SettingsSection::Telemetry, data, drafts,
                                            key, saved);
             } else if (current_section == SettingsSection::Updates) {
-                section_body = UpdatesPanel(update_state.Get(), find_setting("check_updates"),
-                                            data, drafts, key, saved, on_check_update,
-                                            on_install_update);
+                section_body = Column {
+                    UpdatesPanel(update_state.Get(), nullptr, data, drafts, key, saved,
+                                 on_check_update, on_install_update),
+                    SettingCard(SettingsSection::Updates, data, drafts, key, saved),
+                }.With(Spacing(14.0F), CrossAlign(CrossAxisAlignment::Stretch));
             } else {
                 section_body = Column {
                     Card(Column {
@@ -6776,8 +6849,20 @@ View Console(State<bool> dark, State<bool> chinese) {
         });
     };
 
+    const auto currentUpdatePrefs = [=]() -> UpdatePreferences {
+        UpdatePreferences prefs;
+        if (auto store = literouter::ConfigStore::load(literouter::defaultConfigPath())) {
+            const auto &s = store->config().server;
+            prefs.china_mirror = s.china_mirror;
+            prefs.channel = s.update_channel;
+            prefs.source = s.update_source;
+            prefs.mirror = s.update_mirror;
+        }
+        return prefs;
+    };
+
     const auto triggerCheck = [=](bool silent) {
-        launchUpdateCheck(update_runtime.Get(), silent);
+        launchUpdateCheck(update_runtime.Get(), silent, currentUpdatePrefs());
         watchUpdate();
     };
 
@@ -6787,7 +6872,7 @@ View Console(State<bool> dark, State<bool> chinese) {
             return;
         }
         launchUpdateInstall(update_runtime.Get(), snap.info, appExecutablePath(),
-                            autostartArguments(last_args));
+                            autostartArguments(last_args), currentUpdatePrefs().mirror);
         watchUpdate();
     };
 

@@ -81,7 +81,11 @@
     "compaction_model": "",       // 用于生成摘要的模型（走正常路由）；留空则只做确定性摘录
     "compaction_keep_recent": 8,  // 原样保留的最近消息条数
     "compaction_timeout_sec": 30, // 摘要模型调用超时（秒），超时后回退到摘录
-    "check_updates": true         // 桌面应用启动时是否自动静默检查 GitHub Releases 新版本
+    "check_updates": true,        // 桌面应用启动时是否自动静默检查 GitHub Releases 新版本
+    "china_mirror": false,        // 优先走逐字节一致的国内镜像（jsDelivr）拉取插件目录与通道清单
+    "update_channel": "every",    // 应用更新通道：every | stable | daily
+    "update_source": "auto",      // 更新源策略：auto | github
+    "update_mirror": ""           // 可选 GitHub 下载镜像前缀（如 https://gh-proxy.com/）
   },
 
   "providers": [
@@ -189,6 +193,10 @@
 | `compaction_keep_recent` | `int` | `8` | 原样保留的最近消息条数。裁剪只发生在报文前缀，因此最近一轮对话始终完整；system/developer 指令永不丢弃。 |
 | `compaction_timeout_sec` | `int` | `30` | 摘要模型调用的超时时间（秒）。超时或报错时请求仍会继续，只是改用摘录式摘要。该调用的 token 与花费会计入中转站统计。 |
 | `check_updates` | `bool` | `true` | 桌面应用启动时是否自动静默检查新版本（默认开启）。设为 `false` 后仅在手动点击「检查更新」或运行 `literouter update` 时联网查询。 |
+| `china_mirror` | `bool` | `false` | **国内镜像总开关**。开启后，对受信任 GitHub 仓库的原始文件（插件市场索引、更新通道清单）优先通过 `cdn.jsdelivr.net/gh/...` 拉取，失败自动回退直连 GitHub；绝不自动经过第三方不可信代理。 |
+| `update_channel` | `string` | `"every"` | 应用更新通道：`every`（每次发布）、`stable`（稳定通道）或 `daily`（每日通道）。`stable` 与 `daily` 通过主仓库 `channels` 分支上的 `<channel>.json` 确定目标版本。 |
+| `update_source` | `string` | `"auto"` | 更新元数据来源策略：`auto`（允许国内镜像回退）或 `github`（仅访问 GitHub 端点）。 |
+| `update_mirror` | `string` | `""` | 可选的 GitHub 下载镜像前缀（如 `https://gh-proxy.com/`），仅拼接在 GitHub 发布资产 URL 前面用于下载大文件；元数据和密码学校验（SHA-256、Ed25519 签名、SLSA 构建证明）仍严格执行。 |
 
 ### HTTPS 监听
 

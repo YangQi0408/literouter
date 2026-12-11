@@ -5221,7 +5221,14 @@ void group42SecurityRegressions(StubRelay &relay) {
                          actual.aws_access_key == provider.aws_access_key && actual.aws_session_token == provider.aws_session_token,
                      "a redacted save lost or expanded stored credentials");
         LR_CHECK_MSG(actual.headers == provider.headers, "redacted headers changed on disk");
-        LR_CHECK_MSG(saved->toJson().find("_source") == std::string::npos, "API metadata was persisted");
+        // Named explicitly: a bare `_source` substring also matches the real
+        // `server.update_source` field, which is config, not API metadata.
+        for (const auto *metadata : {"\"api_key_source\"", "\"aws_access_key_source\"",
+                                     "\"aws_secret_key_source\"", "\"aws_session_token_source\"",
+                                     "\"headers_source\""}) {
+            LR_CHECK_MSG(saved->toJson().find(metadata) == std::string::npos,
+                         std::string{"API metadata was persisted: "} + metadata);
+        }
     }
     entry["aws_session_token_clear"] = true;
     entry["headers_clear"] = json::array({"authorization"});

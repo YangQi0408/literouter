@@ -390,6 +390,10 @@ ServerConfig serverFromJson(const json &node) {
     out.compaction_keep_recent = readInt(node, "compaction_keep_recent", out.compaction_keep_recent);
     out.compaction_timeout_sec = readInt(node, "compaction_timeout_sec", out.compaction_timeout_sec);
     out.check_updates = readBool(node, "check_updates", out.check_updates);
+    out.china_mirror = readBool(node, "china_mirror", out.china_mirror);
+    out.update_channel = readString(node, "update_channel", out.update_channel);
+    out.update_source = readString(node, "update_source", out.update_source);
+    out.update_mirror = readString(node, "update_mirror", out.update_mirror);
     return out;
 }
 
@@ -423,6 +427,10 @@ json serverToJson(const ServerConfig &value) {
     node["compaction_keep_recent"] = value.compaction_keep_recent;
     node["compaction_timeout_sec"] = value.compaction_timeout_sec;
     node["check_updates"] = value.check_updates;
+    node["china_mirror"] = value.china_mirror;
+    node["update_channel"] = value.update_channel;
+    node["update_source"] = value.update_source;
+    node["update_mirror"] = value.update_mirror;
     return node;
 }
 

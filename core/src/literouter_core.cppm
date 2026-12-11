@@ -333,6 +333,20 @@ struct ServerConfig {
     // checks (`literouter update` and the desktop Updates panel) still work
     // when this is false.
     bool check_updates = true;
+    // Prefer byte-identical mirrors in China (jsDelivr for trusted GitHub
+    // plugin/channel files) before direct GitHub endpoints. Never routes
+    // through untrusted proxies automatically.
+    bool china_mirror = false;
+    // Release channel for self-update: "every" (latest release), "stable", or
+    // "daily" (resolved via the repository's `channels` branch).
+    std::string update_channel = "every";
+    // Release metadata source: "auto" (GitHub API with web/CDN fallback) or
+    // "github" (strict GitHub-only mode).
+    std::string update_source = "auto";
+    // Optional custom GitHub download mirror prefix (e.g.
+    // "https://gh-proxy.com/") applied only to GitHub release asset downloads.
+    // Metadata, signatures, and checksums are still verified strictly.
+    std::string update_mirror;
 };
 
 // Scheme-aware listener URL, with IPv6 brackets; path may be empty.
@@ -1543,6 +1557,9 @@ enum class UpdateChannelKind {
 struct UpdateAsset {
     std::string name;
     std::string download_url;
+    // GitHub API asset URL (`https://api.github.com/repos/.../releases/assets/<id>`)
+    // used as an automatic fallback when github.com download endpoints return 502/503/504.
+    std::string api_url;
     std::string sha256_url;
     std::string sha256;
     std::uint64_t size = 0;
@@ -1552,23 +1569,40 @@ struct UpdateInfo {
     std::string current_version;
     std::string latest_version;
     std::string tag;
+    std::string channel = "every";
     std::string release_url;
     std::string release_notes;
     std::string published_at;
     std::string platform;
     bool update_available = false;
     bool asset_available = false;
+    bool signature_verified = false;
+    bool attestation_verified = false;
+    std::string attestation_note;
     UpdateAsset asset;
 };
 
 struct UpdateCheckOptions {
     UpdateChannelKind kind = UpdateChannelKind::Cli;
-    // Empty checks the latest release; otherwise a specific tag such as "v0.8.0" or "0.8.0".
+    // Empty checks the latest release (or channel pick); otherwise a specific tag such as "v0.8.0".
     std::string target_version;
+    // Release channel: "every" (default), "stable", or "daily".
+    std::string channel = "every";
+    // Update source policy: "auto" (default) or "github".
+    std::string source = "auto";
+    // Optional GitHub download mirror prefix ("off" or "direct" disables any configured mirror).
+    std::string mirror;
+    // When true, prefer jsDelivr before raw.githubusercontent.com for channel metadata.
+    bool china_mirror = false;
     // Optional overrides; empty falls back to LITEROUTER_UPDATE_API / GitHub Releases API
     // and LITEROUTER_RELEASE_BASE.
     std::string api_base;
     std::string release_base;
+    // Optional override for channel JSON base URL and attestation API base URL (mostly for tests).
+    std::string channels_base;
+    std::string attestation_api_base;
+    // Optional base64-encoded 32-byte Ed25519 public key override (for tests).
+    std::string signing_public_key_b64;
     int timeout_sec = 20;
 };
 
@@ -1576,6 +1610,9 @@ struct UpdateDownloadResult {
     std::filesystem::path file_path;
     std::string sha256;
     std::uint64_t bytes = 0;
+    bool signature_verified = false;
+    bool attestation_verified = false;
+    std::string attestation_note;
 };
 
 struct UpdateApplyResult {
@@ -1585,6 +1622,33 @@ struct UpdateApplyResult {
     std::filesystem::path staged_path;
     std::string message;
 };
+
+// Source & mirror resolution helpers (byte-identical China mirrors + custom GitHub mirror prefix).
+// Returns the jsDelivr URL for trusted GitHub raw files, or empty if no byte-identical mirror applies.
+std::string chinaFirstUrl(std::string_view url);
+// Returns ordered candidate URLs to fetch: China mirror first when enabled, then official URL,
+// then optional fallback mirror when LITEROUTER_MIRRORS=on.
+std::vector<std::string> resolveSourceUrls(std::string_view url, bool china_mirror = false);
+// Validates a custom GitHub download mirror prefix (must be http:// or https:// with host, or empty/"off"/"direct").
+std::expected<void, std::string> validateUpdateMirror(std::string_view prefix);
+// Prepends a mirror prefix to github.com / *.githubusercontent.com URLs; non-GitHub URLs are returned unchanged.
+std::string applyMirrorPrefix(std::string_view prefix, std::string_view url);
+
+// Cryptographic verification helpers for release manifests and SLSA build attestations.
+// Verifies a base64-encoded 64-byte Ed25519 signature over `message` using a base64-encoded 32-byte public key.
+std::expected<void, std::string> verifyEd25519Signature(std::string_view message,
+                                                        std::string_view signature_b64,
+                                                        std::string_view public_key_b64);
+// Parses a `SHA256SUMS` manifest (multiple `<hex>  <filename>` lines) and returns the digest for `asset_name`.
+std::expected<std::string, std::string> lookupSha256Sums(std::string_view sums_text,
+                                                         std::string_view asset_name);
+// Verifies a GitHub/Sigstore SLSA attestation bundle JSON against the embedded Fulcio root,
+// expected OIDC issuer, workflow SAN regex, and target SHA-256 hex digest.
+std::expected<void, std::string> verifyBuildAttestationBundle(
+    std::string_view bundle_json,
+    std::string_view expected_sha256_hex,
+    std::string_view expected_repo = "YangQi0408/literouter",
+    std::string_view trusted_root_json = {});
 
 // SemVer X.Y.Z comparison (leading 'v' ignored). Returns -1, 0, or +1.
 int compareVersions(std::string_view a, std::string_view b);
@@ -1604,12 +1668,15 @@ std::filesystem::path currentExecutablePath();
 
 // Query GitHub Releases (or a configured mirror/API override) and compare with kVersion.
 std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &options = {});
-// Download the release asset into destination_dir and strictly verify its SHA-256 digest.
+// Download the release asset into destination_dir and strictly verify its SHA-256 digest
+// (and optional Ed25519 / SLSA build attestation when available).
 std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
     const UpdateInfo &info,
     const std::filesystem::path &destination_dir,
     std::function<void(std::uint64_t downloaded, std::uint64_t total)> progress = {},
-    int timeout_sec = 300);
+    int timeout_sec = 300,
+    std::string_view mirror_prefix = {},
+    std::string_view attestation_api_base = {});
 // Atomically replace the standalone CLI executable with a verified binary.
 std::expected<UpdateApplyResult, std::string> applyCliUpdate(
     const std::filesystem::path &verified_binary,
