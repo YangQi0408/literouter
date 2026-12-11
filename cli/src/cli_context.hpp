@@ -38,5 +38,6 @@ void register_explain(CLI::App &root, Context &ctx);
 void register_bench(CLI::App &root, Context &ctx);
 void register_replay(CLI::App &root, Context &ctx);
 void register_plugins(CLI::App &root, Context &ctx);
+void register_update(CLI::App &root, Context &ctx);
 
 } // namespace lrcli

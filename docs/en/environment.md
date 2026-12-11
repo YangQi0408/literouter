@@ -16,6 +16,9 @@ This document lists all environment variables supported by `literouter`, their d
 | `HTTPS_PROXY` / `HTTP_PROXY` etc. | Standard proxy variables: an `https` upstream uses `HTTPS_PROXY`, falling back to `HTTP_PROXY` | Unset (direct) | Core |
 | `NO_PROXY` / `no_proxy` | Comma-separated bypass list (domain suffixes, IPs, CIDR); matches connect directly | Unset (everything proxied) | Core |
 | `NO_COLOR` | Adheres to no-color.org; disables ANSI terminal colors when set | Unset (colors enabled) | CLI |
+| `LITEROUTER_RELEASE_BASE` | Mirror base URL for built-in update downloads and `install.sh` | GitHub Releases | Core / Scripts |
+| `LITEROUTER_UPDATE_API` | API base URL override for built-in release metadata queries | `https://api.github.com/repos/YangQi0408/literouter` | Core |
+| `LITEROUTER_NO_UPDATE_CHECK` | Set to `1` to skip the desktop app's automatic startup update check | Unset (follows `server.check_updates`) | Desktop |
 
 ---
 

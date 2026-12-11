@@ -126,6 +126,7 @@ AppConfig fullyPopulated() {
     config.server.response_cache_ttl_sec = 300;
     config.server.response_cache_max_entries = 64;
     config.server.otlp_endpoint = "http://127.0.0.1:4318";
+    config.server.check_updates = false;
 
     ProviderConfig primary;
     primary.id = "primary";
@@ -241,6 +242,7 @@ void checkServerEqual(const literouter::ServerConfig &actual,
     LR_CHECK_EQ(actual.response_cache_ttl_sec, expected.response_cache_ttl_sec);
     LR_CHECK_EQ(actual.response_cache_max_entries, expected.response_cache_max_entries);
     LR_CHECK_EQ(actual.otlp_endpoint, expected.otlp_endpoint);
+    LR_CHECK_EQ(actual.check_updates, expected.check_updates);
 }
 
 void checkProviderEqual(const ProviderConfig &actual, const ProviderConfig &expected,
@@ -1456,6 +1458,9 @@ void testServerCompactionDefaults() {
     LR_CHECK_MSG(parsed->server.compaction_timeout_sec == fallback.compaction_timeout_sec,
                  std::format("compaction_timeout_sec: reader={} contract={}",
                              parsed->server.compaction_timeout_sec, fallback.compaction_timeout_sec));
+    LR_CHECK_MSG(parsed->server.check_updates == fallback.check_updates,
+                 std::format("check_updates: reader={} contract={}",
+                             parsed->server.check_updates, fallback.check_updates));
 }
 
 int main() {

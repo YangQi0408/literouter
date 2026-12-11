@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
     lrcli::register_bench(app, ctx);
     lrcli::register_replay(app, ctx);
     lrcli::register_plugins(app, ctx);
+    lrcli::register_update(app, ctx);
 
     if (argc < 2) {
         std::cout << app.help() << "\n";

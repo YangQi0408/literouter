@@ -80,7 +80,8 @@
     "compact_after_turns": 0,     // 助手轮数超过该值才压缩上下文；0 表示关闭
     "compaction_model": "",       // 用于生成摘要的模型（走正常路由）；留空则只做确定性摘录
     "compaction_keep_recent": 8,  // 原样保留的最近消息条数
-    "compaction_timeout_sec": 30  // 摘要模型调用超时（秒），超时后回退到摘录
+    "compaction_timeout_sec": 30, // 摘要模型调用超时（秒），超时后回退到摘录
+    "check_updates": true         // 桌面应用启动时是否自动静默检查 GitHub Releases 新版本
   },
 
   "providers": [
@@ -187,6 +188,7 @@
 | `compaction_model` | `string` | `""` | 负责写摘要的模型名，走**正常路由表**解析，因此摘要模型可以落在另一条中转站上。留空时使用确定性的摘录式压缩（免费、即时，但会丢失文件路径和工具输出）；填写后会额外发一次模型请求，失败或超时自动回退到摘录。该名字来自服务端配置，客户端不能在请求里选择摘要去向。 |
 | `compaction_keep_recent` | `int` | `8` | 原样保留的最近消息条数。裁剪只发生在报文前缀，因此最近一轮对话始终完整；system/developer 指令永不丢弃。 |
 | `compaction_timeout_sec` | `int` | `30` | 摘要模型调用的超时时间（秒）。超时或报错时请求仍会继续，只是改用摘录式摘要。该调用的 token 与花费会计入中转站统计。 |
+| `check_updates` | `bool` | `true` | 桌面应用启动时是否自动静默检查新版本（默认开启）。设为 `false` 后仅在手动点击「检查更新」或运行 `literouter update` 时联网查询。 |
 
 ### HTTPS 监听
 

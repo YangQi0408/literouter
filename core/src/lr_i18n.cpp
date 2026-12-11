@@ -455,6 +455,25 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
      "每个候选目标只能指定 provider、group 或 route 中的一项"},
     {"group name must not be empty", "分组名称不能为空"},
     {"direct", "直连"},
+    // ── Built-in self-update ────────────────────────────────────────────────
+    {"Check for updates and upgrade literouter in place", "检查新版本并原地升级 literouter"},
+    {"Only check for a newer release without downloading or installing", "仅检查是否有新版本，不下载也不安装"},
+    {"Install a specific release tag (e.g. v0.8.0)", "安装指定版本标签（如 v0.8.0）"},
+    {"Reinstall even if already on the target version", "即使已在目标版本也强制重新安装"},
+    {"Override the release download mirror base URL", "覆盖发布产物下载镜像基址"},
+    {"Current version", "当前版本"},
+    {"Latest version", "最新版本"},
+    {"Platform", "当前平台"},
+    {"Status", "状态"},
+    {"Release URL", "发布页"},
+    {"Asset", "安装包"},
+    {"Up to date", "已是最新版本"},
+    {"Update available", "发现新版本"},
+    {"Downloading and verifying SHA-256...", "正在下载并校验 SHA-256…"},
+    {"SHA-256 verified", "SHA-256 校验通过"},
+    {"Updated successfully", "更新成功"},
+    {"No prebuilt release asset is available for this platform", "当前平台没有可用的预编译发布产物"},
+    {"Restart any running literouter service to use the new version", "如有正在运行的 literouter 服务，请重启以生效"},
 };
 
 std::atomic<Lang> g_current_lang{Lang::Auto};

@@ -1564,6 +1564,8 @@ int main() {
                      "compaction_model belongs to Compaction");
         LR_CHECK_MSG(settingsSectionOfKey("persist_telemetry") == SettingsSection::Telemetry,
                      "persist_telemetry belongs to Telemetry");
+        LR_CHECK_MSG(settingsSectionOfKey("check_updates") == SettingsSection::Updates,
+                     "check_updates belongs to Updates");
         LR_CHECK_MSG(settingsSectionOfKey("unknown") == SettingsSection::Configuration,
                      "unknown keys stay in Configuration");
         LR_CHECK_MSG(settingsSectionForIssue("server.port") == SettingsSection::Connection,
@@ -1573,7 +1575,7 @@ int main() {
                      "provider paths map to Configuration");
         LR_CHECK_MSG(settingsSectionForIssue("no-dot") == SettingsSection::Configuration,
                      "a path without a dot maps to Configuration");
-        for (std::size_t i = 0; i < 6; ++i) {
+        for (std::size_t i = 0; i < 7; ++i) {
             const Label label = settingsSectionLabel(static_cast<SettingsSection>(i));
             LR_CHECK_MSG(label.en != nullptr && *label.en != '\0', "a section has an English label");
             LR_CHECK_MSG(label.zh != nullptr && *label.zh != '\0', "a section has a Chinese label");
@@ -1853,6 +1855,22 @@ int main() {
         LR_CHECK(!resolveLinuxSchemaDataDirs(nullptr, already.c_str(), fallbacks).has_value());
 
         fs::remove_all(tmp_root, ec);
+    }
+
+    LR_GROUP("built-in update helpers respect opt-out and format progress");
+    {
+        LR_CHECK(shouldAutoCheckUpdates(nullptr, true));
+        LR_CHECK(shouldAutoCheckUpdates("", true));
+        LR_CHECK(!shouldAutoCheckUpdates(nullptr, false));
+        LR_CHECK(!shouldAutoCheckUpdates("1", true));
+        LR_CHECK(!shouldAutoCheckUpdates("true", true));
+        LR_CHECK_EQ(formatUpdateProgress(512, 1024), std::string{"512 B / 1.0 KB (50%)"});
+        LR_CHECK_EQ(formatUpdateProgress(2048, 0), std::string{"2.0 KB"});
+
+        std::string err;
+        const std::string written = setSetting(providerDocument(), "check_updates", "false", err);
+        LR_CHECK_MSG(err.empty(), err);
+        LR_CHECK_MSG(written.find("\"check_updates\": false") != std::string::npos, written);
     }
     return LR_SUMMARY("desktop console logic");
 }

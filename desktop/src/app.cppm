@@ -29,9 +29,135 @@ struct Options {
     // True when this process started the gateway, which is the only case in
     // which exiting may stop it. An attached window leaves the listener alone.
     bool serving = false;
+    bool auto_check_updates = true;
 };
 
 Options options;
+
+// ── built-in self-update runtime ────────────────────────────────────────────
+//
+// Network checks and downloads run on a short-lived worker thread (never on the
+// UI thread) and publish plain snapshots behind a mutex so HuxerUI only mutates
+// State<T> from its own event loop.
+struct UpdateSnapshot {
+    bool checking = false;
+    bool installing = false;
+    bool checked = false;
+    bool applied = false;
+    bool restart_required = false;
+    std::uint64_t downloaded = 0;
+    std::uint64_t total = 0;
+    literouter::UpdateInfo info;
+    std::string staged_path;
+    std::string status_message;
+    std::string error;
+    std::uint64_t generation = 0;
+};
+
+struct UpdateRuntime {
+    std::mutex mutex;
+    UpdateSnapshot state;
+
+    UpdateSnapshot snapshot() {
+        std::scoped_lock lock{mutex};
+        return state;
+    }
+
+    bool busy() {
+        std::scoped_lock lock{mutex};
+        return state.checking || state.installing;
+    }
+};
+
+void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent) {
+    {
+        std::scoped_lock lock{runtime->mutex};
+        if (runtime->state.checking || runtime->state.installing) {
+            return;
+        }
+        runtime->state.checking = true;
+        if (!silent) {
+            runtime->state.error.clear();
+            runtime->state.status_message.clear();
+        }
+        ++runtime->state.generation;
+    }
+    std::thread([runtime = std::move(runtime), silent] {
+        literouter::UpdateCheckOptions opts;
+        opts.kind = literouter::UpdateChannelKind::Desktop;
+        auto result = literouter::checkForUpdate(opts);
+        std::scoped_lock lock{runtime->mutex};
+        runtime->state.checking = false;
+        if (result) {
+            runtime->state.checked = true;
+            runtime->state.info = std::move(*result);
+            runtime->state.error.clear();
+        } else if (!silent) {
+            runtime->state.error = result.error();
+        }
+        ++runtime->state.generation;
+    }).detach();
+}
+
+void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
+                         literouter::UpdateInfo info,
+                         std::filesystem::path executable,
+                         std::vector<std::string> relaunch_args) {
+    {
+        std::scoped_lock lock{runtime->mutex};
+        if (runtime->state.checking || runtime->state.installing) {
+            return;
+        }
+        runtime->state.installing = true;
+        runtime->state.applied = false;
+        runtime->state.restart_required = false;
+        runtime->state.downloaded = 0;
+        runtime->state.total = info.asset.size;
+        runtime->state.staged_path.clear();
+        runtime->state.status_message.clear();
+        runtime->state.error.clear();
+        ++runtime->state.generation;
+    }
+    std::thread([runtime = std::move(runtime), info = std::move(info),
+                 executable = std::move(executable),
+                 relaunch_args = std::move(relaunch_args)] {
+        const std::filesystem::path download_dir = literouter::defaultStateDir() / "updates";
+        auto downloaded = literouter::downloadAndVerifyUpdate(
+            info, download_dir,
+            [&runtime](std::uint64_t done, std::uint64_t total) {
+                std::scoped_lock lock{runtime->mutex};
+                runtime->state.downloaded = done;
+                if (total > 0) {
+                    runtime->state.total = total;
+                }
+                ++runtime->state.generation;
+            });
+        if (!downloaded) {
+            std::scoped_lock lock{runtime->mutex};
+            runtime->state.installing = false;
+            runtime->state.error = downloaded.error();
+            ++runtime->state.generation;
+            return;
+        }
+        auto applied = literouter::applyDesktopUpdate(
+            downloaded->file_path, executable, relaunch_args, true);
+        std::scoped_lock lock{runtime->mutex};
+        runtime->state.installing = false;
+        if (!applied) {
+            runtime->state.error = applied.error();
+            runtime->state.staged_path = literouter::pathToUtf8(downloaded->file_path);
+        } else {
+            runtime->state.applied = applied->applied;
+            runtime->state.restart_required = applied->restart_required;
+            runtime->state.staged_path = literouter::pathToUtf8(applied->staged_path);
+            runtime->state.status_message = applied->message;
+            if (!applied->applied) {
+                runtime->state.error.clear();
+            }
+        }
+        ++runtime->state.generation;
+    }).detach();
+}
 
 // The gateway this process hosts, or nothing when the window attached to one
 // somebody else started. Held in a unique_ptr so a failed start leaves no
@@ -5258,9 +5384,142 @@ View MarketRow(const MarketEntry &entry, State<std::string> key, std::function<v
 }
 
 [[huxerui::composable]]
+View UpdatesPanel(const UpdateSnapshot &update, const Setting *auto_check_setting,
+                  State<PageData> data, State<SettingDrafts> drafts, State<std::string> key,
+                  std::function<void()> on_saved, std::function<void()> on_check,
+                  std::function<void()> on_install) {
+    const ThemeSpec &theme = UseTheme();
+    const auto clipboard = UseApplication().Clipboard();
+    const std::string current_ver = std::format("v{}", literouter::kVersion);
+    const std::string platform = literouter::currentUpdatePlatform();
+
+    Views overview_rows;
+    overview_rows.Add(
+        SectionTitle(tr({"Application version", "应用版本"}),
+                     tr({"Checks GitHub Releases and verifies SHA-256 before installing",
+                         "从 GitHub Releases 检查更新，并在安装前严格校验 SHA-256"})));
+    overview_rows.Add(FactRow(tr({"Current version", "当前版本"}), current_ver));
+    overview_rows.Add(FactRow(tr({"Platform", "当前平台"}), platform));
+    if (auto_check_setting != nullptr) {
+        overview_rows.Add(SettingRow(*auto_check_setting, data, drafts, key, on_saved)
+                              .Key("check_updates"));
+    }
+    overview_rows.Add(Row {
+        Button(update.checking ? tr({"Checking...", "检查中…"})
+                               : tr({"Check for updates", "检查更新"}))
+            .With(Enabled(!update.checking && !update.installing))
+            .OnClick(std::move(on_check)),
+        update.checked && !update.info.update_available
+            ? View{BadgePill(tr({"Up to date", "已是最新版本"}), ToneRole::Ok, true)}
+            : View{},
+    }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)));
+
+    Views cards;
+    cards.Add(Card(Column { std::move(overview_rows) }
+                       .With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)))
+                  .Key("updates-overview"));
+
+    if (update.checking) {
+        cards.Add(TonalCard(Busy(tr({"Checking GitHub Releases...", "正在检查 GitHub Releases…"})))
+                      .Key("updates-checking"));
+    } else if (update.checked && update.info.update_available) {
+        Views avail;
+        avail.Add(Row {
+            SectionTitle(std::format("{} {} → {}", tr({"Update available", "发现新版本"}),
+                                     current_ver, update.info.tag),
+                         update.info.published_at)
+                .With(Grow()),
+            BadgePill(update.info.tag, ToneRole::Info, true),
+        }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+        if (update.info.asset_available) {
+            avail.Add(FactRow(tr({"Package", "安装包"}),
+                              update.info.asset.size > 0
+                                  ? std::format("{} ({})", update.info.asset.name,
+                                                humanBytes(update.info.asset.size))
+                                  : update.info.asset.name));
+        } else {
+            avail.Add(Caption(tr({"No prebuilt desktop package is published for this platform.",
+                                  "当前平台没有可用的预编译桌面安装包。"})));
+        }
+        if (update.installing) {
+            avail.Add(TonalCard(Row {
+                Busy(std::format("{} {}",
+                                 tr({"Downloading & verifying SHA-256...", "正在下载并校验 SHA-256…"}),
+                                 formatUpdateProgress(update.downloaded, update.total))),
+            }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center))));
+        }
+        if (!update.info.release_notes.empty()) {
+            const std::string preview =
+                update.info.release_notes.size() > 1600
+                    ? update.info.release_notes.substr(0, 1600) + "\n…"
+                    : update.info.release_notes;
+            avail.Add(Column {
+                Caption(tr({"Release notes", "更新说明"})),
+                Text(preview, TextRole::Body)
+                    .Style(TextStyle{.font = Font::System(12.5F),
+                                     .foreground = theme.colors.on_surface}),
+            }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch), Padding(10.0F),
+                   Background(theme.colors.surface_container),
+                   CornerRadius(theme.shapes.small)));
+        }
+        Views actions;
+        if (update.info.asset_available) {
+            actions.Add(
+                Button(update.installing ? tr({"Installing...", "正在更新…"})
+                                         : tr({"Download & install", "下载并更新"}))
+                    .With(Enabled(!update.checking && !update.installing))
+                    .OnClick(std::move(on_install)));
+        }
+        if (!update.info.release_url.empty()) {
+            const std::string release_url = update.info.release_url;
+            actions.Add(OutlinedBtn(
+                Button(tr({"Copy release URL", "复制发布页链接"}))
+                    .OnClick([clipboard, release_url] { clipboard->WriteText(release_url); })));
+        }
+        avail.Add(Row { std::move(actions) }.With(Spacing(10.0F),
+                                                  CrossAlign(CrossAxisAlignment::Center)));
+        cards.Add(TonalCard(Column { std::move(avail) }
+                                .With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+                            true)
+                      .Key("updates-available"));
+    }
+
+    if (!update.status_message.empty() || !update.error.empty()) {
+        Views result_rows;
+        if (!update.error.empty()) {
+            result_rows.Add(BadgePill(tr({"Update failed", "更新失败"}), ToneRole::Error, true));
+            result_rows.Add(ErrorText(update.error));
+        } else {
+            result_rows.Add(BadgePill(
+                update.applied ? tr({"Update ready", "更新已就绪"})
+                               : tr({"Verified package ready", "安装包已校验"}),
+                update.applied ? ToneRole::Ok : ToneRole::Warn, true));
+            result_rows.Add(Body(update.status_message));
+        }
+        if (!update.staged_path.empty()) {
+            const std::string staged = update.staged_path;
+            result_rows.Add(Row {
+                Mono(staged, 12.0F, theme.colors.on_surface_variant).With(Grow()),
+                OutlinedBtn(Button(tr({"Copy path", "复制路径"}))
+                                .OnClick([clipboard, staged] { clipboard->WriteText(staged); })),
+            }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)));
+        }
+        cards.Add(Card(Column { std::move(result_rows) }
+                           .With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)))
+                      .Key("updates-result"));
+    }
+
+    return Column { std::move(cards) }.With(Spacing(14.0F),
+                                            CrossAlign(CrossAxisAlignment::Stretch));
+}
+
+[[huxerui::composable]]
 View PageView(std::size_t index, State<std::string> key, State<std::array<std::size_t, 3>> counts,
               State<int> warnings, State<GatewayState> gateway,
-              std::function<void(std::size_t)> on_navigate) {
+              State<std::size_t> settings_section, State<UpdateSnapshot> update_state,
+              std::function<void(std::size_t)> on_navigate,
+              std::function<void()> on_check_update,
+              std::function<void()> on_install_update) {
     auto data = UseState(PageData{});
     auto busy = UseState(true);
     auto revision = UseState(0);
@@ -5300,8 +5559,6 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
     auto log_seq = UseState<std::uint64_t>(0);
     auto drafts = UseState(SettingDrafts{});
     auto saving = UseState(false);
-    auto settings_section = UseState<std::size_t>(
-        static_cast<std::size_t>(SettingsSection::Connection));
     auto cache_confirm = UseState(false);
     auto show_key = UseState(false);
     auto toast = UseToast();
@@ -5822,15 +6079,16 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                 }.With(ScrollBar(), Grow()),
             }.With(Spacing(14.0F), Grow(), CrossAlign(CrossAxisAlignment::Stretch));
         } else {
-            // Six sections live behind a left rail. The rail is inside the page
+            // Seven sections live behind a left rail. The rail is inside the page
             // so the main sidebar keeps the six top-level destinations fixed.
-            const std::array<Label, 6> section_labels{
+            const std::array<Label, 7> section_labels{
                 settingsSectionLabel(SettingsSection::Connection),
                 settingsSectionLabel(SettingsSection::Routing),
                 settingsSectionLabel(SettingsSection::Cache),
                 settingsSectionLabel(SettingsSection::Compaction),
                 settingsSectionLabel(SettingsSection::Telemetry),
                 settingsSectionLabel(SettingsSection::Configuration),
+                settingsSectionLabel(SettingsSection::Updates),
             };
             std::vector<NavigationItem> section_items;
             for (const Label &label : section_labels) {
@@ -5971,6 +6229,10 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
             } else if (current_section == SettingsSection::Telemetry) {
                 section_body = SettingCard(SettingsSection::Telemetry, data, drafts,
                                            key, saved);
+            } else if (current_section == SettingsSection::Updates) {
+                section_body = UpdatesPanel(update_state.Get(), find_setting("check_updates"),
+                                            data, drafts, key, saved, on_check_update,
+                                            on_install_update);
             } else {
                 section_body = Column {
                     Card(Column {
@@ -6267,7 +6529,9 @@ void InstallShell(ApplicationContext &context) {
 View Sidebar(State<std::size_t> selected, State<bool> dark, State<bool> chinese,
              State<std::array<std::size_t, 3>> counts, State<int> warnings,
              State<GatewayState> gateway, State<std::string> key,
-             std::function<void()> on_service) {
+             State<UpdateSnapshot> update_state,
+             std::function<void()> on_service,
+             std::function<void()> on_open_updates) {
     const ThemeSpec &theme = UseTheme();
     const ApplicationHandle application = UseApplication();
     const auto clipboard = application.Clipboard();
@@ -6352,6 +6616,18 @@ View Sidebar(State<std::size_t> selected, State<bool> dark, State<bool> chinese,
     sidebar.Add(NavigationPane(std::move(items), selected, true)
                     .OnChanged([selected](std::size_t index) { selected = index; }));
     sidebar.Add(Spacer().With(Grow(1.0F)));
+    if (const UpdateSnapshot &up = update_state.Get(); up.checked && up.info.update_available) {
+        sidebar.Add(
+            TonalCard(
+                Row {
+                    glyph(Ico::Download, 15.0F, theme.colors.on_primary_container),
+                    Caption(std::format("{} {}", tr({"Update", "发现新版"}), up.info.tag))
+                        .With(Grow()),
+                    TextBtn(Button(tr({"View", "查看"})).OnClick(on_open_updates)),
+                }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+                true)
+                .Key("sidebar-update-banner"));
+    }
     sidebar.Add(Divider());
     sidebar.Add(Row {
         Caption(tr({"Start at login", "开机自启"})).With(Grow()),
@@ -6459,16 +6735,69 @@ View ServiceCard(State<bool> open, State<std::string> key, std::function<void()>
 [[huxerui::composable]]
 View Console(State<bool> dark, State<bool> chinese) {
     auto selected = UseState<std::size_t>(0);
+    auto settings_section = UseState<std::size_t>(
+        static_cast<std::size_t>(SettingsSection::Connection));
     auto key = UseState(std::string{});
     auto counts = UseState(std::array<std::size_t, 3>{});
     auto warnings = UseState(0);
     auto gateway = UseState(GatewayState::Online);
     auto service = UseState(false);
+    auto update_state = UseState(UpdateSnapshot{});
+    auto update_runtime = UseState(std::make_shared<UpdateRuntime>());
+    auto update_tasks = UseTaskScope();
+    auto toast = UseToast();
     const ThemeSpec &theme = UseTheme();
     const ApplicationHandle application = UseApplication();
     const WindowHandle window = UseWindow();
     const auto model = UseService<ShellModel>();
     const bool tray_available = application.SystemTray().IsAvailable();
+
+    const auto watchUpdate = [=]() {
+        const auto runtime = update_runtime.Get();
+        update_tasks.Launch([=]() -> Task<void> {
+            std::uint64_t seen = update_state->generation;
+            while (true) {
+                const UpdateSnapshot snap = runtime->snapshot();
+                if (snap.generation != seen) {
+                    seen = snap.generation;
+                    update_state = snap;
+                    if (snap.restart_required) {
+                        toast.Show(tr({"Update ready; restarting...", "更新已就绪，正在重启…"}));
+                        co_await Delay(std::chrono::milliseconds(400));
+                        application.Quit();
+                        co_return;
+                    }
+                }
+                if (!snap.checking && !snap.installing) {
+                    co_return;
+                }
+                co_await Delay(std::chrono::milliseconds(120));
+            }
+        });
+    };
+
+    const auto triggerCheck = [=](bool silent) {
+        launchUpdateCheck(update_runtime.Get(), silent);
+        watchUpdate();
+    };
+
+    const auto triggerInstall = [=]() {
+        const UpdateSnapshot snap = update_state.Get();
+        if (!snap.checked || !snap.info.update_available || !snap.info.asset_available) {
+            return;
+        }
+        launchUpdateInstall(update_runtime.Get(), snap.info, appExecutablePath(),
+                            autostartArguments(last_args));
+        watchUpdate();
+    };
+
+    // Silent background update check once on startup when enabled.
+    Lifecycle([=] {
+        if (shouldAutoCheckUpdates(std::getenv("LITEROUTER_NO_UPDATE_CHECK"),
+                                   options.auto_check_updates)) {
+            triggerCheck(true);
+        }
+    });
 
     // The tray handler has no composition context, so the handle it needs is
     // published here for the lifetime of this window and cleared on unmount.
@@ -6508,11 +6837,17 @@ View Console(State<bool> dark, State<bool> chinese) {
     (void)chinese.Get();
 
     return Row {
-        Sidebar(selected, dark, chinese, counts, warnings, gateway, key,
-                [service] { service = true; }),
+        Sidebar(selected, dark, chinese, counts, warnings, gateway, key, update_state,
+                [service] { service = true; },
+                [selected, settings_section] {
+                    settings_section = static_cast<std::size_t>(SettingsSection::Updates);
+                    selected = std::size_t{5};
+                }),
         Divider(Axis::Vertical),
-        PageView(selected, key, counts, warnings, gateway,
-                 [selected](std::size_t page) { selected = page; })
+        PageView(selected, key, counts, warnings, gateway, settings_section, update_state,
+                 [selected](std::size_t page) { selected = page; },
+                 [triggerCheck] { triggerCheck(false); },
+                 triggerInstall)
             .Key(selected.Get()),
     }
         .With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.surface))
@@ -6612,6 +6947,7 @@ export int configureDesktop(int argc, char **argv) {
         return 1;
     }
     literouter::AppConfig config = store->config();
+    options.auto_check_updates = config.server.check_updates;
     // `--port` is an override for this run only, exactly as the CLI's flag is:
     // it must reach the listener, not just the address the window prints. The
     // flag was parsed and then dropped, so `--serve --port 0` probed the

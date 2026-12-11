@@ -389,6 +389,7 @@ ServerConfig serverFromJson(const json &node) {
     out.compaction_model = readString(node, "compaction_model");
     out.compaction_keep_recent = readInt(node, "compaction_keep_recent", out.compaction_keep_recent);
     out.compaction_timeout_sec = readInt(node, "compaction_timeout_sec", out.compaction_timeout_sec);
+    out.check_updates = readBool(node, "check_updates", out.check_updates);
     return out;
 }
 
@@ -421,6 +422,7 @@ json serverToJson(const ServerConfig &value) {
     node["compaction_model"] = value.compaction_model;
     node["compaction_keep_recent"] = value.compaction_keep_recent;
     node["compaction_timeout_sec"] = value.compaction_timeout_sec;
+    node["check_updates"] = value.check_updates;
     return node;
 }
 

@@ -80,7 +80,8 @@ You can override the default configuration path at any time via:
     "compact_after_turns": 0,     // Compact when assistant turns exceed this; 0 disables
     "compaction_model": "",       // Model used to write the summary (normal routing); empty means deterministic excerpts
     "compaction_keep_recent": 8,  // Recent messages kept verbatim
-    "compaction_timeout_sec": 30  // Summarizer deadline in seconds; extraction fallback on timeout
+    "compaction_timeout_sec": 30, // Summarizer deadline in seconds; extraction fallback on timeout
+    "check_updates": true         // Silently check GitHub Releases for updates when the desktop app starts
   },
 
   "providers": [
@@ -187,6 +188,7 @@ You can override the default configuration path at any time via:
 | `compaction_model` | `string` | `""` | Model that writes the summary, resolved through the **normal route table**, so the summarizer may live on a different relay. Empty means deterministic excerpts (free, instant, but file paths and tool output are lost). When set, one extra model call is made; failure or timeout falls back to excerpts. The name comes from server config, so a client cannot choose where the extra call goes. |
 | `compaction_keep_recent` | `int` | `8` | Recent messages kept verbatim. The cut is always a prefix cut, so the newest exchange stays intact; system/developer instructions are never dropped. |
 | `compaction_timeout_sec` | `int` | `30` | Deadline for the summarization call, in seconds. On timeout or error the request still proceeds with an excerpt summary. The extra call's tokens and cost are recorded against that relay. |
+| `check_updates` | `bool` | `true` | Whether the desktop app checks GitHub Releases once silently at startup (default `true`). When `false`, updates are checked only manually from Settings or via `literouter update`. |
 
 ### HTTPS listener
 

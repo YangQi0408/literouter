@@ -329,6 +329,10 @@ struct ServerConfig {
     // still proceeds, with the extraction summary: a slow summarizer must not
     // turn into a failed request.
     int compaction_timeout_sec = 30;
+    // Automatically check GitHub Releases once on desktop startup. Manual
+    // checks (`literouter update` and the desktop Updates panel) still work
+    // when this is false.
+    bool check_updates = true;
 };
 
 // Scheme-aware listener URL, with IPv6 brackets; path may be empty.
@@ -1526,6 +1530,98 @@ std::string humanUptime(double seconds);
 std::string hexId(std::size_t bytes = 8);
 double nowUnix();
 void ensureLocalTimezone();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Built-in self-update (release check, verified download, safe apply)
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum class UpdateChannelKind {
+    Cli,     // standalone `literouter` binary
+    Desktop, // desktop distribution (Linux tarball, macOS .app zip, Windows setup.exe)
+};
+
+struct UpdateAsset {
+    std::string name;
+    std::string download_url;
+    std::string sha256_url;
+    std::string sha256;
+    std::uint64_t size = 0;
+};
+
+struct UpdateInfo {
+    std::string current_version;
+    std::string latest_version;
+    std::string tag;
+    std::string release_url;
+    std::string release_notes;
+    std::string published_at;
+    std::string platform;
+    bool update_available = false;
+    bool asset_available = false;
+    UpdateAsset asset;
+};
+
+struct UpdateCheckOptions {
+    UpdateChannelKind kind = UpdateChannelKind::Cli;
+    // Empty checks the latest release; otherwise a specific tag such as "v0.8.0" or "0.8.0".
+    std::string target_version;
+    // Optional overrides; empty falls back to LITEROUTER_UPDATE_API / GitHub Releases API
+    // and LITEROUTER_RELEASE_BASE.
+    std::string api_base;
+    std::string release_base;
+    int timeout_sec = 20;
+};
+
+struct UpdateDownloadResult {
+    std::filesystem::path file_path;
+    std::string sha256;
+    std::uint64_t bytes = 0;
+};
+
+struct UpdateApplyResult {
+    bool applied = false;
+    bool restart_required = false;
+    bool launched_installer = false;
+    std::filesystem::path staged_path;
+    std::string message;
+};
+
+// SemVer X.Y.Z comparison (leading 'v' ignored). Returns -1, 0, or +1.
+int compareVersions(std::string_view a, std::string_view b);
+// Platform key matching GitHub Release asset naming:
+// "linux-x86_64", "macos-arm64", "windows-x86_64", or "unsupported".
+std::string currentUpdatePlatform();
+// Canonical asset filename for a release tag, platform, and target channel.
+std::string expectedUpdateAssetName(std::string_view tag, std::string_view platform,
+                                    UpdateChannelKind kind);
+// Parse the 64-hex SHA-256 digest from a `.sha256` file or `sha256:<hex>` string.
+std::expected<std::string, std::string> parseSha256ChecksumText(std::string_view text);
+// Stream-hash a local file using SHA-256 and return lowercase 64-char hex.
+std::expected<std::string, std::string> sha256FileHex(const std::filesystem::path &path);
+// Resolve the running executable path (POSIX /proc/self/exe, macOS _NSGetExecutablePath,
+// Windows GetModuleFileNameW).
+std::filesystem::path currentExecutablePath();
+
+// Query GitHub Releases (or a configured mirror/API override) and compare with kVersion.
+std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &options = {});
+// Download the release asset into destination_dir and strictly verify its SHA-256 digest.
+std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
+    const UpdateInfo &info,
+    const std::filesystem::path &destination_dir,
+    std::function<void(std::uint64_t downloaded, std::uint64_t total)> progress = {},
+    int timeout_sec = 300);
+// Atomically replace the standalone CLI executable with a verified binary.
+std::expected<UpdateApplyResult, std::string> applyCliUpdate(
+    const std::filesystem::path &verified_binary,
+    const std::filesystem::path &current_executable);
+// Apply a verified desktop release artifact (Linux tarball, macOS .app zip, or Windows setup.exe).
+// When restart_required is true, the caller should exit promptly so the detached helper or
+// installer can complete the swap and relaunch.
+std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
+    const std::filesystem::path &verified_artifact,
+    const std::filesystem::path &current_executable,
+    const std::vector<std::string> &relaunch_args = {},
+    bool relaunch = true);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Internationalisation (i18n)

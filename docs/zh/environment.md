@@ -16,6 +16,9 @@
 | `HTTPS_PROXY` / `HTTP_PROXY` 等 | 标准代理环境变量，`https` 上游走 `HTTPS_PROXY`，未设时回退 `HTTP_PROXY` | 未设置 (直连) | 核心 |
 | `NO_PROXY` / `no_proxy` | 逗号分隔的直连名单（域名后缀、IP、CIDR），命中者不经过代理 | 未设置 (全部走代理) | 核心 |
 | `NO_COLOR` | 遵循 no-color.org 规范，设为非空值时禁用终端彩色输出 | 未设置 (开启彩色) | CLI |
+| `LITEROUTER_RELEASE_BASE` | 覆盖内置更新与安装脚本下载发布产物的镜像基址 | GitHub Releases 官方地址 | 核心 / 脚本 |
+| `LITEROUTER_UPDATE_API` | 覆盖内置更新查询最新版本元数据所用的 API 基址 | `https://api.github.com/repos/YangQi0408/literouter` | 核心 |
+| `LITEROUTER_NO_UPDATE_CHECK` | 设为 `1` 时禁用桌面应用启动时的自动静默更新检查 | 未设置 (受 `server.check_updates` 控制) | 桌面端 |
 
 ---
 

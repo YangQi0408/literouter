@@ -604,6 +604,7 @@ def window_env(display):
     env = dict(os.environ)
     env["DISPLAY"] = display
     env["GDK_BACKEND"] = "x11"
+    env["LITEROUTER_NO_UPDATE_CHECK"] = "1"
     env.pop("WAYLAND_DISPLAY", None)
     return env
 

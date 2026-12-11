@@ -1131,6 +1131,7 @@ inline std::vector<Setting> readSettings(const Json &server) {
     const Label cache{"Response cache", "响应缓存"};
     const Label compaction{"Compaction", "上下文压缩"};
     const Label telemetry{"Logs and telemetry", "日志与遥测"};
+    const Label updates{"Updates", "软件更新"};
 
     add("host", {"Listen host", "监听地址"}, connection, "text", 0, 0, {}, {});
     add("port", {"Port", "端口"}, connection, "number", 0, 65535,
@@ -1178,6 +1179,9 @@ inline std::vector<Setting> readSettings(const Json &server) {
     add("traffic_bucket_count", {"Traffic buckets", "流量桶数量"}, telemetry, "number", 2, 10000);
     add("otlp_endpoint", {"OTLP endpoint", "OTLP 端点"}, telemetry, "text", 0, 0, {},
         {"Empty disables export", "留空表示不导出"});
+    add("check_updates", {"Check for updates at startup", "启动时自动检查更新"}, updates, "switch",
+        0, 0, {},
+        {"Silently checks GitHub Releases once on launch", "启动时在后台静默检查一次 GitHub Releases 新版本"});
     return out;
 }
 
@@ -2120,7 +2124,7 @@ inline std::string setSetting(std::string_view json, std::string_view key, std::
     }
     if (field.is_boolean() || key == "reload_on_change" || key == "pass_through_unknown" ||
         key == "skip_open_circuits" || key == "log_bodies" || key == "persist_telemetry" ||
-        key == "api_key_clear") {
+        key == "check_updates" || key == "api_key_clear") {
         field = value == "true";
         return out.dump(2);
     }
@@ -2137,6 +2141,7 @@ enum class SettingsSection : std::size_t {
     Compaction,
     Telemetry,
     Configuration,
+    Updates,
 };
 
 inline SettingsSection settingsSectionOfKey(std::string_view key) {
@@ -2162,6 +2167,9 @@ inline SettingsSection settingsSectionOfKey(std::string_view key) {
         key == "traffic_bucket_count" || key == "otlp_endpoint") {
         return SettingsSection::Telemetry;
     }
+    if (key == "check_updates") {
+        return SettingsSection::Updates;
+    }
     return SettingsSection::Configuration;
 }
 
@@ -2177,6 +2185,8 @@ inline Label settingsSectionLabel(SettingsSection section) {
             return {"Compaction", "上下文压缩"};
         case SettingsSection::Telemetry:
             return {"Logs & Telemetry", "日志与遥测"};
+        case SettingsSection::Updates:
+            return {"Updates", "软件更新"};
         case SettingsSection::Configuration:
         default:
             return {"Configuration File", "配置文件"};
@@ -4477,6 +4487,25 @@ inline std::optional<std::string> resolveLinuxSchemaDataDirs(
     }
     return joined;
 #endif
+}
+
+inline bool shouldAutoCheckUpdates(const char *no_update_env, bool config_check_updates) {
+    if (no_update_env != nullptr && *no_update_env != '\0') {
+        const std::string val = lower(no_update_env);
+        if (val == "1" || val == "true" || val == "yes") {
+            return false;
+        }
+    }
+    return config_check_updates;
+}
+
+inline std::string formatUpdateProgress(std::uint64_t downloaded, std::uint64_t total) {
+    if (total > 0) {
+        const double pct =
+            std::min(100.0, 100.0 * static_cast<double>(downloaded) / static_cast<double>(total));
+        return std::format("{} / {} ({:.0f}%)", humanBytes(downloaded), humanBytes(total), pct);
+    }
+    return humanBytes(downloaded);
 }
 
 } // namespace lrdesktop
