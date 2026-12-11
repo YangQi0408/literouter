@@ -16,12 +16,12 @@ def main():
     parser.add_argument('--binary', required=True, type=Path)
     args = parser.parse_args()
     binary = args.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix='literouter-cli-smoke-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='gale-cli-smoke-') as temporary:
         root = Path(temporary)
         config = root / 'fresh' / 'config.json'
-        env = os.environ.copy() | {'LITEROUTER_CONFIG': str(config),
-            'LITEROUTER_STATE_DIR': str(root / 'state'), 'LITEROUTER_LANG': 'en'}
-        for key in ['LITEROUTER_PROXY', 'HTTPS_PROXY', 'https_proxy',
+        env = os.environ.copy() | {'GALE_CONFIG': str(config),
+            'GALE_STATE_DIR': str(root / 'state'), 'GALE_LANG': 'en'}
+        for key in ['GALE_PROXY', 'HTTPS_PROXY', 'https_proxy',
                     'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy']:
             env.pop(key, None)
 
@@ -46,7 +46,7 @@ def main():
                 port = None
                 for _ in range(120):
                     assert process.poll() is None, (root / 'serve.log').read_text(encoding='utf-8')
-                    records = list((root / 'state').glob('literouter-*.pid'))
+                    records = list((root / 'state').glob('gale-*.pid'))
                     if records:
                         port = json.loads(records[0].read_text(encoding='utf-8'))['port']
                         break
@@ -95,7 +95,7 @@ def main():
                 assert not removed['cleanup_pending'] and not any(item['id'] == 'example-provider' for item in removed['plugins']), removed
                 assert not (config.parent / 'plugins' / 'example-provider').exists()
                 connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
-                connection.request('POST', '/__literouter/shutdown')
+                connection.request('POST', '/__gale/shutdown')
                 response = connection.getresponse()
                 assert response.status == 200
                 response.read()

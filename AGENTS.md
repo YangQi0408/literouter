@@ -1,4 +1,4 @@
-# AGENTS.md — literouter 项目 Agent 操作指南
+# AGENTS.md — gale 项目 Agent 操作指南
 
 本文件是任何 AI Agent（如 Claude, Pi, Codex, Cursor 等）在进入本仓库执行任务时的**最高优先级开发规范与操作守则**。在进行任何代码修改、构建或测试前，请务必完整阅读并严格遵守。
 
@@ -6,12 +6,12 @@
 
 ## 1. 项目定位与工程结构
 
-`literouter` 是一个基于 C++23 和 `mcpp` 构建的本地 AI 中转站聚合器（API Relay Aggregator）。它对外提供单一的本地 OpenAI 兼容端点（`http://127.0.0.1:8787/v1`），对内将请求分发至多个中转站，支持模型重命名、优先级故障转移、熔断、SSE 流式透传以及遥测统计。
+`gale` 是一个基于 C++23 和 `mcpp` 构建的本地 AI 中转站聚合器（API Relay Aggregator）。它对外提供单一的本地 OpenAI 兼容端点（`http://127.0.0.1:8787/v1`），对内将请求分发至多个中转站，支持模型重命名、优先级故障转移、熔断、SSE 流式透传以及遥测统计。
 
 工程采用 `mcpp` 虚拟工作区（Virtual Workspace），划分为三个子成员（core、cli、tray）加一个随二进制内嵌的前端：
 
 ```text
-literouter/
+gale/
 ├── mcpp.toml                   # 虚拟工作区总清单，锁定工具链与第三方依赖
 ├── AGENTS.md                   # 【当前文件】Agent 操作指南；CLAUDE.md 是指向它的符号链接
 ├── README.md                   # 中文项目总览（默认）
@@ -22,12 +22,12 @@ literouter/
 │   ├── zh/                     # 中文详细文档（configuration, routing-failover, protocols-api 等）
 │   ├── en/                     # 英文详细文档
 │   └── release-notes/          # ⚠️ 新增文件会触发自动发版，见规则 7
-├── core/                       # 核心库：literouter.core（C++23 静态库模块）
-│   ├── src/literouter_core.cppm# 唯一对外公开接口（契约层）
+├── core/                       # 核心库：gale.core（C++23 静态库模块）
+│   ├── src/gale_core.cppm# 唯一对外公开接口（契约层）
 │   ├── src/*.cpp               # 内部实现单元（未导出第三方依赖），分工见下表
 │   └── tests/                  # 测试套件（test_*.cpp，每文件编译成一个独立二进制）
 │       └── lr_test_check.h     # 断言宏与 EnvGuard；命名为 .h 以免被当作测试构建
-├── cli/                        # 命令行前端：literouter 可执行文件 (CLI11)
+├── cli/                        # 命令行前端：gale 可执行文件 (CLI11)
 │   ├── src/                    # cli_main.cpp 及各类 cli_cmd_*.cpp
 │   └── tests/                  # CLI 侧的纯函数单测（同 core/tests 的形态）
 └── desktop/                    # 桌面应用（HuxerUI 原生窗口 + 托盘 + 进程内网关）
@@ -85,21 +85,21 @@ literouter/
 
 以下规则是构建稳定性与架构纯洁性的基石，任何 Agent **均不得以任何理由破坏**：
 
-### 规则 1：公开契约层严格受控 (`literouter_core.cppm`)
-- `core/src/literouter_core.cppm` 是外界使用 `core` 的**唯一入口与契约定义**。
+### 规则 1：公开契约层严格受控 (`gale_core.cppm`)
+- `core/src/gale_core.cppm` 是外界使用 `core` 的**唯一入口与契约定义**。
 - **不得直接向外暴露任何第三方库类型**（包括 `httplib::*` 和 `nlohmann::json`）。所有第三方类型必须停留在 `core/src/*.cpp` 实现单元中。
 - 未经明确的用户需求或架构升级指令，不要随意修改或删除公共函数签名。
 
 ### 规则 2：CLI 严禁创建 `src/main.cpp`
 - 在 `cli` 的 `mcpp.toml` 中，已显式声明了 `[targets.*]` 目标文件（即 `cli_main.cpp`）。
 - **千万不要在该目录下创建或重命名出 `src/main.cpp`**！`mcpp` 构建系统会自动推断 `src/main.cpp` 为另一个隐式二进制目标，从而引发符号重复和构建崩溃。
-- `desktop/src/main.cpp` 是 desktop 清单显式声明的既有合法入口（`[targets.literouter-desktop] main = "src/main.cpp"`），不属于此禁令；不要误删。它同时是**唯一**的翻译单元入口，`desktop` 的其它逻辑必须留在 `console_logic.hpp` 这类头文件里——新增 `.cpp` 需要额外的链接配置。
+- `desktop/src/main.cpp` 是 desktop 清单显式声明的既有合法入口（`[targets.gale-desktop] main = "src/main.cpp"`），不属于此禁令；不要误删。它同时是**唯一**的翻译单元入口，`desktop` 的其它逻辑必须留在 `console_logic.hpp` 这类头文件里——新增 `.cpp` 需要额外的链接配置。
 
 ### 规则 3：头文件包含与模块导入顺序
-- 在所有消费 `literouter.core` 的编译单元中，必须遵循固定顺序：
+- 在所有消费 `gale.core` 的编译单元中，必须遵循固定顺序：
   1. 先引入所有第三方 C/C++ 传统头文件（如 `#include <CLI/CLI.hpp>`）；
-  2. 然后再导入 C++23 核心模块：`import literouter.core;`。
-- `literouter.core` 已经导出了标准库（`export import std;`），因此消费代码无需重复导入 `std`。
+  2. 然后再导入 C++23 核心模块：`import gale.core;`。
+- `gale.core` 已经导出了标准库（`export import std;`），因此消费代码无需重复导入 `std`。
 
 ### 规则 4：密钥持久化安全 (Secret Preservation)
 - 配置文件中的 `api_key` 允许使用环境变量引用（如 `${OPENAI_API_KEY}`、`$RELAY_KEY` 或 `${VAR:-fallback}`）。
@@ -122,7 +122,7 @@ literouter/
 
 ### 规则 8：用户可见字符串必须补齐对应字典
 - 本项目存在**两套彼此独立**的 i18n 实现，共三份字典：
-  1. **CLI**：使用 C++ 侧的 `literouter::i18n::tr()`，中文字典是 `core/src/lr_i18n.cpp` 的 `kZhTranslations`（英文即源码里的原文，无需单独字典）；
+  1. **CLI**：使用 C++ 侧的 `gale::i18n::tr()`，中文字典是 `core/src/lr_i18n.cpp` 的 `kZhTranslations`（英文即源码里的原文，无需单独字典）；
   2. **桌面控制台**：`desktop/src/console_logic.hpp` 里的 `Label{en, zh}` 成对出现，由 `tr(Label, bool use_chinese)` 取值，两边都要写。
 - **缺失翻译会静默回退英文原文**（`lr_i18n.cpp` 中 `tr()` 直接 `return text;`），既不报错也不构建失败，只会在界面上露出一句英文。
 - 因此新增任何用户可见字符串，都必须同步补上对应字典条目；改动桌面文案时 `Label` 的 `en` 与 `zh` 两个字段都要填。`desktop/tests/test_console.cpp` 有一组「每个可见标签都有中文列」的守护测试。
@@ -179,8 +179,8 @@ mcpp test -p cli
 mcpp test -p desktop
 
 # 真实窗口 + 托盘生命周期（需要 X 显示；脚本自己起私有 Xwayland 与私有 D-Bus）
-DISPLAY=:0 python3 desktop/tests/tray_lifecycle.py <literouter-desktop 路径>
-DISPLAY=:1 python3 desktop/tests/ui_e2e.py <literouter-desktop 路径> --shots /tmp/lr-shots
+DISPLAY=:0 python3 desktop/tests/tray_lifecycle.py <gale-desktop 路径>
+DISPLAY=:1 python3 desktop/tests/ui_e2e.py <gale-desktop 路径> --shots /tmp/lr-shots
 ```
 
 `tray_lifecycle.py` 断言的是打包后才暴露的那类问题：`--port 0` 记录内核分配的真实端口、托盘注册、`--quiet` 隐藏启动、激活图标显示窗口、**关窗只隐藏且网关继续服务**、托盘退出停网关并删 pid 文件、无托盘会话关窗即退出。
@@ -221,10 +221,10 @@ mcpp run -p cli -- replay --file request.json --show
 
 | 环境变量 | 用途 |
 |---|---|
-| `LITEROUTER_CONFIG` | 指向临时配置文件，**避免污染真实 `~/.config/literouter/config.json`**，测试套件正是靠它隔离 |
-| `LITEROUTER_STATE_DIR` | 指向状态目录（`server.persist_telemetry` 开启时其中的 `telemetry-<port>.json` 保存计数器与请求日志，`literouter-<port>.pid` 记录当前监听者） |
-| `LITEROUTER_CA_BUNDLE` | 指定上游 HTTPS 校验用的 CA 包；上游报"证书被拒"时先查这个 |
-| `LITEROUTER_LANG` | 强制 CLI 语言，验证 i18n 时用（见规则 8） |
+| `GALE_CONFIG` | 指向临时配置文件，**避免污染真实 `~/.config/gale/config.json`**，测试套件正是靠它隔离 |
+| `GALE_STATE_DIR` | 指向状态目录（`server.persist_telemetry` 开启时其中的 `telemetry-<port>.json` 保存计数器与请求日志，`gale-<port>.pid` 记录当前监听者） |
+| `GALE_CA_BUNDLE` | 指定上游 HTTPS 校验用的 CA 包；上游报"证书被拒"时先查这个 |
+| `GALE_LANG` | 强制 CLI 语言，验证 i18n 时用（见规则 8） |
 
 ### 3.6 编辑器：clangd 必须用 mcpp 自带的那一份
 
@@ -284,7 +284,7 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 - `test_proxy.cpp` 第 21 组是 **no-field-lies**：跑真实流量后断言控制台展示的每个字段都确实有人写入。**改控制台字段时请扩这一组**（它自己抓出过 `logFailover` 条目缺耗时/上游模型）。
 
 ### 4.4 构建陷阱：契约变更后可能拿到陈旧产物
-- 改动 `literouter_core.cppm`（结构体字段、函数签名）后，`mcpp` 的**增量构建偶尔会给出陈旧产物**，症状是莫名其妙的测试失败（例如某个分组计数异常）。
+- 改动 `gale_core.cppm`（结构体字段、函数签名）后，`mcpp` 的**增量构建偶尔会给出陈旧产物**，症状是莫名其妙的测试失败（例如某个分组计数异常）。
 - 遇到这种情况**先怀疑构建，再怀疑代码**：删掉该 member 的 `target/` 后重编（或 `mcpp build -p <member> --cache=off`，该参数会清空构建目录），再跑一次测试。
 - 编辑器侧的同类问题见 §3.6：clangd 必须用 mcpp 自带那份，否则 `std.pcm` 会以 `ast_file_different_branch` 被拒绝。
 
@@ -297,7 +297,7 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 一个配置字段要真正可用，扇面横跨 core、CLI 与桌面控制台。只改 core 的话字段能存能读，但两处界面都看不到它——这是最容易漏的一类改动。完整清单如下：
 
 **Core（必做）**
-1. `core/src/literouter_core.cppm`：在 `ServerConfig` / `ProviderConfig` / `RouteConfig` 中添加**带默认值**的字段，并补一行注释说明它的取值含义；
+1. `core/src/gale_core.cppm`：在 `ServerConfig` / `ProviderConfig` / `RouteConfig` 中添加**带默认值**的字段，并补一行注释说明它的取值含义；
 2. `core/src/lr_json.cpp`：同步序列化与反序列化（缺失时必须回落到默认值，旧配置文件不能因此加载失败）；
 3. `core/src/lr_config.cpp`：按需补 `validate()` 规则，路径写成 `providers[2].base_url` 这种可定位形式；
 4. `core/tests/test_config.cpp`：补默认值断言与 round-trip 单测。
@@ -323,7 +323,7 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
    #include <CLI/CLI.hpp>
    #include "cli_context.hpp"
    #include "cli_ui.hpp"
-   import literouter.core;
+   import gale.core;
    ```
 3. 实现子命令注册函数 `void register_<name>(CLI::App &app, Context &ctx);`；
 4. 在 `cli_context.hpp` 中声明该函数；
@@ -332,9 +332,9 @@ C++ 模块的 `std.pcm` 与编译器构建**严格绑定**，系统 clangd 会�
 
 ### 任务 C：修改桌面控制台（`desktop/`）
 1. 界面基于 **HuxerUI**（`import huxerui;`）开发。`src/app.cppm` 是传输层与页面状态，`src/console.cppm` 是 UI 组合，纯逻辑一律放 `src/console_logic.hpp` 以便无显示测试；
-2. **一个进程**同时持有网关（`literouter::ProxyServer`）、窗口和托盘图标。不要拆成两个进程：那样每个平台都要自己写 `posix_spawn`/`CreateProcessW`、`kill`/`GenerateConsoleCtrlEvent`、`waitpid`/`WaitForSingleObject`；
-3. 数据只来自本机管理 API（`/__literouter/*`）与 `/v1/models`，走 HuxerUI 自带 HTTP 客户端（GLib TLS + 系统 CA）。**明文密钥只在进程内存里**，不落盘、不进日志。配置视图依赖 `GET /__literouter/config` 的脱敏规则，全量回写通过 `PUT /__literouter/config`（空密钥保留服务端原值，`api_key_clear: true` 清空）；新增管理端点时同步更新 `docs/{zh,en}/protocols-api.md`；
-4. 不要给 `/__literouter/*` 添加 CORS 头（请求日志含提示词）；
+2. **一个进程**同时持有网关（`gale::ProxyServer`）、窗口和托盘图标。不要拆成两个进程：那样每个平台都要自己写 `posix_spawn`/`CreateProcessW`、`kill`/`GenerateConsoleCtrlEvent`、`waitpid`/`WaitForSingleObject`；
+3. 数据只来自本机管理 API（`/__gale/*`）与 `/v1/models`，走 HuxerUI 自带 HTTP 客户端（GLib TLS + 系统 CA）。**明文密钥只在进程内存里**，不落盘、不进日志。配置视图依赖 `GET /__gale/config` 的脱敏规则，全量回写通过 `PUT /__gale/config`（空密钥保留服务端原值，`api_key_clear: true` 清空）；新增管理端点时同步更新 `docs/{zh,en}/protocols-api.md`；
+4. 不要给 `/__gale/*` 添加 CORS 头（请求日志含提示词）；
 5. 改完跑 `mcpp test -p desktop` 与 `desktop/tests/ui_e2e.py`；涉及窗口/托盘生命周期的改动还要跑 `desktop/tests/tray_lifecycle.py`。
 
 **几条硬约定（都是踩过的坑）**
@@ -379,7 +379,7 @@ nohup google-chrome-stable --headless=new --remote-debugging-port=9222 \
 `.github/workflows/ci.yml` 在 Linux / macOS / Windows 三平台跑同一套流程。本地自查时优先覆盖以下几处——它们是最常见的 CI 失败原因：
 
 1. **桌面成员构建**：`mcpp build -p desktop` 是独立一步。它链接 `core`，也拉 HuxerUI 的图形闭包，冷缓存下最慢；失败时先看是图形依赖还是自身代码。
-2. **CLI 冒烟**：`--version` → `config init --force` → `config validate` 三连。注意 `--force` 会覆写配置文件，所以本地跑之前先设好 `LITEROUTER_CONFIG`。
+2. **CLI 冒烟**：`--version` → `config init --force` → `config validate` 三连。注意 `--force` 会覆写配置文件，所以本地跑之前先设好 `GALE_CONFIG`。
 3. **配置文档校验**：仅 Linux，`scripts/check_config_docs.py` 会把 `docs/{zh,en}/configuration.md` 的样例 JSON 与字段表同 `config init` / `serve --print-config` 的真实输出逐字段比对（字段缺失、多出字段、默认值不符都会失败）。**新增或改名任何配置字段后，必须同步文档**，否则 CI 直接红——这是上一轮 `log_capacity` 文档写 400、代码是 200 之类漂移的专用护栏。
 
 `release.yml` 是独立的产品发布流水线；CI 只负责构建与测试。`core` 与 `cli` 不链接任何图形库，`desktop` 是唯一拉图形依赖的成员——这条边界由 `Dockerfile` 只构建 `-p core -p cli` 体现，改动时不要破坏。
@@ -423,7 +423,7 @@ ci: build the desktop member and drop the Node toolchain
 
 ## 9. 个人自用约束
 
-`literouter` 是**单用户个人聚合器**：只保留一个 `server.api_key` 作为访问凭据，同时用于模型接口与管理接口。不存在客户端账户、按账户的密钥、权限模型（模型/中转站组）、配额账本与每日预算——这些属于已移除的 API 分发功能，**不要重新引入**：
+`gale` 是**单用户个人聚合器**：只保留一个 `server.api_key` 作为访问凭据，同时用于模型接口与管理接口。不存在客户端账户、按账户的密钥、权限模型（模型/中转站组）、配额账本与每日预算——这些属于已移除的 API 分发功能，**不要重新引入**：
 
 - 不要新增 `clients[]` 之类的账户或按账户密钥结构，也不要在鉴权之上叠加权限过滤。鉴权就是 `authorized()` 对 `server.api_key` 的一次比较。
 - 不要为配额、用量账本或每日预算引入持久化文件（`clients-config-*.json`、`.json.lock` 等）与统计维度。

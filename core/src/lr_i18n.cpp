@@ -10,11 +10,11 @@ module;
 #  include <windows.h>
 #endif
 
-module literouter.core;
+module gale.core;
 
 import std;
 
-namespace literouter::i18n {
+namespace gale::i18n {
 
 namespace {
 
@@ -198,8 +198,8 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"BYTES", "流量"},
 
     // ── CLI & Diagnostics ───────────────────────────────────────────────────
-    {"literouter — one local endpoint that fans a request out across your configured relays",
-     "literouter — 将本地请求智能分发至多个 AI 中转站的聚合网关"},
+    {"gale — one local endpoint that fans a request out across your configured relays",
+     "gale — 将本地请求智能分发至多个 AI 中转站的聚合网关"},
     {"Emit machine-readable JSON", "以机器可读的 JSON 格式输出"},
     {"Never emit ANSI colour", "禁用 ANSI 彩色输出"},
     {"Suppress non-essential output", "仅输出必要信息"},
@@ -218,7 +218,7 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"Explain how a model is routed", "解释模型的实际路由顺序"},
     {"Logical model name to inspect", "要查看的逻辑模型名称"},
     {"could not explain route", "无法解释模型路由"},
-    {"start the matching literouter instance", "请启动对应配置的 literouter 实例"},
+    {"start the matching gale instance", "请启动对应配置的 gale 实例"},
     {"the server returned an invalid route explanation", "服务端返回了无效的路由说明"},
     {"model", "模型"},
     {"routing policy", "路由策略"},
@@ -249,10 +249,10 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"listener", "监听服务"},
     {"at least one hop is disabled and will be skipped",
      "至少有一个中继处于禁用状态，将被跳过"},
-    {"run `literouter config init` to write the seed",
-     "运行 `literouter config init` 写入初始配置"},
-    {"run `literouter config validate` to see the warnings",
-     "运行 `literouter config validate` 查看警告详情"},
+    {"run `gale config init` to write the seed",
+     "运行 `gale config init` 写入初始配置"},
+    {"run `gale config validate` to see the warnings",
+     "运行 `gale config validate` 查看警告详情"},
     {"doctor found at least one FAIL", "环境体检发现至少一项失败"},
     {"all checks passed", "所有体检项均通过"},
     {"STATE", "状态"},
@@ -338,10 +338,10 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
      "请求使用的模型（默认沿用请求体中的）"},
     {"Model to benchmark (required)",
      "要压测的模型（必填）"},
-    {"Most requests literouter sends this relay at once; 0 is unlimited",
-     "literouter 同时发往该中转站的请求上限；0 表示不限"},
-    {"Most requests literouter starts on this relay per minute; 0 is unlimited",
-     "literouter 每分钟在该中转站发起的请求上限；0 表示不限"},
+    {"Most requests gale sends this relay at once; 0 is unlimited",
+     "gale 同时发往该中转站的请求上限；0 表示不限"},
+    {"Most requests gale starts on this relay per minute; 0 is unlimited",
+     "gale 每分钟在该中转站发起的请求上限；0 表示不限"},
     {"Only entries at this level",
      "仅显示该级别的条目"},
     {"Output price in dollars per million tokens (0 = unknown)",
@@ -352,8 +352,8 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
      "仅本次运行覆盖 server.port"},
     {"Overwrite an existing file",
      "覆盖已存在的文件"},
-    {"Path to the config file (default: $LITEROUTER_CONFIG, else ~/.config/literouter/config.json)",
-     "配置文件路径（默认取 $LITEROUTER_CONFIG，否则 ~/.config/literouter/config.json）"},
+    {"Path to the config file (default: $GALE_CONFIG, else ~/.config/gale/config.json)",
+     "配置文件路径（默认取 $GALE_CONFIG，否则 ~/.config/gale/config.json）"},
     {"Per-request timeout in seconds (default 120)",
      "单次请求超时秒数（默认 120）"},
     {"Per-request timeout in seconds (default 30)",
@@ -456,7 +456,7 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"group name must not be empty", "分组名称不能为空"},
     {"direct", "直连"},
     // ── Built-in self-update ────────────────────────────────────────────────
-    {"Check for updates and upgrade literouter in place", "检查新版本并原地升级 literouter"},
+    {"Check for updates and upgrade gale in place", "检查新版本并原地升级 gale"},
     {"Only check for a newer release without downloading or installing", "仅检查是否有新版本，不下载也不安装"},
     {"Install a specific release tag (e.g. v0.8.0)", "安装指定版本标签（如 v0.8.0）"},
     {"Reinstall even if already on the target version", "即使已在目标版本也强制重新安装"},
@@ -473,7 +473,7 @@ const std::unordered_map<std::string_view, const char*> kZhTranslations = {
     {"SHA-256 verified", "SHA-256 校验通过"},
     {"Updated successfully", "更新成功"},
     {"No prebuilt release asset is available for this platform", "当前平台没有可用的预编译发布产物"},
-    {"Restart any running literouter service to use the new version", "如有正在运行的 literouter 服务，请重启以生效"},
+    {"Restart any running gale service to use the new version", "如有正在运行的 gale 服务，请重启以生效"},
     {"Channel", "更新通道"},
     {"Signature", "签名校验"},
     {"Ed25519 verified", "Ed25519 已验证"},
@@ -625,4 +625,4 @@ const char* tr(const char* text) {
     return tr(text, getLang());
 }
 
-} // namespace literouter::i18n
+} // namespace gale::i18n

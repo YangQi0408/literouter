@@ -1,6 +1,6 @@
 # Third-party notices
 
-`literouter` is distributed under the Apache-2.0 License (see `LICENSE`). It links
+`gale` is distributed under the Apache-2.0 License (see `LICENSE`). It links
 the third-party components below. This file is the attribution notice for binaries
 built from this repository: every entry is a package the build resolves through
 the `mcpp.lock` files, with the license terms that have to travel with the binary.
@@ -26,12 +26,12 @@ Core/CLI dependencies below are linked statically unless noted.
 | `compat.CLI11` | 2.7.2 | BSD-3-Clause | · | ✔ | · |
 | `compat.openssl` | 3.5.1 | Apache-2.0 | ✔ | ✔ | ✔ |
 | `compat.zlib` | 1.3.2 | Zlib | ✔ | ✔ | ✔ |
-| `literouter-js.quickjs-ng` | 0.17.0 | MIT, Unicode-3.0 | ✔ | ✔ | ✔ |
+| `gale-js.quickjs-ng` | 0.17.0 | MIT, Unicode-3.0 | ✔ | ✔ | ✔ |
 | `huxerui` | 0.5.5, rev `f52ce2e05427740d3348ccb21885c50ad290370d` | MIT | · | · | ✔ |
 
 The console is native code now: the React, Radix, `lucide-react`, `clsx`,
 `tailwind-merge`, `class-variance-authority`, `sonner` and `shadcn/ui` bundles
-that earlier releases embedded in `literouter.core` left the product together
+that earlier releases embedded in `gale.core` left the product together
 with `web/`, so none of them is in any binary built from this repository.
 
 ### Desktop Linux Runtime Components
@@ -82,7 +82,7 @@ HuxerUI copyright: 2026 HuxerUI contributors.
 
 `scripts/stage_runtime_sources.py` publishes a corresponding-source archive
 alongside each Linux binary release, named
-`literouter-<tag>-linux-runtime-sources.tar.xz`. It includes GNU/GLib/util-linux/
+`gale-<tag>-linux-runtime-sources.tar.xz`. It includes GNU/GLib/util-linux/
 libselinux upstream source, the xlings modifications and build/relocation scripts.
 `licenses/` in the binary package contains the full applicable texts and upstream
 copyright notices. Binary relocation is performed on staged copies only.
@@ -98,7 +98,7 @@ with equivalent access, and must update these records if the runtime changes.
 
 ### MIT
 
-Applies to `compat.httplib`, `literouter-js.quickjs-ng`, `nlohmann.json` and
+Applies to `compat.httplib`, `gale-js.quickjs-ng`, `nlohmann.json` and
 `huxerui` (each carries `SPDX-License-Identifier: MIT`). Copyright lines:
 
 ```

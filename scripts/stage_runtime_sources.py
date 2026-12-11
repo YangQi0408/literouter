@@ -36,8 +36,8 @@ def stage(output: Path):
     recipes = registry / 'xim-pkgindex'
     if not (recipes / '.agents/tools/graphics/build-glibc.sh').is_file():
         raise RuntimeError('GNU runtime corresponding build scripts are not available in the registry')
-    with tempfile.TemporaryDirectory(prefix='literouter-runtime-sources-') as temporary:
-        root = Path(temporary) / 'literouter-linux-runtime-sources'
+    with tempfile.TemporaryDirectory(prefix='gale-runtime-sources-') as temporary:
+        root = Path(temporary) / 'gale-linux-runtime-sources'
         root.mkdir()
         manifest = []
         for name, (upstream, url) in SOURCES.items():
@@ -77,12 +77,12 @@ def stage(output: Path):
                     Path(name).suffix not in ['.sh', '.py', '.lua', '.patch', '.md']]
         shutil.copytree(recipes / '.agents/tools/graphics', root / 'build-and-relocation',
                         ignore=build_inputs)
-        shutil.copytree(Path(__file__).resolve().parent, root / 'literouter-packaging-scripts',
+        shutil.copytree(Path(__file__).resolve().parent, root / 'gale-packaging-scripts',
                         ignore=shutil.ignore_patterns('__pycache__', 'tests'))
         (root / 'SOURCES.json').write_text(json.dumps(manifest, indent=2) + '\n')
         (root / 'README.txt').write_text(
             'Corresponding upstream source, payload patches/build scripts and relocation recipes\n'
-            'for the GNU/GLib runtime shipped with literouter on Linux.\n'
+            'for the GNU/GLib runtime shipped with gale on Linux.\n'
             'The packaged runtime remains dynamically linked and may be replaced/relinked;\n'
             'reverse engineering for debugging library modifications is not restricted.\n'
             'See SOURCES.json for versions and digests, licenses/ for upstream license texts.\n'

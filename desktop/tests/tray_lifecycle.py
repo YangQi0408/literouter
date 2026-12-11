@@ -237,7 +237,7 @@ def wait_http(port, timeout=20.0):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/__literouter/status", timeout=1)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/__gale/status", timeout=1)
             return 200
         except urllib.error.HTTPError as error:
             return error.code
@@ -249,7 +249,7 @@ def wait_http(port, timeout=20.0):
 def pid_port(state_dir):
     """The port from the instance's own pid record, not from the config."""
     for name in os.listdir(state_dir) if os.path.isdir(state_dir) else []:
-        if name.startswith("literouter-") and name.endswith(".pid"):
+        if name.startswith("gale-") and name.endswith(".pid"):
             with open(os.path.join(state_dir, name)) as handle:
                 return json.load(handle).get("port")
     return None
@@ -277,8 +277,8 @@ def check_equal(actual, expected, what):
 
 def run_serving(binary, work, display, bus, quiet):
     env = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11",
-               LITEROUTER_CONFIG=os.path.join(work, "config.json"),
-               LITEROUTER_STATE_DIR=os.path.join(work, "state"))
+               GALE_CONFIG=os.path.join(work, "config.json"),
+               GALE_STATE_DIR=os.path.join(work, "state"))
     env.pop("WAYLAND_DISPLAY", None)
     if bus:
         env["DBUS_SESSION_BUS_ADDRESS"] = bus
@@ -323,7 +323,7 @@ def main():
 
         # 1-5: a session with a tray host.
         process = run_serving(binary, work, display, bus, quiet=True)
-        window = x.wait_for("literouter")
+        window = x.wait_for("gale")
         port = pid_port(os.path.join(work, "state"))
         check(port is not None and port > 0, "--serve --port 0 records the kernel's port")
         check_equal(wait_http(port), 401, "the gateway answers on the bound port")
@@ -376,7 +376,7 @@ def main():
         os.makedirs(os.path.join(bare_work, "state"), exist_ok=True)
         shutil.copy(os.path.join(work, "config.json"), os.path.join(bare_work, "config.json"))
         process = run_serving(binary, bare_work, display, bare, quiet=False)
-        window = x.wait_for("literouter")
+        window = x.wait_for("gale")
         port = pid_port(os.path.join(bare_work, "state"))
         check(port is not None and port > 0, "the gateway starts without a tray host")
         check_equal(x.map_state(window), 2, "without a tray the window is shown, not hidden")

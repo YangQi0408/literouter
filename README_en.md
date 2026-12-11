@@ -1,4 +1,4 @@
-# literouter
+# gale
 
 <p align="center">
   <strong>High-Performance Local AI Relay Aggregator and Multi-Protocol Gateway built with C++23 and mcpp</strong><br>
@@ -11,15 +11,15 @@
 
 ---
 
-## What is literouter?
+## What is gale?
 
-`literouter` is a local AI gateway for individual developers. It provides a single local endpoint (default `http://127.0.0.1:8787`) while dispatching requests across upstream relays and official APIs. It is a single-user tool: one `server.api_key` protects both model and management endpoints, with no accounts, permission groups or quota distribution.
+`gale` is a local AI gateway for individual developers. It provides a single local endpoint (default `http://127.0.0.1:8787`) while dispatching requests across upstream relays and official APIs. It is a single-user tool: one `server.api_key` protects both model and management endpoints, with no accounts, permission groups or quota distribution.
 
-Point clients, editor extensions or SDKs that support a custom API address and a matching protocol to `literouter` to centralize model aliases, upstream candidates, limits and failover. Client versions and vendor extensions still need scenario-specific testing. Prices come from your configured rates, not an automatically synchronized bill.
+Point clients, editor extensions or SDKs that support a custom API address and a matching protocol to `gale` to centralize model aliases, upstream candidates, limits and failover. Client versions and vendor extensions still need scenario-specific testing. Prices come from your configured rates, not an automatically synchronized bill.
 
 ```text
 ┌──────────────┐        ┌──────────────────────────────────────────────┐        ┌─────────────────────┐
-│ Client       │  ───▶  │  literouter :8787                            │  ───▶  │ Relay A (Official)  │
+│ Client       │  ───▶  │  gale :8787                            │  ───▶  │ Relay A (Official)  │
 │ (Cursor/     │  ◀───  │                                              │  ◀───  │                     │
 │  Claude/     │        │  Multi-Protocol Gateway · Header Gate Safety │        ├─────────────────────┤
 │  OpenAI SDK) │        │  SSE Forwarding · Model Rates · Telemetry   │  ───▶  │ Relay B (Low-Cost)  │
@@ -30,30 +30,30 @@ Point clients, editor extensions or SDKs that support a custom API address and a
 
 ## 🚀 Installation
 
-`literouter` ships in two shapes. Pick one first:
+`gale` ships in two shapes. Pick one first:
 
 | Shape | For | What it looks like |
 |---|---|---|
 | **Desktop app** | Everyday personal use | Double-click → gateway starts + the native console window opens → icon in the system tray |
-| **Command-line gateway** | Servers, scripts, containers | `literouter serve` runs in the foreground, for systemd, Docker, or another program to drive |
+| **Command-line gateway** | Servers, scripts, containers | `gale serve` runs in the foreground, for systemd, Docker, or another program to drive |
 
 Both share the same config and the same core; installing one does not affect the other.
 
 ### Option 1: Desktop App (recommended for individuals)
 
-Download the file for your platform from [GitHub Releases](https://github.com/YangQi0408/literouter/releases):
+Download the file for your platform from [GitHub Releases](https://github.com/YangQi0408/gale/releases):
 
 | Platform | Download | How to run |
 |---|---|---|
-| **macOS** (Apple Silicon, 14+) | `literouter-<version>-macos-arm64-app.zip` | Unzip, drag into Applications, double-click; allow an unnotarized build through the OS prompt |
-| **Windows** (x86_64) | `literouter-<version>-windows-x86_64-setup.exe` | Run the installer, launch from the Start menu |
-| **Linux** (x86_64) | `literouter-<version>-linux-x86_64.tar.gz` | Unzip and run the `literouter-desktop` inside |
+| **macOS** (Apple Silicon, 14+) | `gale-<version>-macos-arm64-app.zip` | Unzip, drag into Applications, double-click; allow an unnotarized build through the OS prompt |
+| **Windows** (x86_64) | `gale-<version>-windows-x86_64-setup.exe` | Run the installer, launch from the Start menu |
+| **Linux** (x86_64) | `gale-<version>-linux-x86_64.tar.gz` | Unzip and run the `gale-desktop` inside |
 
 On launch the gateway starts **in the same process**, the console opens as the app's own native window, and an icon appears in the tray. The default listener is `http://127.0.0.1:8787`; port `0` and HTTPS use the actual port and scheme. **No browser is involved**, and there is no web page.
 
 **Closing the window does not stop the gateway**: the window hides and the gateway keeps serving, so clients stay connected. To really stop it, use **Quit** in the tray menu.
 
-On Linux, `literouter-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
+On Linux, `gale-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
 `v0.7.0` rebuilds the native desktop console on Material Design 3 with runtime Light/Dark theme switching, runtime English/Chinese switching, instant-save toggles and editors, a Canvas traffic chart, structured route mapping, a six-section Settings view, and a Linux GSettings schema lookup fix. See [v0.7.0 upgrade notes](docs/release-notes/v0.7.0.md) and the [packaging guide](scripts/README.md).
 
@@ -64,16 +64,16 @@ The tray menu has two entries:
 
 > **First run** writes a config template to the default location; there is nothing to create by hand.
 >
-> **If a gateway is already running** (say you started `literouter serve` yourself), point `--port` at it: the app then acts as a client only and on exit leaves alone a gateway it did not start.
+> **If a gateway is already running** (say you started `gale serve` yourself), point `--port` at it: the app then acts as a client only and on exit leaves alone a gateway it did not start.
 
 #### Start at login (optional, off by default)
 
 The app **never registers itself**. Ask explicitly:
 
 ```bash
-literouter-desktop --autostart         # add the login entry, then keep running
-literouter-desktop --no-autostart      # remove it
-literouter-desktop --autostart-status  # report it
+gale-desktop --autostart         # add the login entry, then keep running
+gale-desktop --no-autostart      # remove it
+gale-desktop --autostart-status  # report it
 ```
 
 Login entries use `--quiet` to start the gateway and tray without a window; use
@@ -86,28 +86,28 @@ The entry goes in a **user-scoped** location you can delete by hand, no elevatio
 
 | Platform | Path |
 |---|---|
-| Linux | `~/.config/autostart/literouter.desktop` |
-| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.literouter.plist` |
-| Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\literouter.lnk` |
+| Linux | `~/.config/autostart/gale.desktop` |
+| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.gale.plist` |
+| Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk` |
 
 **No system services, no PATH edits, no firewall rules, no registry Run keys.**
 
 ### Option 2: Installer Script (Linux / macOS)
 
-For servers and command-line users. This installs the `literouter` CLI:
+For servers and command-line users. This installs the `gale` CLI:
 
 ```bash
 # Install to /usr/local/bin (needs sudo)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
 
 # Install into your home directory, no root needed
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # Also register as a systemd service (Linux)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 
 # Uninstall (keeps config and telemetry)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 **Supported platforms**: Linux x86_64 and macOS Apple Silicon. Intel Macs are refused with a clear message (use Rosetta or build from source).
@@ -117,11 +117,11 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/
 ### Option 3: Windows CLI Install (PowerShell)
 
 ```powershell
-# Install to %LOCALAPPDATA%\literouter
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-windows.ps1)))
+# Install to %LOCALAPPDATA%\gale
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1)))
 
 # Also register a scheduled task (start at login)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 If you already installed the desktop app, the `-Service` path still works on its own — it is the "no tray, just run at boot" case.
@@ -130,7 +130,7 @@ If you already installed the desktop app, the `-Service` path still works on its
 
 ```bash
 # The published image, packaged by CI at release time (takes seconds)
-docker pull ghcr.io/yangqi0408/literouter:latest
+docker pull ghcr.io/yangqi0408/gale:latest
 
 # Bring it up (loopback binding, persistent config and state)
 docker compose up -d
@@ -153,8 +153,8 @@ mcpp build -p core -p cli --release
 Where the build lands:
 
 ```text
-target/<triple>/<build-hash>/bin/cli/literouter                # command line
-target/<triple>/<build-hash>/bin/desktop/literouter-desktop  # desktop app
+target/<triple>/<build-hash>/bin/cli/gale                # command line
+target/<triple>/<build-hash>/bin/desktop/gale-desktop  # desktop app
 ```
 
 ---
@@ -167,9 +167,9 @@ target/<triple>/<build-hash>/bin/desktop/literouter-desktop  # desktop app
 
 **With the command-line build**:
 ```bash
-literouter serve
+gale serve
 ```
-> The gateway will listen on `http://127.0.0.1:8787`. On its first run, it automatically creates a default seed config file (`~/.config/literouter/config.json` on Linux/macOS, `%APPDATA%\literouter\config.json` on Windows).
+> The gateway will listen on `http://127.0.0.1:8787`. On its first run, it automatically creates a default seed config file (`~/.config/gale/config.json` on Linux/macOS, `%APPDATA%\gale\config.json` on Windows).
 
 ### Step 2: Configure Providers in the Desktop Console
 
@@ -181,7 +181,7 @@ In the native console you can:
 - 🔄 **Manage Routes & Aliasing**: Define primary and fallback chains for client models (e.g. `gpt-4o`);
 - 🩺 **One-Click Connectivity Probing**: Test upstream latency and check advertised model availability.
 
-> 💡 *Command-line enthusiasts can also configure everything via CLI: `literouter providers add <id> --base-url <url> --key-env <VAR>`.*
+> 💡 *Command-line enthusiasts can also configure everything via CLI: `gale providers add <id> --base-url <url> --key-env <VAR>`.*
 
 Token counts use `K/M/B/T` abbreviations (`B` means billion). Hover or focus a dotted-underlined count in the overview, model table, relay metrics or logs to see the full total, input and output counts with thousands separators. Click to keep the panel open, or tap on mobile. Each row's copy button copies an integer without commas. Use Escape, the close button or an outside click to dismiss; Tab or Arrow Down enters the panel from the count.
 
@@ -191,7 +191,7 @@ curl http://127.0.0.1:8787/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-4o","messages":[{"role":"user","content":"Hello!"}]}'
 ```
-Receiving a response confirms that `literouter` successfully routed and dispatched your request!
+Receiving a response confirms that `gale` successfully routed and dispatched your request!
 
 ---
 
@@ -248,7 +248,7 @@ models:
 
 Pricing often differs significantly across providers and among different models on the same provider (e.g. `gpt-4o` vs `gpt-4o-mini`, or `claude-3-5-sonnet` vs `claude-3-5-haiku`).
 
-`literouter` provides fine-grained **provider default rates** alongside **per-model price overrides**:
+`gale` provides fine-grained **provider default rates** alongside **per-model price overrides**:
 - **Provider Default Pricing**: Set `price_in_per_million` and `price_out_per_million` on a provider as baseline prices;
 - **Per-Model Overrides (`model_prices`)**: Override input/output rates for specific models; unlisted models fall back to the provider default;
 - **Cheapest Routing Policy (`routing_policy: "cheapest"`)**: Orders candidates by their configured rates for this model, not a synchronized bill; session affinity still takes precedence;
@@ -261,7 +261,7 @@ Pricing often differs significantly across providers and among different models 
 
 - 🛡️ **Header Gate Streaming Safety**: Connection failures, timeouts, 429s and retryable 5xx errors can try the next candidate before a response is committed. After commitment, the upstream is never switched, avoiding interleaved answers.
 - 🔄 **Multi-Protocol Gateway & Wire Passthrough**: Four inbound protocols and eight outbound protocols, including `openai_responses`. Matching wire shapes avoid protocol translation, but request validation/routing still parses JSON and streaming uses bounded queues; this is not end-to-end zero parsing or zero copying.
-- 🧠 **Local Response Cache**: Exact-match caching for **non-streaming** requests (TTL + LRU eviction). Cache hits are served directly from memory with `X-Literouter-Cache: hit` without upstream roundtrips, saving real API spend.
+- 🧠 **Local Response Cache**: Exact-match caching for **non-streaming** requests (TTL + LRU eviction). Cache hits are served directly from memory with `X-Gale-Cache: hit` without upstream roundtrips, saving real API spend.
 - 🚦 **Relay-Side Rate Limiting & Auto-Breaker**: Set per-relay concurrency and rolling RPM limits. Saturated relays are skipped without penalizing health; failing relays trip into cooldown and auto-recover via single-request probes.
 - 🔐 **Secret References & Redaction**: Store `${OPENAI_API_KEY}` references; saves preserve them and management responses hide dedicated stored credentials. Literal keys remain a supported user choice, so this is not an absolute zero-leak guarantee. Upstream redirects are refused; configure the final Base URL.
 - 💻 **Two Frontends in Harmony**:
@@ -273,16 +273,16 @@ Pricing often differs significantly across providers and among different models 
 ## 🛠️ Common CLI Commands
 
 ```bash
-literouter serve                 # Start foreground proxy gateway (default :8787)
-literouter status                # View current status and health dashboard
-literouter logs -f               # Stream live request logs in real time
-literouter doctor                # Run end-to-end environment, network, and config health checks
-literouter models                # Inspect all exposed models and routing topology
-literouter providers list        # List all configured upstream providers
-literouter providers add <id>    # Add a new provider (supports --model-price)
-literouter routes add <model>    # Configure explicit model routing and fallback chains
-literouter bench --model gpt-4o  # Benchmark latency and cost across relays
-literouter config validate       # Deep validation of configuration syntax and security
+gale serve                 # Start foreground proxy gateway (default :8787)
+gale status                # View current status and health dashboard
+gale logs -f               # Stream live request logs in real time
+gale doctor                # Run end-to-end environment, network, and config health checks
+gale models                # Inspect all exposed models and routing topology
+gale providers list        # List all configured upstream providers
+gale providers add <id>    # Add a new provider (supports --model-price)
+gale routes add <model>    # Configure explicit model routing and fallback chains
+gale bench --model gpt-4o  # Benchmark latency and cost across relays
+gale config validate       # Deep validation of configuration syntax and security
 ```
 
 ---

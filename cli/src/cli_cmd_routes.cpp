@@ -3,7 +3,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -35,7 +35,7 @@ bool isKnownPolicy(std::string_view policy) {
            policy == "round_robin";
 }
 
-bool hasGroupMember(const literouter::AppConfig &config, std::string_view group,
+bool hasGroupMember(const gale::AppConfig &config, std::string_view group,
                     bool *anyEnabled = nullptr) {
     bool found = false;
     bool enabled = false;
@@ -53,11 +53,11 @@ bool hasGroupMember(const literouter::AppConfig &config, std::string_view group,
     return found;
 }
 
-std::expected<literouter::RouteTarget, std::string> parseTargetSpec(std::string_view spec) {
-    literouter::RouteTarget target;
+std::expected<gale::RouteTarget, std::string> parseTargetSpec(std::string_view spec) {
+    gale::RouteTarget target;
     std::string_view body = spec;
     if (const auto pipe = spec.rfind('|'); pipe != std::string_view::npos) {
-        target.policy = literouter::trim(spec.substr(pipe + 1));
+        target.policy = gale::trim(spec.substr(pipe + 1));
         if (!target.policy.empty() && !isKnownPolicy(target.policy)) {
             return std::unexpected(std::format(
                 "unknown target policy `{}` (expected priority, fastest, cheapest, round_robin, or plugin/strategy)",
@@ -97,8 +97,8 @@ std::expected<literouter::RouteTarget, std::string> parseTargetSpec(std::string_
     return target;
 }
 
-std::string renderTargets(const literouter::RouteConfig &route,
-                          const literouter::AppConfig &config) {
+std::string renderTargets(const gale::RouteConfig &route,
+                          const gale::AppConfig &config) {
     std::string out;
     for (std::size_t i = 0; i < route.targets.size(); ++i) {
         if (i > 0) {
@@ -114,14 +114,14 @@ std::string renderTargets(const literouter::RouteConfig &route,
             disabled = !exists || !anyEnabled;
         } else if (!target.route.empty()) {
             hop = "route:" + target.route;
-            const literouter::RouteConfig *ref = config.route(target.route);
+            const gale::RouteConfig *ref = config.route(target.route);
             if (ref == nullptr) {
                 ref = config.matchRoute(target.route);
             }
             disabled = ref == nullptr || !ref->enabled;
         } else {
             hop = target.provider;
-            const literouter::ProviderConfig *provider = config.provider(target.provider);
+            const gale::ProviderConfig *provider = config.provider(target.provider);
             disabled = provider == nullptr || !provider->enabled;
         }
         if (!target.model.empty()) {
@@ -139,10 +139,10 @@ std::string renderTargets(const literouter::RouteConfig &route,
     return out.empty() ? dim("(no targets)") : out;
 }
 
-bool saveOrFail(Context &ctx, const literouter::ConfigStore &store) {
+bool saveOrFail(Context &ctx, const gale::ConfigStore &store) {
     if (auto saved = store.save(); !saved) {
         printError(
-            std::format("cannot write config `{}`: {}", literouter::pathToUtf8(store.path()),
+            std::format("cannot write config `{}`: {}", gale::pathToUtf8(store.path()),
                         saved.error()));
         ctx.exitCode = kExitFail;
         return false;
@@ -157,7 +157,7 @@ void runList(Context &ctx) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = storeOpt->config();
+    const gale::AppConfig &config = storeOpt->config();
 
     if (ctx.json) {
         json array = json::array();
@@ -166,7 +166,7 @@ void runList(Context &ctx) {
             for (const auto &target : route.targets) {
                 json node = json::object();
                 if (!target.provider.empty()) {
-                    const literouter::ProviderConfig *provider = config.provider(target.provider);
+                    const gale::ProviderConfig *provider = config.provider(target.provider);
                     node["provider"] = target.provider;
                     node["disabled"] = provider == nullptr || !provider->enabled;
                 } else if (!target.group.empty()) {
@@ -175,7 +175,7 @@ void runList(Context &ctx) {
                     node["group"] = target.group;
                     node["disabled"] = !exists || !anyEnabled;
                 } else if (!target.route.empty()) {
-                    const literouter::RouteConfig *ref = config.route(target.route);
+                    const gale::RouteConfig *ref = config.route(target.route);
                     if (ref == nullptr) ref = config.matchRoute(target.route);
                     node["route"] = target.route;
                     node["disabled"] = ref == nullptr || !ref->enabled;
@@ -196,7 +196,7 @@ void runList(Context &ctx) {
             array.push_back(std::move(node));
         }
         json root = json::object();
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["routes"] = std::move(array);
         std::println("{}", dumpJson(root, 2));
         return;
@@ -204,8 +204,8 @@ void runList(Context &ctx) {
 
     if (config.routes.empty()) {
         printInfo(std::format("no routes configured in {}",
-                              literouter::pathToUtf8(storeOpt->path())));
-        printHint("add one with `literouter routes add <model> --target <relay>`");
+                              gale::pathToUtf8(storeOpt->path())));
+        printHint("add one with `gale routes add <model> --target <relay>`");
         return;
     }
 
@@ -230,7 +230,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
+    gale::AppConfig &config = storeOpt->config();
 
     if (!opts.policy.empty() && !isKnownPolicy(opts.policy)) {
         printError(std::format(
@@ -242,7 +242,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
 
     // `add` is additive: a model that already has a route gets the new hops
     // appended to its failover chain, a model without one gets a fresh route.
-    literouter::RouteConfig *route = nullptr;
+    gale::RouteConfig *route = nullptr;
     for (auto &candidate : config.routes) {
         if (candidate.model == opts.model) {
             route = &candidate;
@@ -256,7 +256,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::RouteConfig fresh;
+    gale::RouteConfig fresh;
     if (created) {
         fresh.model = opts.model;
         fresh.enabled = !opts.noEnable;
@@ -276,12 +276,12 @@ void runAdd(Context &ctx, const AddOptions &opts) {
             ctx.exitCode = kExitConfig;
             return;
         }
-        literouter::RouteTarget target = std::move(*parsed);
+        gale::RouteTarget target = std::move(*parsed);
         if (!target.provider.empty()) {
             if (config.provider(target.provider) == nullptr) {
                 printError(std::format("--target `{}` names relay `{}`, which is not in {}", spec,
-                                       target.provider, literouter::pathToUtf8(storeOpt->path())));
-                printHint(std::format("add it first with `literouter providers add {} --base-url …`",
+                                       target.provider, gale::pathToUtf8(storeOpt->path())));
+                printHint(std::format("add it first with `gale providers add {} --base-url …`",
                                       target.provider));
                 ctx.exitCode = kExitConfig;
                 return;
@@ -289,8 +289,8 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         } else if (!target.group.empty()) {
             if (!hasGroupMember(config, target.group)) {
                 printError(std::format("--target `{}` names group `{}`, which has no relays in {}",
-                                       spec, target.group, literouter::pathToUtf8(storeOpt->path())));
-                printHint(std::format("tag a relay first with `literouter providers groups <id> --add {}`",
+                                       spec, target.group, gale::pathToUtf8(storeOpt->path())));
+                printHint(std::format("tag a relay first with `gale providers groups <id> --add {}`",
                                       target.group));
                 ctx.exitCode = kExitConfig;
                 return;
@@ -299,13 +299,13 @@ void runAdd(Context &ctx, const AddOptions &opts) {
             if (config.route(target.route) == nullptr &&
                 config.matchRoute(target.route) == nullptr) {
                 printError(std::format("--target `{}` forwards to route `{}`, which is not in {}",
-                                       spec, target.route, literouter::pathToUtf8(storeOpt->path())));
+                                       spec, target.route, gale::pathToUtf8(storeOpt->path())));
                 ctx.exitCode = kExitConfig;
                 return;
             }
         }
         const bool duplicate = std::ranges::any_of(
-            route->targets, [&](const literouter::RouteTarget &existing) {
+            route->targets, [&](const gale::RouteTarget &existing) {
                 return existing.provider == target.provider && existing.group == target.group &&
                        existing.route == target.route && existing.model == target.model &&
                        existing.policy == target.policy;
@@ -325,7 +325,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         return;
     }
 
-    const literouter::RouteConfig &saved = *config.route(opts.model);
+    const gale::RouteConfig &saved = *config.route(opts.model);
     if (ctx.json) {
         json targets = json::array();
         for (const auto &target : saved.targets) {
@@ -339,7 +339,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         }
         json root = json::object();
         root["changed"] = created ? "route-added" : "route-extended";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["model"] = saved.model;
         root["enabled"] = saved.enabled;
         if (!saved.policy.empty()) root["policy"] = saved.policy;
@@ -361,7 +361,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         info.add("policy", saved.policy);
     }
     info.add("chain", renderTargets(saved, config));
-    info.add("saved to", literouter::pathToUtf8(storeOpt->path()));
+    info.add("saved to", gale::pathToUtf8(storeOpt->path()));
     info.print();
 }
 
@@ -372,16 +372,16 @@ void runRemove(Context &ctx, const ToggleOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
+    gale::AppConfig &config = storeOpt->config();
     if (config.route(opts.model) == nullptr) {
         printError(
             std::format("no route `{}` in {}", opts.model,
-                        literouter::pathToUtf8(storeOpt->path())));
+                        gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitConfig;
         return;
     }
     std::erase_if(config.routes,
-                  [&](const literouter::RouteConfig &r) { return r.model == opts.model; });
+                  [&](const gale::RouteConfig &r) { return r.model == opts.model; });
     if (!saveOrFail(ctx, *storeOpt)) {
         return;
     }
@@ -389,13 +389,13 @@ void runRemove(Context &ctx, const ToggleOptions &opts) {
     if (ctx.json) {
         json root = json::object();
         root["changed"] = "route-removed";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["model"] = opts.model;
         std::println("{}", dumpJson(root, 2));
         return;
     }
     printInfo(std::format("removed route `{}` from {} ({} route(s) remain)", opts.model,
-                          literouter::pathToUtf8(storeOpt->path()), config.routes.size()));
+                          gale::pathToUtf8(storeOpt->path()), config.routes.size()));
 }
 
 void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
@@ -405,8 +405,8 @@ void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
-    literouter::RouteConfig *route = nullptr;
+    gale::AppConfig &config = storeOpt->config();
+    gale::RouteConfig *route = nullptr;
     for (auto &candidate : config.routes) {
         if (candidate.model == opts.model) {
             route = &candidate;
@@ -415,7 +415,7 @@ void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
     }
     if (route == nullptr) {
         printError(std::format("no route `{}` in {}", opts.model,
-                               literouter::pathToUtf8(storeOpt->path())));
+                               gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitConfig;
         return;
     }
@@ -427,14 +427,14 @@ void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
     if (ctx.json) {
         json root = json::object();
         root["changed"] = enable ? "route-enabled" : "route-disabled";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["model"] = opts.model;
         std::println("{}", dumpJson(root, 2));
         return;
     }
     printInfo(std::format("route `{}` is now {} in {}", opts.model,
                           colorEnabled(enable, enable ? "enabled" : "disabled"),
-                          literouter::pathToUtf8(storeOpt->path())));
+                          gale::pathToUtf8(storeOpt->path())));
 }
 
 void registerList(CLI::App &parent, Context &ctx) {
@@ -485,7 +485,7 @@ void registerToggle(CLI::App &parent, Context &ctx, bool enable) {
 void register_routes(CLI::App &root, Context &ctx) {
     CLI::App *routes = root.add_subcommand(
         "routes",
-        std::string(literouter::i18n::tr("Manage routes (edits the config file, no server needed)")));
+        std::string(gale::i18n::tr("Manage routes (edits the config file, no server needed)")));
     routes->require_subcommand(1);
     routes->fallthrough();
     registerList(*routes, ctx);

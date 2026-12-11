@@ -1,6 +1,6 @@
 # Configuration and Secrets Management
 
-This document provides a comprehensive guide to the `literouter` configuration file structure, field descriptions, secure secret expansion mechanism, and rule validation engine.
+This document provides a comprehensive guide to the `gale` configuration file structure, field descriptions, secure secret expansion mechanism, and rule validation engine.
 
 Numeric integer fields must be JSON integers within the signed 32-bit range. Fractional and out-of-range values are refused with a field path, not truncated or wrapped. Prices must be finite nonnegative numbers.
 
@@ -24,13 +24,15 @@ Numeric integer fields must be JSON integers within the signed 32-bit range. Fra
 
 ## Configuration File Location
 
-`literouter` follows OS platform conventions to resolve and initialize the default configuration directory:
+`gale` follows OS platform conventions to resolve and initialize the default configuration directory:
 
 | OS Platform | Default Path | Note |
 |---|---|---|
-| **Linux** | `~/.config/literouter/config.json` | Follows XDG Base Directory specification (`$XDG_CONFIG_HOME` prioritized) |
-| **macOS** | `~/.config/literouter/config.json` | Same as Linux (`$XDG_CONFIG_HOME` honored) |
-| **Windows** | `%APPDATA%\literouter\config.json` | e.g. `C:\Users\<User>\AppData\Roaming\literouter\config.json` |
+| **Linux** | `~/.config/gale/config.json` | Follows XDG Base Directory specification (`$XDG_CONFIG_HOME` prioritized) |
+| **macOS** | `~/.config/gale/config.json` | Same as Linux (`$XDG_CONFIG_HOME` honored) |
+| **Windows** | `%APPDATA%\gale\config.json` | e.g. `C:\Users\<User>\AppData\Roaming\gale\config.json` |
+
+If no config exists at the `gale` path yet and the pre-rename `~/.config/literouter/config.json` does (or the platform equivalent), that file is used instead, so an in-place upgrade keeps its relays. Setting `GALE_CONFIG` or `LITEROUTER_CONFIG` skips this fallback entirely.
 
 ### Explicit Path Overrides
 
@@ -38,11 +40,11 @@ You can override the default configuration path at any time via:
 
 1. **CLI Flag**:
    ```bash
-   literouter serve --config /path/to/custom_config.json
+   gale serve --config /path/to/custom_config.json
    ```
 2. **Environment Variable**:
    ```bash
-   export LITEROUTER_CONFIG="/path/to/custom_config.json"
+   export GALE_CONFIG="/path/to/custom_config.json"
    ```
 
 ---
@@ -192,7 +194,7 @@ You can override the default configuration path at any time via:
 | `compaction_model` | `string` | `""` | Model that writes the summary, resolved through the **normal route table**, so the summarizer may live on a different relay. Empty means deterministic excerpts (free, instant, but file paths and tool output are lost). When set, one extra model call is made; failure or timeout falls back to excerpts. The name comes from server config, so a client cannot choose where the extra call goes. |
 | `compaction_keep_recent` | `int` | `8` | Recent messages kept verbatim. The cut is always a prefix cut, so the newest exchange stays intact; system/developer instructions are never dropped. |
 | `compaction_timeout_sec` | `int` | `30` | Deadline for the summarization call, in seconds. On timeout or error the request still proceeds with an excerpt summary. The extra call's tokens and cost are recorded against that relay. |
-| `check_updates` | `bool` | `true` | Whether the desktop app checks GitHub Releases once silently at startup (default `true`). When `false`, updates are checked only manually from Settings or via `literouter update`. |
+| `check_updates` | `bool` | `true` | Whether the desktop app checks GitHub Releases once silently at startup (default `true`). When `false`, updates are checked only manually from Settings or via `gale update`. |
 | `china_mirror` | `bool` | `false` | **China mirror switch**. When enabled, trusted GitHub raw files (plugin catalogs, channel picks) are requested via `cdn.jsdelivr.net/gh/...` first with automatic fallback to GitHub. Never routes through untrusted proxies automatically. |
 | `update_channel` | `string` | `"every"` | Application update channel: `every` (every release), `stable`, or `daily`. `stable` and `daily` resolve their target version from `<channel>.json` on the repository's `channels` branch. |
 | `update_source` | `string` | `"auto"` | Update metadata source policy: `auto` (allows China mirror fallback) or `github` (strict GitHub-only endpoints). |
@@ -204,11 +206,11 @@ The default is `http://127.0.0.1:8787`. To serve the listener over HTTPS, set `s
 
 All model, health and management endpoints on the listener then use HTTPS. Host, port, TLS paths, and replacement certificates at the same paths take effect after restarting the listener; saving or hot reload keeps active requests intact. Status always advertises the actual running scheme and address.
 
-Public CA certificates use the system trust store. For a private CA, set `LITEROUTER_CA_BUNDLE=/absolute/path/ca-bundle.pem` in the CLI environment; `status`, `logs`, and management commands verify the chain and hostname. This bundle also applies to upstream requests, so include system roots when needed. Browsers and other clients must trust that CA independently. When binding `0.0.0.0` or `::`, remote clients connect using the actual service hostname covered by the certificate; CLI management can use a local config with `server.host` set to that hostname. Certificate issuance and renewal are managed externally.
+Public CA certificates use the system trust store. For a private CA, set `GALE_CA_BUNDLE=/absolute/path/ca-bundle.pem` in the CLI environment; `status`, `logs`, and management commands verify the chain and hostname. This bundle also applies to upstream requests, so include system roots when needed. Browsers and other clients must trust that CA independently. When binding `0.0.0.0` or `::`, remote clients connect using the actual service hostname covered by the certificate; CLI management can use a local config with `server.host` set to that hostname. Certificate issuance and renewal are managed externally.
 
 ### Cost Estimation and Per-Model Pricing
 
-literouter supports both provider-level default pricing and **per-model pricing overrides** (`model_prices`).
+gale supports both provider-level default pricing and **per-model pricing overrides** (`model_prices`).
 
 `price_in_per_million` / `price_out_per_million` specify the default per-million-token input and output prices (USD) for a provider. Because different models hosted on the same relay often carry drastically different rates (e.g. `gpt-4o` vs `gpt-4o-mini`, or `claude-3-5-sonnet` vs `claude-3-5-haiku`), you can specify per-model price overrides using the `model_prices` object:
 
@@ -241,7 +243,7 @@ This makes it possible to track fine-grained spend across heterogeneous models a
 
 ### Local Response Cache
 
-With `server.response_cache_ttl_sec` on, an **identical** non-streaming request is answered from memory until the TTL expires instead of being sent upstream. A hit carries `X-Literouter-Cache: hit` (a store carries `miss`), the log records `cache` in the `provider` column, and the request total still goes up — but **no relay statistic moves and no tokens are charged**, which is the point.
+With `server.response_cache_ttl_sec` on, an **identical** non-streaming request is answered from memory until the TTL expires instead of being sent upstream. A hit carries `X-Gale-Cache: hit` (a store carries `miss`), the log records `cache` in the `provider` column, and the request total still goes up — but **no relay statistic moves and no tokens are charged**, which is the point.
 
 The key is the SHA-256 of ingress protocol + logical model + the normalised request body, joined with length prefixes so that moving a character across a field boundary is a different key.
 
@@ -249,7 +251,7 @@ The key is the SHA-256 of ingress protocol + logical model + the normalised requ
 
 ### Relay-side Protection
 
-`providers[].max_concurrent` and `requests_per_minute` answer "how much is literouter itself sending to this relay": **a full relay is not a broken relay**, so a candidate at its limit is skipped and the next one is tried (no breaker failure, no breaker opened) and the log says `skipping a full relay`. When the whole chain is full the client gets `429` with a real `Retry-After` — the seconds until the oldest start in the rolling window leaves it.
+`providers[].max_concurrent` and `requests_per_minute` answer "how much is gale itself sending to this relay": **a full relay is not a broken relay**, so a candidate at its limit is skipped and the next one is tried (no breaker failure, no breaker opened) and the log says `skipping a full relay`. When the whole chain is full the client gets `429` with a real `Retry-After` — the seconds until the oldest start in the rolling window leaves it.
 
 Every start is recorded even while no limit is set. Recording only when limited would give an operator a free first minute after turning a limit on, which is exactly when the limit was wanted. The window has a fixed ceiling, so the memory cost of counting is a constant per relay rather than a function of traffic.
 
@@ -259,11 +261,11 @@ Every start is recorded even while no limit is set. Recording only when limited 
 
 ### OpenTelemetry Export
 
-Setting `server.otlp_endpoint` (for example `http://127.0.0.1:4318`) makes literouter push **OTLP/HTTP JSON** to `{endpoint}/v1/metrics` every 30 seconds: counters such as `literouter.requests` are reported as CUMULATIVE and monotonic, and the per-relay metrics carry a `relay=` attribute. It is for deployments with nothing scraping Prometheus. A failed export is logged once rather than on every tick.
+Setting `server.otlp_endpoint` (for example `http://127.0.0.1:4318`) makes gale push **OTLP/HTTP JSON** to `{endpoint}/v1/metrics` every 30 seconds: counters such as `gale.requests` are reported as CUMULATIVE and monotonic, and the per-relay metrics carry a `relay=` attribute. It is for deployments with nothing scraping Prometheus. A failed export is logged once rather than on every tick.
 
 ### Telemetry Persistence
 
-With `persist_telemetry` on (the default), the server writes the following to `telemetry-<port>.json` in the **state directory** (the port being the one the instance actually bound) (see the [Environment Variables Reference](environment.md)) and reads it back on the next start, so `literouter status` and the desktop console do not reset to zero across a restart:
+With `persist_telemetry` on (the default), the server writes the following to `telemetry-<port>.json` in the **state directory** (the port being the one the instance actually bound) (see the [Environment Variables Reference](environment.md)) and reads it back on the next start, so `gale status` and the desktop console do not reset to zero across a restart:
 
 - Global counters: `total_requests` / `total_success` / `total_failure` / `bytes_out` / `tokens_*` / average latency;
 - Per-relay stats: requests, successes/failures/aborts, absorbed retries, bytes in and out, tokens and latency;
@@ -292,7 +294,7 @@ The `protocol` field also accepts `plugin:js-<plugin-id>`. Enable the correspond
 | `aws_secret_key` | `string` | `""` | `bedrock`: SigV4 secret access key (**required**), `${VAR}` supported the same way. |
 | `aws_session_token` | `string` | `""` | `bedrock`: STS session token for temporary credentials; it is signed along with the rest. |
 | `strip_responses_state` | `bool` | `false` | Only meaningful on a relay whose `protocol` is `openai_responses`. Removes the Responses API's server-side state before forwarding: every input item's `id`, any `encrypted*` field on an item (the encrypted reasoning chain), the top-level `previous_response_id`, and nested `encrypted_content` parts in tool outputs and older multi-agent messages. Message text, `call_id` and tool arguments are forwarded untouched, while the trailing `agent_message` for the current turn is retained. Enable it for a relay that **balances across several Azure OpenAI resources without session stickiness**: Azure stores items and encrypts reasoning content per resource, so a conversation that lands on a different one is answered with HTTP 400 (`The requested item was created under a different Azure OpenAI resource`). It also keeps Codex multi-agent and function calls from replaying ciphertext issued by a different backend through a third-party Responses relay. The cost is that the model no longer continues a hidden reasoning chain across turns and reasons again each turn. When it fires, the request log records how many fields were stripped. Ported from [codex-strip-proxy](https://github.com/AnnaofArendelle/codex-strip-proxy) by AnnaofArendelle. |
-| `max_concurrent` | `int` | `0` | **Relay-side** in-flight limit; `0` is unlimited. It bounds what literouter itself sends to this relay, not what any caller may ask for. A relay at its limit is skipped like an open breaker and the next candidate is tried (**without** counting a breaker failure); when the whole chain is full the client gets `429` with a `Retry-After`. |
+| `max_concurrent` | `int` | `0` | **Relay-side** in-flight limit; `0` is unlimited. It bounds what gale itself sends to this relay, not what any caller may ask for. A relay at its limit is skipped like an open breaker and the next candidate is tried (**without** counting a breaker failure); when the whole chain is full the client gets `429` with a `Retry-After`. |
 | `requests_per_minute` | `int` | `0` | **Relay-side** rolling 60-second start limit; `0` is unlimited. Every start is recorded even when no limit is set — otherwise the first minute after an operator turns a limit on would be free, which is exactly when it was wanted. |
 | `price_in_per_million` | `double` | `0` | What this relay charges by default for **input** tokens, in USD per million. `0` means not written down, and an unpriced relay contributes **nothing** to the cost estimate rather than being counted at zero. |
 | `price_out_per_million` | `double` | `0` | What this relay charges by default for **output** tokens, in USD per million. |
@@ -333,7 +335,7 @@ Each route contains:
 
 ### Supported Syntax Formats
 
-In any `api_key` field, `literouter` supports 5 declaration formats:
+In any `api_key` field, `gale` supports 5 declaration formats:
 
 ```text
 1. "${VAR_NAME}"          // Reads from env var; empty string if unset
@@ -395,7 +397,7 @@ When editing `config.json` externally, reload changes without restarting:
 
 ```bash
 # Option 1: Admin API endpoint (add Authorization when a key is configured)
-curl -X POST http://127.0.0.1:8787/__literouter/reload
+curl -X POST http://127.0.0.1:8787/__gale/reload
 
 # Option 2: Click Reload in the console's service controls
 # Option 3: Explicitly enable server.reload_on_change

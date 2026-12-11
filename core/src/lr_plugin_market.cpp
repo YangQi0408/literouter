@@ -2,16 +2,17 @@ module;
 
 #include <openssl/sha.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
+#include "lr_env.h"
 
 #include "lr_dump.h"
 #include "lr_js_plugins.h"
 #include "lr_plugin_login.h"
 
-namespace literouter::detail {
+namespace gale::detail {
 namespace {
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -23,11 +24,11 @@ namespace fs = std::filesystem;
 constexpr std::string_view kCommunity = "https://github.com/magpie-community/plugins";
 constexpr std::string_view kRevision = "ab3b1942f080bf925964431931961f4b3ecdb7f0";
 constexpr std::string_view kDefaultIndexUrl =
-    "https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/index.json";
+    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/index.json";
 constexpr std::string_view kDefaultTaggedUrl =
-    "https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/tagged.json";
+    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/tagged.json";
 constexpr std::string_view kDefaultDistBase =
-    "https://raw.githubusercontent.com/YangQi0408/literouter-plugins/dist/";
+    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/";
 constexpr auto kCatalogTtl = std::chrono::minutes(10);
 constexpr std::size_t kMaxIndexBytes = 2 * 1024 * 1024;
 constexpr std::size_t kMaxPluginFileBytes = 512 * 1024;
@@ -48,15 +49,15 @@ constexpr Entry kCommunityEntries[]{
 
 #if defined(__has_embed)
 #  if __has_embed("../../examples/plugins/example-provider/index.mjs") && \
-      __has_embed("../../examples/plugins/example-provider/literouter.json")
+      __has_embed("../../examples/plugins/example-provider/gale.json")
 #    define LR_MARKET_EXAMPLE 1
 #  endif
 #  if __has_embed("../../plugins-market/codex-subscription/index.mjs") && \
-      __has_embed("../../plugins-market/codex-subscription/literouter.json")
+      __has_embed("../../plugins-market/codex-subscription/gale.json")
 #    define LR_MARKET_CODEX 1
 #  endif
 #  if __has_embed("../../plugins-market/context-compactor/index.mjs") && \
-      __has_embed("../../plugins-market/context-compactor/literouter.json")
+      __has_embed("../../plugins-market/context-compactor/gale.json")
 #    define LR_MARKET_COMPACTOR 1
 #  endif
 #endif
@@ -73,7 +74,7 @@ constexpr unsigned char kExampleSource[] = {
 #embed "../../examples/plugins/example-provider/index.mjs"
 };
 constexpr unsigned char kExampleManifest[] = {
-#embed "../../examples/plugins/example-provider/literouter.json"
+#embed "../../examples/plugins/example-provider/gale.json"
 };
 #endif
 #ifdef LR_MARKET_CODEX
@@ -81,7 +82,7 @@ constexpr unsigned char kCodexSource[] = {
 #embed "../../plugins-market/codex-subscription/index.mjs"
 };
 constexpr unsigned char kCodexManifest[] = {
-#embed "../../plugins-market/codex-subscription/literouter.json"
+#embed "../../plugins-market/codex-subscription/gale.json"
 };
 #endif
 #ifdef LR_MARKET_COMPACTOR
@@ -89,7 +90,7 @@ constexpr unsigned char kCompactorSource[] = {
 #embed "../../plugins-market/context-compactor/index.mjs"
 };
 constexpr unsigned char kCompactorManifest[] = {
-#embed "../../plugins-market/context-compactor/literouter.json"
+#embed "../../plugins-market/context-compactor/gale.json"
 };
 #endif
 #if defined(LR_MARKET_EXAMPLE) || defined(LR_MARKET_CODEX) || defined(LR_MARKET_COMPACTOR)
@@ -122,12 +123,14 @@ bool hex64(std::string_view text) {
 }
 
 std::string envOr(std::string_view name, std::string_view fallback) {
-    const char *raw = std::getenv(std::string{name}.c_str());
-    return raw != nullptr && *raw != '\0' ? trim(raw) : std::string{fallback};
+    // GALE_* first, then the pre-rename LITEROUTER_* spelling of the same name.
+    const std::string legacy = "LITEROUTER_" + std::string{name.substr(5)};
+    const char *raw = envCompat(std::string{name}.c_str(), legacy.c_str());
+    return raw != nullptr ? trim(raw) : std::string{fallback};
 }
 
 std::string distBase() {
-    std::string base = envOr("LITEROUTER_PLUGIN_DIST_BASE", kDefaultDistBase);
+    std::string base = envOr("GALE_PLUGIN_DIST_BASE", kDefaultDistBase);
     if (!base.ends_with('/')) base.push_back('/');
     return base;
 }
@@ -139,12 +142,12 @@ json builtinEntries() {
     const auto curated = [&entries](std::string_view id, std::string_view kind, std::string_view version,
                                     std::string_view url) {
         entries.push_back({{"id", id}, {"name", id}, {"kind", kind}, {"version", version},
-                           {"source", "literouter"}, {"official", true}, {"url", url},
+                           {"source", "gale"}, {"official", true}, {"url", url},
                            {"summary", json::object()}});
     };
 #ifdef LR_MARKET_CODEX
     curated(kCodexPlugin, "provider", kVersion,
-            "https://github.com/YangQi0408/literouter/tree/main/plugins-market/codex-subscription");
+            "https://github.com/YangQi0408/gale/tree/main/plugins-market/codex-subscription");
 #endif
     for (const auto &entry : kCommunityEntries) {
         entries.push_back({{"id", entry.id}, {"name", entry.id}, {"kind", "middleware"},
@@ -155,11 +158,11 @@ json builtinEntries() {
     }
 #ifdef LR_MARKET_COMPACTOR
     curated(kCompactorPlugin, "middleware", kVersion,
-            "https://github.com/YangQi0408/literouter/tree/main/plugins-market/context-compactor");
+            "https://github.com/YangQi0408/gale/tree/main/plugins-market/context-compactor");
 #endif
 #ifdef LR_MARKET_EXAMPLE
     curated(kExample, "provider", kVersion,
-            "https://github.com/YangQi0408/literouter/tree/main/examples/plugins/example-provider");
+            "https://github.com/YangQi0408/gale/tree/main/examples/plugins/example-provider");
 #endif
     return entries;
 }
@@ -218,7 +221,7 @@ std::optional<json> normalizeEntry(std::string_view key, const json &raw) {
                 {"name", raw.value("name", key)},
                 {"kind", *kind},
                 {"version", *version},
-                {"source", raw.value("source", "literouter-plugins")},
+                {"source", raw.value("source", "gale-plugins")},
                 {"official", raw.value("official", false)},
                 {"url", raw.value("url", "")},
                 {"summary", std::move(summary)},
@@ -266,7 +269,7 @@ CatalogCache &catalogCache() {
 json fetchCatalog(bool china_mirror) {
     auto entries = json::array();
     std::set<std::string, std::less<>> seen;
-    const auto index = envOr("LITEROUTER_PLUGIN_INDEX_URL", kDefaultIndexUrl);
+    const auto index = envOr("GALE_PLUGIN_INDEX_URL", kDefaultIndexUrl);
     if (auto body = downloadMarketUrl(index, china_mirror, kMaxIndexBytes)) {
         if (auto parsed = parseCatalogDocument(*body, false)) {
             for (auto &entry : *parsed) {
@@ -275,7 +278,7 @@ json fetchCatalog(bool china_mirror) {
             }
         }
     }
-    const auto tagged = envOr("LITEROUTER_PLUGIN_TAGGED_URL", kDefaultTaggedUrl);
+    const auto tagged = envOr("GALE_PLUGIN_TAGGED_URL", kDefaultTaggedUrl);
     if (auto body = downloadMarketUrl(tagged, china_mirror, kMaxIndexBytes)) {
         if (auto parsed = parseCatalogDocument(*body, true)) {
             for (auto &entry : *parsed) {
@@ -328,7 +331,10 @@ std::expected<fs::path, std::string> stageFiles(const fs::path &parent, const js
             cleanup();
             return std::unexpected("Marketplace plugin integrity check failed");
         }
-        const auto target = staging / pathFromUtf8(path->get<std::string>());
+        auto target = staging / pathFromUtf8(path->get<std::string>());
+        // A dist index published before the rename still names literouter.json.
+        // Install it under the current name so the package is uniform.
+        if (target.filename() == kLegacyPluginManifestFile) target.replace_filename(kPluginManifestFile);
         fs::create_directories(target.parent_path(), ec);
         std::ofstream out(target, std::ios::binary);
         out.write(body->data(), static_cast<std::streamsize>(body->size()));
@@ -348,21 +354,21 @@ std::expected<std::string, std::string> installBuiltin(JsPlugins &plugins, std::
 #ifdef LR_MARKET_CODEX
     if (id == kCodexPlugin) {
         files.push_back({{"path", "index.mjs"}, {"source", asText(kCodexSource)}});
-        files.push_back({{"path", "literouter.json"}, {"source", asText(kCodexManifest)}});
+        files.push_back({{"path", "gale.json"}, {"source", asText(kCodexManifest)}});
         return plugins.install({{"id", id}, {"files", std::move(files)}});
     }
 #endif
 #ifdef LR_MARKET_COMPACTOR
     if (id == kCompactorPlugin) {
         files.push_back({{"path", "index.mjs"}, {"source", asText(kCompactorSource)}});
-        files.push_back({{"path", "literouter.json"}, {"source", asText(kCompactorManifest)}});
+        files.push_back({{"path", "gale.json"}, {"source", asText(kCompactorManifest)}});
         return plugins.install({{"id", id}, {"files", std::move(files)}});
     }
 #endif
 #ifdef LR_MARKET_EXAMPLE
     if (id == kExample) {
         files.push_back({{"path", "index.mjs"}, {"source", asText(kExampleSource)}});
-        files.push_back({{"path", "literouter.json"}, {"source", asText(kExampleManifest)}});
+        files.push_back({{"path", "gale.json"}, {"source", asText(kExampleManifest)}});
         return plugins.install({{"id", id}, {"files", std::move(files)}});
     }
 #endif
@@ -394,10 +400,20 @@ bool validMarketDistPath(std::string_view path) {
     return true;
 }
 
+std::filesystem::path pluginManifestPath(const std::filesystem::path &dir) {
+    if (dir.empty()) return {};
+    std::error_code ec;
+    const auto current = dir / kPluginManifestFile;
+    if (fs::is_regular_file(current, ec) && !ec) return current;
+    const auto legacy = dir / kLegacyPluginManifestFile;
+    if (fs::is_regular_file(legacy, ec) && !ec) return legacy;
+    return current;
+}
+
 namespace {
 json readPluginManifest(const fs::path &dir) {
     std::error_code ec;
-    const auto path = dir / "literouter.json";
+    const auto path = pluginManifestPath(dir);
     if (dir.empty() || !fs::is_regular_file(path, ec) || ec) return json::object();
     std::ifstream in(path, std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -409,8 +425,14 @@ json readPluginManifest(const fs::path &dir) {
 
 json readPluginMeta(const fs::path &dir) {
     std::error_code ec;
-    const auto path = dir / kPluginMetaFile;
-    if (dir.empty() || !fs::is_regular_file(path, ec) || ec) return json::object();
+    if (dir.empty()) return json::object();
+    // Prefer the current name; a plugin installed before the rename still has
+    // the old one beside its manifest.
+    auto path = dir / kPluginMetaFile;
+    if (!fs::is_regular_file(path, ec) || ec) {
+        path = dir / kLegacyPluginMetaFile;
+    }
+    if (!fs::is_regular_file(path, ec) || ec) return json::object();
     const auto size = fs::file_size(path, ec);
     if (ec || size > 64 * 1024) return json::object();
     std::ifstream in(path, std::ios::binary);
@@ -449,7 +471,7 @@ bool pluginAutoUpdateEffective(const json &meta) {
     const auto mode = meta.value("auto_update", "");
     if (mode == "off") return false;
     if (mode == "on") return true;
-    return meta.value("official", false) || meta.value("source", "") == "literouter";
+    return meta.value("official", false) || meta.value("source", "") == "gale";
 }
 
 json pluginMarketCatalog(bool china_mirror, bool force_refresh) {
@@ -551,7 +573,7 @@ std::expected<void, std::string> JsPlugins::updatePlugin(std::string_view id, bo
 
     // The new manifest decides the files; the operator's settings survive it.
     const auto fresh = [&]() -> json {
-        const auto path = *staged / "literouter.json";
+        const auto path = pluginManifestPath(*staged);
         if (!fs::is_regular_file(path, ec) || ec) return json::object();
         std::ifstream in(path, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -570,7 +592,7 @@ std::expected<void, std::string> JsPlugins::updatePlugin(std::string_view id, bo
     }
     const auto manifest = dumpJson(merged, 2) + '\n';
     {
-        std::ofstream out(*staged / "literouter.json", std::ios::binary);
+        std::ofstream out(*staged / kPluginManifestFile, std::ios::binary);
         out << manifest;
         out.close();
         if (!out) return std::unexpected("Cannot save plugin settings");
@@ -633,4 +655,4 @@ json JsPlugins::checkPluginUpdates(bool china_mirror, bool apply_auto_updates) {
     return {{"checked", std::move(checked)}, {"updated", std::move(updated)},
             {"errors", std::move(errors)}};
 }
-} // namespace literouter::detail
+} // namespace gale::detail

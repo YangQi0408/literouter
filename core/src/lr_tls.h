@@ -2,7 +2,7 @@
 // overload; OpenSSL sees PEM bytes, never a lossy Windows ANSI filename.
 #pragma once
 
-namespace literouter::detail {
+namespace gale::detail {
 inline std::string tlsFile(const std::filesystem::path &path) {
     std::ifstream input{path, std::ios::binary};
     if (!input) return {};

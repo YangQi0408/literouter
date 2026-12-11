@@ -6,7 +6,7 @@ button on Plugins, a panel shortcut on Routes, and the local model-map preview
 inside the options dialog. Every network action is asserted on the wire; the
 screenshots are the on-screen record that the controls really rendered.
 
-    python3 tests/ui_plugins.py /path/to/literouter-desktop --shots /tmp/lr-plugins
+    python3 tests/ui_plugins.py /path/to/gale-desktop --shots /tmp/lr-plugins
 """
 
 import argparse
@@ -24,7 +24,7 @@ from ui_e2e import (X11, press, screenshot, settle, start_display,  # noqa: E402
                     wait_frame_change, window_env, frame_value)
 
 CONFIG = {
-    "path": "/tmp/literouter-plugins/config.json",
+    "path": "/tmp/gale-plugins/config.json",
     "exists": True,
     "plugin_providers": [
         {"key": "demo", "id": "demo", "name": "Demo relay",
@@ -101,35 +101,35 @@ class Mock:
                 "auth": handler.headers.get("Authorization", ""),
                 "body": body.decode("utf-8", "replace"),
             })
-        if handler.path.startswith("/__literouter/") and \
+        if handler.path.startswith("/__gale/") and \
                 handler.headers.get("Authorization", "") != f"Bearer {self.key}":
             return self.reply(handler, 401, {"error": "unauthorized"})
-        if handler.command == "PUT" and handler.path == "/__literouter/config":
+        if handler.command == "PUT" and handler.path == "/__gale/config":
             saved = json.loads(body)
             with self.lock:
                 CONFIG["config"] = saved["config"]
             return self.reply(handler, 200, {"ok": True, "saved": True})
-        if handler.path == "/__literouter/plugins/login/start":
+        if handler.path == "/__gale/plugins/login/start":
             return self.reply(handler, 200, {
                 "id": "acct-login",
                 "url": "https://auth.example/authorize?state=abc",
                 "status": "waiting",
             })
-        if handler.path == "/__literouter/plugins/action":
+        if handler.path == "/__gale/plugins/action":
             return self.reply(handler, 200, {"values": {
                 "models": 9,
                 "access_token": "DO-NOT-SHOW",
                 "score": 0.75,
             }})
-        if handler.command == "POST" and handler.path == "/__literouter/plugins":
+        if handler.command == "POST" and handler.path == "/__gale/plugins":
             return self.reply(handler, 200, PLUGINS)
-        if handler.path.startswith("/__literouter/logs"):
+        if handler.path.startswith("/__gale/logs"):
             # The page polls by cursor (`?since=<last seq>`), so the mock answers
             # any cursor with the same window rather than only `since=0`.
             return self.reply(handler, 200, LOGS)
-        page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/plugins": PLUGINS,
-                "/__literouter/plugins/market": MARKET}
+        page = {"/__gale/status": STATUS, "/__gale/config": CONFIG,
+                "/__gale/plugins": PLUGINS,
+                "/__gale/plugins/market": MARKET}
         if handler.path in page:
             return self.reply(handler, 200, page[handler.path])
         return self.reply(handler, 404, {"error": "not found"})
@@ -218,7 +218,7 @@ def main():
         raise AssertionError(f"{what} never painted")
 
     try:
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
+        mock.wait_for(lambda r: r["path"] == "/__gale/status", what="status")
         settle(display)
         x11 = X11(display)
         x11.click(568, 219)
@@ -230,7 +230,7 @@ def main():
         settle(display)
 
         # 1. A provider preset seeds the normal editor and saves as a relay.
-        navigate(249, "/__literouter/config", "provider read")
+        navigate(249, "/__gale/config", "provider read")
         shot("01-providers-preset.png")
         open_dialog(400, 202, "plugin preset")
         time.sleep(0.5)
@@ -240,7 +240,7 @@ def main():
         x11.click(860, 636)
         saved = mock.wait_for(lambda r: r["method"] == "PUT", what="preset save", after=mark)
         mock.wait_for(lambda r: r["method"] == "GET" and
-                      r["path"] == "/__literouter/config",
+                      r["path"] == "/__gale/config",
                       what="preset save refresh", after=mark)
         settle(display)
         providers = json.loads(saved["body"])["config"]["providers"]
@@ -255,13 +255,13 @@ def main():
 
         # 2. A plugin action is a real window button. The reply carries an
         # undeclared token; only the declared Models row may be drawn.
-        navigate(380, "/__literouter/plugins", "plugin read")
-        mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
+        navigate(380, "/__gale/plugins", "plugin read")
+        mock.wait_for(lambda r: r["path"] == "/__gale/plugins/market",
                       what="market read")
         settle(display)
         shot("04-plugin-actions.png")
         action = press(x11, display, mock, 312, 462,
-                       lambda r: r["path"] == "/__literouter/plugins/action",
+                       lambda r: r["path"] == "/__gale/plugins/action",
                        "plugin action")
         assert action["method"] == "POST", action["method"]
         assert json.loads(action["body"]) == {"id": "model-map", "action": "health"}, \
@@ -271,12 +271,12 @@ def main():
 
         # 3. A panel on Routes opens the same options dialog after a fresh
         # plugin read. The shortcut must not be a second, divergent UI.
-        navigate(294, "/__literouter/config", "route read")
+        navigate(294, "/__gale/config", "route read")
         shot("06-route-panel.png")
         before = frame_value(display)
         x11.click(885, 288)
         panel_read = mock.wait_for(lambda r: r["method"] == "GET"
-                                   and r["path"] == "/__literouter/plugins",
+                                   and r["path"] == "/__gale/plugins",
                                    what="panel plugin read")
         deadline = time.time() + 20.0
         while time.time() < deadline and abs(frame_value(display) - before) < 200.0:

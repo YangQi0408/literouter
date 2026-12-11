@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="YangQi0408/literouter"
+REPO="YangQi0408/gale"
 PREFIX="${HOME}/.local"
 VERSION="latest"
 FROM=""
@@ -10,7 +10,7 @@ UNINSTALL=0
 
 usage() {
     cat <<'EOF'
-Install literouter on macOS (Apple Silicon) and optionally start it at login.
+Install gale on macOS (Apple Silicon) and optionally start it at login.
 
 Options:
   --prefix DIR     Install into DIR (default: ~/.local)
@@ -42,8 +42,8 @@ case "$(uname -s):$(uname -m)" in
     *) die "this installer requires macOS on Apple Silicon" ;;
 esac
 
-TARGET="${PREFIX}/bin/literouter"
-LABEL="com.literouter.gateway"
+TARGET="${PREFIX}/bin/gale"
+LABEL="com.gale.gateway"
 PLIST_DIR="${HOME}/Library/LaunchAgents"
 PLIST_PATH="${PLIST_DIR}/${LABEL}.plist"
 USER_ID="$(id -u)"
@@ -65,11 +65,11 @@ if [ -z "$SOURCE_BINARY" ]; then
     VERSION_REF="main"
     if [ "$VERSION" != "latest" ]; then VERSION_REF="v${VERSION#v}"; fi
     if [ "$VERSION" = "latest" ]; then
-        URL="https://github.com/${REPO}/releases/latest/download/literouter-macos-arm64"
+        URL="https://github.com/${REPO}/releases/latest/download/gale-macos-arm64"
     else
-        URL="https://github.com/${REPO}/releases/download/${VERSION_REF}/literouter-${VERSION_REF}-macos-arm64"
+        URL="https://github.com/${REPO}/releases/download/${VERSION_REF}/gale-${VERSION_REF}-macos-arm64"
     fi
-    SOURCE_BINARY="${TMP_DIR}/literouter"
+    SOURCE_BINARY="${TMP_DIR}/gale"
     echo "Downloading $URL"
     curl -fL --retry 3 --connect-timeout 15 -o "$SOURCE_BINARY" "$URL" || die "download failed"
     if curl -fsL --retry 3 -o "$SOURCE_BINARY.sha256" "$URL.sha256" 2>/dev/null; then
@@ -118,8 +118,8 @@ cat > "$PLIST_PATH" <<EOF
     <key>WorkingDirectory</key><string>${home_xml}</string>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>${log_dir}/literouter.stdout.log</string>
-    <key>StandardErrorPath</key><string>${log_dir}/literouter.stderr.log</string>
+    <key>StandardOutPath</key><string>${log_dir}/gale.stdout.log</string>
+    <key>StandardErrorPath</key><string>${log_dir}/gale.stderr.log</string>
 </dict>
 </plist>
 EOF

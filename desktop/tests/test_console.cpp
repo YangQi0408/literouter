@@ -29,7 +29,7 @@ std::string providerDocument() {
     // a literal key (redacted to ""), the other stores a `${VAR}` reference
     // (passed through, because a reference is not a secret).
     return R"({
-  "path": "/home/user/.config/literouter/config.json",
+  "path": "/home/user/.config/gale/config.json",
   "exists": true,
   "config": {
     "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
@@ -116,9 +116,9 @@ int main() {
     // ones. The Chinese table is covered by the same `Label` values, which the
     // compiler checks for presence.
 #ifdef _WIN32
-    _putenv_s("LITEROUTER_LANG", "en");
+    _putenv_s("GALE_LANG", "en");
 #else
-    ::setenv("LITEROUTER_LANG", "en", 1);
+    ::setenv("GALE_LANG", "en", 1);
 #endif
 
     // ── 1. authentication ──────────────────────────────────────────────────
@@ -257,7 +257,7 @@ int main() {
             LR_CHECK_EQ(backup.api_key_source, std::string{"env"});
             LR_CHECK_MSG(!backup.enabled, "backup is disabled");
         }
-        LR_CHECK_EQ(page.config_path, std::string{"/home/user/.config/literouter/config.json"});
+        LR_CHECK_EQ(page.config_path, std::string{"/home/user/.config/gale/config.json"});
         LR_CHECK_MSG(!page.config_json.empty(), "the document is retained for editing");
     }
 
@@ -322,7 +322,7 @@ int main() {
         LR_CHECK_EQ(std::string{metricValue(page, "Listen host")}, std::string{"127.0.0.1"});
         LR_CHECK_EQ(std::string{metricValue(page, "Port")}, std::string{"8787"});
         LR_CHECK_EQ(std::string{metricValue(page, "Config file")},
-                    std::string{"/home/user/.config/literouter/config.json"});
+                    std::string{"/home/user/.config/gale/config.json"});
     }
 
     // ── 7. editing a provider must not touch its secret ────────────────────
@@ -852,8 +852,8 @@ int main() {
     {
         const std::vector<Plugin> installed{Plugin{.id = "codex-subscription"}};
         const auto market = parseMarket(200, R"({"entries": [
-            {"id":"codex-subscription","kind":"provider","version":"0.5.1","source":"literouter",
-             "url":"https://github.com/YangQi0408/literouter/tree/main/plugins-market/codex-subscription"},
+            {"id":"codex-subscription","kind":"provider","version":"0.5.1","source":"gale",
+             "url":"https://github.com/YangQi0408/gale/tree/main/plugins-market/codex-subscription"},
             {"id":"model-map","kind":"middleware","version":"1.0.0","source":"magpie-community",
              "url":"https://github.com/x/tree/abc/packages/model-map"}
         ]})", installed);
@@ -865,7 +865,7 @@ int main() {
 
         // Provenance and the catalog's own bilingual copy.
         const auto described = parsePage(4, 200, R"({"plugins": [
-            {"id":"codex-subscription","enabled":true,"version":"0.7.0","source":"literouter",
+            {"id":"codex-subscription","enabled":true,"version":"0.7.0","source":"gale",
              "official":true,"auto_update":"","auto_update_effective":true,"pinned":false,
              "latest_version":"0.7.1","update_available":true}
         ]})");
@@ -873,7 +873,7 @@ int main() {
         if (described.plugins.size() == 1) {
             const auto &plugin = described.plugins.front();
             LR_CHECK_EQ(plugin.version, std::string{"0.7.0"});
-            LR_CHECK_EQ(plugin.source, std::string{"literouter"});
+            LR_CHECK_EQ(plugin.source, std::string{"gale"});
             LR_CHECK_MSG(plugin.official, "an official plugin is marked");
             LR_CHECK_EQ(plugin.auto_update, std::string{});
             LR_CHECK_MSG(plugin.auto_update_effective, "the effective flag is read");
@@ -882,7 +882,7 @@ int main() {
             LR_CHECK_MSG(plugin.update_available, "an update is flagged");
         }
         const auto summarised = parseMarket(200, R"({"offline":false,"entries": [
-            {"id":"x","kind":"middleware","version":"1.0.0","source":"literouter","official":true,
+            {"id":"x","kind":"middleware","version":"1.0.0","source":"gale","official":true,
              "name":"X","summary":{"en":"English copy","zh":"中文说明"}}
         ]})", {});
         LR_CHECK_EQ(summarised.size(), std::size_t{1});
@@ -1017,8 +1017,8 @@ int main() {
         LR_CHECK_EQ(consoleUrl(true, 8787), std::string{"https://127.0.0.1:8787"});
         // A kernel-assigned port reaches the sidebar through this one call, so
         // `--serve --port 0` never displays :0.
-        LR_CHECK_EQ(consoleUrl(false, 43937, "/__literouter"),
-                    std::string{"http://127.0.0.1:43937/__literouter"});
+        LR_CHECK_EQ(consoleUrl(false, 43937, "/__gale"),
+                    std::string{"http://127.0.0.1:43937/__gale"});
     }
 
     LR_GROUP("autostart states read as sentences, in both languages");
@@ -1362,7 +1362,7 @@ int main() {
     LR_GROUP("a plugin install request carries the files, never a path");
     {
         const std::string body = pluginInstallRequest(
-            "my-plugin", {}, {{"index.js", "export default {}"}, {"literouter.json", "{}"}});
+            "my-plugin", {}, {{"index.js", "export default {}"}, {"gale.json", "{}"}});
         const auto parsed = Json::parse(body, nullptr, false);
         LR_CHECK_MSG(!parsed.is_discarded(), "the request is JSON");
         LR_CHECK_EQ(parsed["id"].get<std::string>(), std::string{"my-plugin"});
@@ -1851,7 +1851,7 @@ int main() {
     LR_GROUP("GSettings schema fallback repairs non-empty XDG_DATA_DIRS missing compiled schemas");
     {
         namespace fs = std::filesystem;
-        const auto tmp_root = fs::temp_directory_path() / "literouter-test-schemas";
+        const auto tmp_root = fs::temp_directory_path() / "gale-test-schemas";
         std::error_code ec;
         fs::remove_all(tmp_root, ec);
         const auto subos_share = tmp_root / "subos" / "share";

@@ -17,7 +17,7 @@ compile_commands.json
 # the product.
 .dispatch/
 
-# Local scratch configurations someone pointed LITEROUTER_CONFIG at.
+# Local scratch configurations someone pointed GALE_CONFIG at.
 *.local.json
 dev-config.json
 

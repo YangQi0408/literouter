@@ -52,7 +52,7 @@ inline constexpr std::array pages{
 // Resolved from the environment at startup, then owned by the window so the
 // sidebar can switch language without a restart.
 inline bool chinese() {
-    for (const char *var : {"LITEROUTER_LANG", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+    for (const char *var : {"GALE_LANG", "LITEROUTER_LANG", "LC_ALL", "LC_MESSAGES", "LANG"}) {
         const char *value = std::getenv(var);
         if (value != nullptr && *value != '\0' && std::string_view{value} != "auto") {
             return std::string_view{value}.starts_with("zh");
@@ -108,7 +108,7 @@ struct DesktopArgs {
 };
 
 inline constexpr std::string_view kUsage =
-    "literouter-desktop [--port N] [--https] [--serve] [--quiet]\n"
+    "gale-desktop [--port N] [--https] [--serve] [--quiet]\n"
     "                  [--config PATH] [--state-dir PATH]\n"
     "                  [--autostart|--no-autostart|--autostart-status] [--help]\n"
     "  --port N      loopback port of the gateway. With --serve, 0 lets the kernel\n"
@@ -499,7 +499,7 @@ struct Plugin {
     std::vector<PluginField> fields;
     // The OAuth endpoints a login walks through, named by the plugin.
     std::vector<LoginEndpoint> login_endpoints;
-    // Provenance from the marketplace's `.literouter-meta.json`. A plugin
+    // Provenance from the marketplace's `.gale-meta.json`. A plugin
     // installed from disk has empty strings and `official == false`.
     std::string version;
     std::string source;
@@ -764,7 +764,7 @@ inline bool flag(const Json &object, const char *key, bool fallback) {
 }
 
 // `/v1/models` answers an OpenAI-shaped list where each entry may carry a
-// `literouter` block naming the chain the gateway would walk. Read here so the
+// `gale` block naming the chain the gateway would walk. Read here so the
 // overview panel and the page loader agree on what a model row is.
 inline std::vector<AvailableModel> readModels(const Json &root) {
     std::vector<AvailableModel> out;
@@ -781,7 +781,7 @@ inline std::vector<AvailableModel> readModels(const Json &root) {
         if (row.id.empty()) {
             continue;
         }
-        if (const auto meta = item.find("literouter");
+        if (const auto meta = item.find("gale");
             meta != item.end() && meta->is_object()) {
             row.enabled = flag(*meta, "enabled", true);
             row.policy = text(*meta, "policy");
@@ -1341,7 +1341,7 @@ inline PageData parsePage(std::size_t page, int status, std::string_view body) {
                 AvailableModel row;
                 row.id = id;
                 row.enabled = true;
-                const auto meta = model.is_object() ? model.find("literouter") : model.end();
+                const auto meta = model.is_object() ? model.find("gale") : model.end();
                 if (meta != model.end() && meta->is_object()) {
                     row.enabled = detail::flag(*meta, "enabled", true);
                     row.policy = detail::text(*meta, "policy");
@@ -1983,7 +1983,7 @@ inline std::string pluginUpdateRequest(std::string_view id) {
 }
 
 // `POST /plugins` also accepts `auto_update` (`""`, `"on"` or `"off"`), which
-// the gateway stores in the plugin's `.literouter-meta.json`.
+// the gateway stores in the plugin's `.gale-meta.json`.
 inline std::string pluginAutoUpdateRequest(std::string_view id, std::string_view mode) {
     return Json{{"id", id}, {"auto_update", mode}}.dump();
 }

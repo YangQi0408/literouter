@@ -7,15 +7,16 @@
 //   to the official URL.
 // - Generic third-party GitHub proxies (e.g. gh-proxy.com) are NEVER enabled
 //   automatically; they are only used when explicitly requested via
-//   `LITEROUTER_MIRRORS=on` or `server.update_mirror` / `--mirror`, and every
+//   `GALE_MIRRORS=on` or `server.update_mirror` / `--mirror`, and every
 //   downloaded artifact is still cryptographically verified.
 module;
 
-module literouter.core;
+module gale.core;
 
 import std;
+#include "lr_env.h"
 
-namespace literouter {
+namespace gale {
 namespace {
 
 constexpr std::string_view kJsDelivrBase = "https://cdn.jsdelivr.net/gh/";
@@ -24,8 +25,8 @@ constexpr std::string_view kDefaultGithubMirror = "https://gh-proxy.com";
 // GitHub repositories whose raw files jsDelivr mirrors byte-for-byte when the
 // China mirror switch is enabled.
 constexpr std::string_view kTrustedRawRepos[] = {
-    "YangQi0408/literouter",
-    "YangQi0408/literouter-plugins",
+    "YangQi0408/gale",
+    "YangQi0408/gale-plugins",
     "magpie-community/plugins",
 };
 
@@ -90,7 +91,7 @@ bool isGithubHost(std::string_view host) {
 }
 
 bool envMirrorsEnabled() {
-    const char *raw = std::getenv("LITEROUTER_MIRRORS");
+    const char *raw = envCompat("GALE_MIRRORS", "LITEROUTER_MIRRORS");
     if (raw == nullptr || *raw == '\0') {
         return false;
     }
@@ -99,7 +100,7 @@ bool envMirrorsEnabled() {
 }
 
 std::string envGithubMirrorBase() {
-    const char *raw = std::getenv("LITEROUTER_GITHUB_MIRROR");
+    const char *raw = envCompat("GALE_GITHUB_MIRROR", "LITEROUTER_GITHUB_MIRROR");
     std::string base = (raw != nullptr && *raw != '\0') ? trim(raw) : std::string{kDefaultGithubMirror};
     while (!base.empty() && base.back() == '/') {
         base.pop_back();
@@ -190,4 +191,4 @@ std::string applyMirrorPrefix(std::string_view prefix, std::string_view url) {
     return clean + std::string{url};
 }
 
-} // namespace literouter
+} // namespace gale

@@ -8,7 +8,7 @@ so "renaming a relay keeps its key" is checked on the wire, not inferred.
 Everything is private: a random port, a temporary X display, and a mock that
 never leaves 127.0.0.1. No real gateway, no upstream, no credentials.
 
-    python3 tests/ui_e2e.py /path/to/literouter-desktop --shots /tmp/lr-shots
+    python3 tests/ui_e2e.py /path/to/gale-desktop --shots /tmp/lr-shots
 
 Requires a display server (Xwayland is started when DISPLAY is unset) and
 libXtst for synthetic input.
@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 # ── the mock gateway ────────────────────────────────────────────────────────
 
 CONFIG = {
-    "path": "/tmp/literouter-e2e/config.json",
+    "path": "/tmp/gale-e2e/config.json",
     "exists": True,
     "config": {
         "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
@@ -98,11 +98,11 @@ LOGS = {"seq": 3, "entries": [
     {"time": "10:00:03", "kind": "system", "level": "warn", "message": "config reloaded"}]}
 PLUGINS = {"supported": True, "plugins": [
     {"id": "claude-code", "enabled": True, "login": "oauth2_pkce", "login_status": "connected",
-     "version": "0.5.1", "source": "literouter", "official": True, "auto_update": "",
-     "auto_update_effective": True, "pinned": False, "latest_version": "0.6.0",
-     "update_available": True}]}
+     "version": "0.5.1", "source": "gale", "official": True, "auto_update": "",
+     "auto_update_effective": True, "pinned": False, "latest_version": "0.5.1",
+     "update_available": False}]}
 MARKET = {"entries": [
-    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "literouter",
+    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "gale",
      "url": "https://example.invalid/claude-code"},
     {"id": "model-map", "kind": "middleware", "version": "1.0.0", "source": "magpie-community",
      "url": "https://example.invalid/model-map"}]}
@@ -130,9 +130,9 @@ class Mock:
                 "body": body.decode("utf-8", "replace"),
             })
         auth = handler.headers.get("Authorization", "")
-        if handler.path.startswith("/__literouter/") and auth != f"Bearer {self.key}":
+        if handler.path.startswith("/__gale/") and auth != f"Bearer {self.key}":
             return self.reply(handler, 401, {"error": "unauthorized"})
-        if handler.command == "PUT" and handler.path == "/__literouter/config":
+        if handler.command == "PUT" and handler.path == "/__gale/config":
             saved = json.loads(body)
             with self.lock:
                 self.saved = saved
@@ -142,30 +142,30 @@ class Mock:
                 # a reason that has nothing to do with the window.
                 CONFIG["config"] = saved["config"]
             return self.reply(handler, 200, {"ok": True, "saved": True})
-        if handler.path == "/__literouter/plugins/market/install":
+        if handler.path == "/__gale/plugins/market/install":
             return self.reply(handler, 201, PLUGINS)
-        if handler.path == "/__literouter/plugins/check-updates":
+        if handler.path == "/__gale/plugins/check-updates":
             return self.reply(handler, 200, {"checked": [], "updated": [], "errors": [],
                                              "plugins": PLUGINS["plugins"]})
-        if handler.path == "/__literouter/plugins/update":
+        if handler.path == "/__gale/plugins/update":
             return self.reply(handler, 200, PLUGINS)
-        if handler.path == "/__literouter/plugins/remove":
+        if handler.path == "/__gale/plugins/remove":
             return self.reply(handler, 200, {"supported": True, "plugins": []})
-        if handler.path == "/__literouter/plugins/login/start":
+        if handler.path == "/__gale/plugins/login/start":
             return self.reply(handler, 200, LOGIN)
-        if handler.path == "/__literouter/plugins/login/cancel":
+        if handler.path == "/__gale/plugins/login/cancel":
             return self.reply(handler, 200, {"status": "signed_out"})
-        if handler.path == "/__literouter/plugins/login/complete":
+        if handler.path == "/__gale/plugins/login/complete":
             return self.reply(handler, 200, {"status": "connected"})
-        if handler.command == "POST" and handler.path == "/__literouter/plugins":
+        if handler.command == "POST" and handler.path == "/__gale/plugins":
             return self.reply(handler, 200, PLUGINS)
-        if handler.path.startswith("/__literouter/logs"):
+        if handler.path.startswith("/__gale/logs"):
             # The page polls by cursor (`?since=<last seq>`), so the mock answers
             # any cursor with the same window rather than only `since=0`.
             return self.reply(handler, 200, LOGS)
-        page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/plugins": PLUGINS,
-                "/__literouter/plugins/market": MARKET}
+        page = {"/__gale/status": STATUS, "/__gale/config": CONFIG,
+                "/__gale/plugins": PLUGINS,
+                "/__gale/plugins/market": MARKET}
         if handler.path in page:
             return self.reply(handler, 200, page[handler.path])
         return self.reply(handler, 404, {"error": "not found"})
@@ -257,7 +257,7 @@ class X11:
     false pass waiting to happen.
     """
 
-    def __init__(self, display, title="literouter"):
+    def __init__(self, display, title="gale"):
         self.xlib = ctypes.CDLL("libX11.so.6")
         self.xtst = ctypes.CDLL("libXtst.so.6")
         self.xlib.XOpenDisplay.restype = ctypes.c_void_p
@@ -612,7 +612,7 @@ def window_env(display):
     env = dict(os.environ)
     env["DISPLAY"] = display
     env["GDK_BACKEND"] = "x11"
-    env["LITEROUTER_NO_UPDATE_CHECK"] = "1"
+    env["GALE_NO_UPDATE_CHECK"] = "1"
     env.pop("WAYLAND_DISPLAY", None)
     return env
 
@@ -642,7 +642,7 @@ def main():
     try:
         # 1. An unauthenticated gateway is answered with a key prompt, not a
         #    blank table, and the window asks for nothing else.
-        first = mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
+        first = mock.wait_for(lambda r: r["path"] == "/__gale/status", what="status")
         assert first["auth"] == "", "the first read must carry no key"
         time.sleep(1.5)
         if shots:
@@ -661,7 +661,7 @@ def main():
         x11.click(280, 255)          # Connect
         authed = mock.wait_for(lambda r: r["auth"] == f"Bearer {mock.key}",
                                what="authorized read")
-        assert authed["path"] == "/__literouter/status", authed["path"]
+        assert authed["path"] == "/__gale/status", authed["path"]
         wait_frame_change(display, before_connect)
         settle(display)
         # The window update reaches the compositor in two paints on this X11
@@ -686,7 +686,7 @@ def main():
         #    a secret. The dialog is opened by clicking, so this also proves the
         #    page rendered the rows it parsed.
         x11.click(60, 249)           # Providers
-        providers = mock.wait_for(lambda r: r["path"] == "/__literouter/config",
+        providers = mock.wait_for(lambda r: r["path"] == "/__gale/config",
                                   what="provider read")
         assert providers["auth"] == f"Bearer {mock.key}", "a read after connect carries the key"
         settle(display)
@@ -719,7 +719,7 @@ def main():
         # The save refreshes the provider page. Navigate only after that read,
         # or the provider dialog is still closing when the next click lands.
         mock.wait_for(lambda r: r["method"] == "GET"
-                      and r["path"] == "/__literouter/config",
+                      and r["path"] == "/__gale/config",
                       after=saved_index, what="post-save provider refresh")
         settle(display)
         body = json.loads(saved["body"])
@@ -763,7 +763,7 @@ def main():
         route_mark = len(mock.requests)
         route_before = frame_value(display)
         x11.click(60, 294)           # Routes
-        mock.wait_for(lambda r: r["path"] == "/__literouter/config",
+        mock.wait_for(lambda r: r["path"] == "/__gale/config",
                       after=route_mark, what="route read")
         wait_frame_change(display, route_before)
         settle(display)
@@ -811,7 +811,7 @@ def main():
         # 6. Logs: the page asks for a window of entries, and typing a query
         #    filters what is on screen. A filter is a view concern, so the only
         #    request it may make is the one that opened the page.
-        navigate(x11, display, mock, 336, "/__literouter/logs?since=0&limit=80")
+        navigate(x11, display, mock, 336, "/__gale/logs?since=0&limit=80")
         before_typing = frame_mean(display)
         writes_before = len(writes())
         x11.click(400, 131)          # the search field
@@ -834,8 +834,8 @@ def main():
 
         # 7. Plugins: the installed list and the market are two reads, and the
         #    market marks what is already installed instead of hiding it.
-        navigate(x11, display, mock, 380, "/__literouter/plugins")
-        mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
+        navigate(x11, display, mock, 380, "/__gale/plugins")
+        mock.wait_for(lambda r: r["path"] == "/__gale/plugins/market",
                       what="market read")
         settle(display)
         # Opening the page reads the login state and nothing else. A login that
@@ -922,7 +922,7 @@ def main():
         assert json.loads(installed["body"])["id"] == "model-map", installed["body"]
         install_index = mock.index_of(lambda r: r["path"].endswith("/plugins/market/install"))
         mock.wait_for(lambda r: r["method"] == "GET"
-                      and r["path"] == "/__literouter/plugins/market",
+                      and r["path"] == "/__gale/plugins/market",
                       after=install_index + 1, what="installed market refresh")
         settle(display)
 
@@ -946,7 +946,7 @@ def main():
             deadline = time.time() + 5.0
             while time.time() < deadline and toggled is None:
                 for request in list(mock.requests[start:]):
-                    if request["method"] == "POST" and request["path"] == "/__literouter/plugins":
+                    if request["method"] == "POST" and request["path"] == "/__gale/plugins":
                         toggled = request
                         break
                 time.sleep(0.1)
@@ -998,8 +998,8 @@ def main():
         #     keeps every secret reference exactly as it was read.
         settings_mark = len(mock.requests)
         settings_before = frame_value(display)
-        navigate(x11, display, mock, 424, "/__literouter/config")
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+        navigate(x11, display, mock, 424, "/__gale/config")
+        mock.wait_for(lambda r: r["path"] == "/__gale/status",
                       after=settings_mark, what="settings status read")
         wait_frame_change(display, settings_before)
         settle(display)
@@ -1024,7 +1024,7 @@ def main():
             "an env reference survives a settings save"
         assert document["routes"] == mapped["routes"], "saving settings keeps the routes"
         mock.wait_for(lambda r: r["method"] == "GET"
-                      and r["path"] == "/__literouter/status",
+                      and r["path"] == "/__gale/status",
                       after=switch_index, what="settings save refresh")
         settle(display)
         x11.mouse_wheel(750, 450, 30)
@@ -1077,22 +1077,22 @@ def main():
                 settle(display)
                 assert frame_value(display) < light_mean * 0.7, "dark theme did not repaint"
             for name, y, endpoint in (
-                ("overview", 204, "/__literouter/status"),
-                ("providers", 249, "/__literouter/config"),
-                ("routes", 294, "/__literouter/config"),
-                ("logs", 336, "/__literouter/logs"),
-                ("plugins", 380, "/__literouter/plugins"),
-                ("settings", 424, "/__literouter/config"),
+                ("overview", 204, "/__gale/status"),
+                ("providers", 249, "/__gale/config"),
+                ("routes", 294, "/__gale/config"),
+                ("logs", 336, "/__gale/logs"),
+                ("plugins", 380, "/__gale/plugins"),
+                ("settings", 424, "/__gale/config"),
             ):
                 mark = len(mock.requests)
                 x11.click(60, y)
                 mock.wait_for(lambda r: r["path"].startswith(endpoint),
                               after=mark, what=f"{theme} {name}")
                 if name == "plugins":
-                    mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
+                    mock.wait_for(lambda r: r["path"] == "/__gale/plugins/market",
                                   after=mark, what=f"{theme} {name} market")
                 elif name == "settings":
-                    mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+                    mock.wait_for(lambda r: r["path"] == "/__gale/status",
                                   after=mark, what=f"{theme} {name} status")
                 time.sleep(2.5)
                 settle(display)

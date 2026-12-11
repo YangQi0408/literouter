@@ -1,14 +1,14 @@
 [package]
-namespace   = "literouter"
+namespace   = "gale"
 name        = "cli"
-description = "literouter — the command-line front end"
+description = "gale — the command-line front end"
 
-[targets.literouter]
+[targets.gale]
 kind = "bin"
 main = "src/cli_main.cpp"
 windows_code_page = "utf-8"
 
-[dependencies.literouter]
+[dependencies.gale]
 core = { path = "../core" }
 
 [dependencies.compat]

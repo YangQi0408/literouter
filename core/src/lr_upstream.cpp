@@ -8,7 +8,7 @@ module;
 #include <openssl/pem.h>
 #include <openssl/err.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
@@ -18,7 +18,7 @@ import nlohmann.json;
 #include "lr_js_plugins.h"
 #include "lr_plugin_login.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -194,7 +194,7 @@ std::vector<std::string> parseModelIds(std::string_view body) {
 // ── upstream proxy ───────────────────────────────────────────────────────────
 //
 // A relay behind a corporate network is reached through a proxy, and every
-// request literouter makes has to go the same way. The proxy is a property of
+// request gale makes has to go the same way. The proxy is a property of
 // the machine rather than of a relay, so it comes from the environment (see
 // resolveUpstreamProxy) and not from the config file.
 //
@@ -221,7 +221,7 @@ void reportProxyWarningOnce(const std::string &warning) {
     }
     static std::once_flag reported;
     std::call_once(reported, [&warning] {
-        std::cerr << "literouter: " << warning << '\n';
+        std::cerr << "gale: " << warning << '\n';
     });
 }
 
@@ -265,7 +265,7 @@ void configure(h::Client &client, const ProviderConfig &provider) {
         }
     }
     // An enterprise relay behind a private CA is the one case where the trust
-    // store is a decision rather than a default; LITEROUTER_CA_BUNDLE covers it,
+    // store is a decision rather than a default; GALE_CA_BUNDLE covers it,
     // and resolveCaBundle() covers the far more common case of mcpp's
     // source-built OpenSSL not knowing where this machine keeps its roots.
     std::string root, prefix, scheme;
@@ -289,7 +289,7 @@ void configure(h::Client &client, const ProviderConfig &provider) {
 // own warm connection per relay, used sequentially, with no lock anywhere.
 // Keyed by everything that changes what the socket actually is — the relay root,
 // the two timeouts, and the CA bundle — so editing a relay's timeout or exporting
-// LITEROUTER_CA_BUNDLE does not silently keep using a socket configured
+// GALE_CA_BUNDLE does not silently keep using a socket configured
 // differently.
 //
 // Both legs draw from it. The buffered one has always done so; the streamed one
@@ -305,7 +305,7 @@ constexpr std::size_t kMaxPooledConnectionsPerThread = 8;
 
 // Cache the CA bundle path to avoid stat()ing up to 9 filesystem paths on
 // every upstream request. Resolved once per process; if the user changes
-// LITEROUTER_CA_BUNDLE they restart the proxy anyway.
+// GALE_CA_BUNDLE they restart the proxy anyway.
 const std::string& cachedCaBundlePath() {
     static const std::string path = pathToUtf8(resolveCaBundle());
     return path;
@@ -837,7 +837,7 @@ std::expected<std::string, std::string> detail::downloadMarketUrl(std::string_vi
             });
         if (res && res->status == 200 && !body.empty()) return body;
     }
-    std::cerr << "literouter: marketplace download failed: " << url << '\n';
+    std::cerr << "gale: marketplace download failed: " << url << '\n';
     return std::unexpected(kError);
 }
 
@@ -848,4 +848,4 @@ std::expected<std::string, std::string> detail::downloadMarketScript(std::string
     return downloadMarketUrl("https://raw.githubusercontent.com" + std::string{path}, false, 512 * 1024);
 }
 
-} // namespace literouter
+} // namespace gale

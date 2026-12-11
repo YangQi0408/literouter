@@ -14,17 +14,17 @@
 #  include <aclapi.h>
 #endif
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
-using literouter::AppConfig;
-using literouter::ConfigStore;
-using literouter::ProviderConfig;
-using literouter::RouteConfig;
-using literouter::RouteTarget;
-using literouter::ValidationIssue;
-using literouter::ValidationReport;
+using gale::AppConfig;
+using gale::ConfigStore;
+using gale::ProviderConfig;
+using gale::RouteConfig;
+using gale::RouteTarget;
+using gale::ValidationIssue;
+using gale::ValidationReport;
 
 #ifdef _WIN32
 // Defined below the test that uses it; declared here so the group reads in
@@ -42,7 +42,7 @@ class TempDir {
 public:
     TempDir() {
         path_ = std::filesystem::temp_directory_path() /
-                ("literouter-config-test-" + literouter::hexId(6));
+                ("gale-config-test-" + gale::hexId(6));
         std::filesystem::create_directories(path_);
     }
     ~TempDir() {
@@ -102,7 +102,7 @@ AppConfig fullyPopulated() {
     // The current schema, not an arbitrary number: a document claiming a newer
     // schema is refused outright (see testConfigSchema), so a fixture that wrote
     // one would only be testing the refusal.
-    config.schema = literouter::kConfigSchema;
+    config.schema = gale::kConfigSchema;
     config.server.host = "0.0.0.0";
     config.server.port = 12345;
     config.server.tls_cert_file = "/example/server-chain.pem";
@@ -169,7 +169,7 @@ AppConfig fullyPopulated() {
     backup.id = "backup";
     backup.name = "Backup relay";
     backup.base_url = "http://127.0.0.1:9000";
-    backup.api_key = "${LITEROUTER_TEST_ENV_KEY}";
+    backup.api_key = "${GALE_TEST_ENV_KEY}";
     backup.enabled = false;
     backup.priority = 90;
     backup.weight = 1;
@@ -188,7 +188,7 @@ AppConfig fullyPopulated() {
     backup.region = "eu-west-1";
     backup.project = "demo-project";
     backup.credentials_file = "/example/service-account.json";
-    backup.aws_access_key = "${LITEROUTER_TEST_AWS_KEY}";
+    backup.aws_access_key = "${GALE_TEST_AWS_KEY}";
     backup.aws_secret_key = "aws-secret-literal";
     backup.aws_session_token = "aws-session-literal";
 
@@ -221,8 +221,8 @@ AppConfig fullyPopulated() {
     return config;
 }
 
-void checkServerEqual(const literouter::ServerConfig &actual,
-                      const literouter::ServerConfig &expected) {
+void checkServerEqual(const gale::ServerConfig &actual,
+                      const gale::ServerConfig &expected) {
     LR_CHECK_EQ(actual.host, expected.host);
     LR_CHECK_EQ(actual.port, expected.port);
     LR_CHECK_EQ(actual.tls_cert_file, expected.tls_cert_file);
@@ -300,9 +300,9 @@ void checkProviderEqual(const ProviderConfig &actual, const ProviderConfig &expe
 void testSeedDefault() {
     LR_GROUP("ConfigStore::seedDefault");
     const AppConfig seed = ConfigStore::seedDefault();
-    const ValidationReport report = literouter::validate(seed);
+    const ValidationReport report = gale::validate(seed);
 
-    LR_CHECK_EQ(seed.schema, literouter::kConfigSchema);
+    LR_CHECK_EQ(seed.schema, gale::kConfigSchema);
     LR_CHECK_EQ(static_cast<long long>(seed.providers.size()), 2);
     LR_CHECK_EQ(static_cast<long long>(seed.routes.size()), 1);
     LR_CHECK_MSG(report.ok(), "the shipped seed must be usable as-is");
@@ -313,18 +313,18 @@ void testSeedDefault() {
     // commit-able.
     bool hasReference = false;
     for (const auto &provider : seed.providers) {
-        hasReference = hasReference || literouter::isSecretReference(provider.api_key);
+        hasReference = hasReference || gale::isSecretReference(provider.api_key);
     }
     LR_CHECK(hasReference);
-    LR_CHECK(literouter::toJsonString(seed).find("${OPENAI_API_KEY}") != std::string::npos);
+    LR_CHECK(gale::toJsonString(seed).find("${OPENAI_API_KEY}") != std::string::npos);
 }
 
 void testJsonRoundTrip() {
     LR_GROUP("toJsonString / appConfigFromJson round trip");
     const AppConfig original = fullyPopulated();
-    const std::string text = literouter::toJsonString(original);
+    const std::string text = gale::toJsonString(original);
 
-    auto parsed = literouter::appConfigFromJson(text);
+    auto parsed = gale::appConfigFromJson(text);
     if (!parsed) {
         LR_CHECK_MSG(false, "a config written by toJsonString must parse: " + parsed.error());
         return;
@@ -366,17 +366,17 @@ void testJsonRoundTrip() {
 
     // A second round trip through the codec is stable, which catches a codec
     // that silently drops a field it can read.
-    LR_CHECK_EQ(literouter::toJsonString(back), text);
+    LR_CHECK_EQ(gale::toJsonString(back), text);
 }
 
 void testSecretStaysReferenced() {
     LR_GROUP("a ${ENV} reference is never expanded into the file");
-    const lr_test::EnvGuard guard{"LITEROUTER_TEST_ENV_KEY"};
+    const lr_test::EnvGuard guard{"GALE_TEST_ENV_KEY"};
     guard.assign("sk-expanded-value");
 
     const AppConfig config = fullyPopulated();
-    const std::string text = literouter::toJsonString(config);
-    LR_CHECK(text.find("${LITEROUTER_TEST_ENV_KEY}") != std::string::npos);
+    const std::string text = gale::toJsonString(config);
+    LR_CHECK(text.find("${GALE_TEST_ENV_KEY}") != std::string::npos);
     LR_CHECK_MSG(text.find("sk-expanded-value") == std::string::npos,
                  "the resolved secret leaked into the serialised config");
 
@@ -389,19 +389,19 @@ void testSecretStaysReferenced() {
     store->config() = config;
     LR_CHECK(store->save().has_value());
     const std::string onDisk = readFile(dir.file("config.json"));
-    LR_CHECK(onDisk.find("${LITEROUTER_TEST_ENV_KEY}") != std::string::npos);
+    LR_CHECK(onDisk.find("${GALE_TEST_ENV_KEY}") != std::string::npos);
     LR_CHECK(onDisk.find("sk-expanded-value") == std::string::npos);
-    LR_CHECK(store->toJson().find("${LITEROUTER_TEST_ENV_KEY}") != std::string::npos);
+    LR_CHECK(store->toJson().find("${GALE_TEST_ENV_KEY}") != std::string::npos);
     LR_CHECK(store->toJson().find("sk-expanded-value") == std::string::npos);
 }
 
 void testMinimalDocuments() {
     LR_GROUP("hand-written minimal documents keep their defaults");
     {
-        auto parsed = literouter::appConfigFromJson("{}");
+        auto parsed = gale::appConfigFromJson("{}");
         LR_CHECK(parsed.has_value());
         if (parsed) {
-            LR_CHECK_EQ(parsed->schema, literouter::kConfigSchema);
+            LR_CHECK_EQ(parsed->schema, gale::kConfigSchema);
             LR_CHECK_EQ(parsed->server.host, "127.0.0.1");
             LR_CHECK_EQ(parsed->server.port, 8787);
             LR_CHECK_EQ(parsed->server.tls_cert_file, "");
@@ -427,7 +427,7 @@ void testMinimalDocuments() {
         }
     }
     {
-        auto parsed = literouter::appConfigFromJson(R"({"server":{"port":1234}})");
+        auto parsed = gale::appConfigFromJson(R"({"server":{"port":1234}})");
         LR_CHECK(parsed.has_value());
         if (parsed) {
             LR_CHECK_EQ(parsed->server.port, 1234);
@@ -444,10 +444,10 @@ void testStructurallyWrongInput() {
                             R"({"server":{"port":8787.9}})", R"({"server":{"log_capacity":4294967297}})",
                             R"({"providers":[{"timeout_sec":1.9}]})", R"({"providers":[{"weight":4294967297}]})",
                             R"({"providers":[{"max_concurrent":2147483648}]})"}) {
-        const auto invalid = literouter::appConfigFromJson(text);
-        LR_CHECK_MSG(!invalid && invalid.error().find(literouter::i18n::tr("expected a 32-bit integer")) != std::string::npos, text);
+        const auto invalid = gale::appConfigFromJson(text);
+        LR_CHECK_MSG(!invalid && invalid.error().find(gale::i18n::tr("expected a 32-bit integer")) != std::string::npos, text);
         std::string rewritten = "untouched";
-        const auto migration = literouter::migrateConfigJson(text, rewritten);
+        const auto migration = gale::migrateConfigJson(text, rewritten);
         LR_CHECK_MSG(!migration && rewritten == "untouched", "migration truncated a numeric field");
     }
 
@@ -468,7 +468,7 @@ void testStructurallyWrongInput() {
     };
 
     for (const Case &entry : cases) {
-        auto parsed = literouter::appConfigFromJson(entry.text);
+        auto parsed = gale::appConfigFromJson(entry.text);
         LR_CHECK_MSG(!parsed.has_value(),
                      std::string{"expected a refusal for ["} + entry.text + "]");
         if (!parsed) {
@@ -485,7 +485,7 @@ void testStructurallyWrongInput() {
     LR_CHECK_EQ(store.config().server.port, portBefore);
 
     // Unknown keys are tolerated so a file written by a newer build still loads.
-    auto forward = literouter::appConfigFromJson(
+    auto forward = gale::appConfigFromJson(
         R"({"schema":1,"future":{"nested":true},"server":{"port":9999}})");
     LR_CHECK(forward.has_value());
     if (forward) {
@@ -647,8 +647,8 @@ void testSaveThroughSymlink() {
 #ifndef _WIN32
     LR_GROUP("saving through a config symlink preserves its target and the file on disk");
     TempDir dir;
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
-    const lr_test::EnvGuard keyEnv{"LITEROUTER_TEST_SYMLINK_KEY"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
+    const lr_test::EnvGuard keyEnv{"GALE_TEST_SYMLINK_KEY"};
     stateEnv.assign(dir.file("state").string());
     keyEnv.assign("resolved-symlink-key-must-not-be-saved");
 
@@ -656,7 +656,7 @@ void testSaveThroughSymlink() {
     const auto link = dir.file("configured.json");
     const std::filesystem::path relativeTarget{"actual/config.json"};
     std::filesystem::create_directories(target.parent_path());
-    writeFile(target, R"({"server":{"port":4321,"api_key":"${LITEROUTER_TEST_SYMLINK_KEY:-stored-default}"}})");
+    writeFile(target, R"({"server":{"port":4321,"api_key":"${GALE_TEST_SYMLINK_KEY:-stored-default}"}})");
     std::error_code ec;
     std::filesystem::create_symlink(relativeTarget, link, ec);
     LR_CHECK_MSG(!ec, ec.message());
@@ -678,10 +678,10 @@ void testSaveThroughSymlink() {
     if (reloaded) {
         LR_CHECK_EQ(reloaded->config().server.port, 7654);
         LR_CHECK_EQ(reloaded->path().string(), link.string());
-        LR_CHECK_EQ(reloaded->config().server.api_key, "${LITEROUTER_TEST_SYMLINK_KEY:-stored-default}");
+        LR_CHECK_EQ(reloaded->config().server.api_key, "${GALE_TEST_SYMLINK_KEY:-stored-default}");
     }
     const std::string onDisk = readFile(target);
-    LR_CHECK(onDisk.find("${LITEROUTER_TEST_SYMLINK_KEY:-stored-default}") != std::string::npos);
+    LR_CHECK(onDisk.find("${GALE_TEST_SYMLINK_KEY:-stored-default}") != std::string::npos);
     LR_CHECK(onDisk.find("resolved-symlink-key-must-not-be-saved") == std::string::npos);
 
     // A broken link or cycle must remain a link, never silently become a new
@@ -774,26 +774,26 @@ void testSaveRefusesDirectoryDestination() {
 }
 
 void testDefaultPaths() {
-    LR_GROUP("default paths follow LITEROUTER_CONFIG / LITEROUTER_STATE_DIR");
+    LR_GROUP("default paths follow GALE_CONFIG / GALE_STATE_DIR");
     TempDir dir;
-    const lr_test::EnvGuard configEnv{"LITEROUTER_CONFIG"};
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard configEnv{"GALE_CONFIG"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
 
     const auto configPath = dir.file("config.json");
     const auto stateDir = dir.file("state");
     configEnv.assign(configPath.string());
     stateEnv.assign(stateDir.string());
 
-    LR_CHECK_EQ(literouter::defaultConfigPath().string(), configPath.string());
-    LR_CHECK_EQ(literouter::defaultStateDir().string(), stateDir.string());
-    LR_CHECK_EQ(literouter::defaultPidPath(8787).string(), (stateDir / "literouter-8787.pid").string());
+    LR_CHECK_EQ(gale::defaultConfigPath().string(), configPath.string());
+    LR_CHECK_EQ(gale::defaultStateDir().string(), stateDir.string());
+    LR_CHECK_EQ(gale::defaultPidPath(8787).string(), (stateDir / "gale-8787.pid").string());
     // The telemetry file is per instance too: one file per port, so two
     // instances cannot replace each other's counters.
-    LR_CHECK_EQ(literouter::defaultTelemetryPath(8787).string(),
+    LR_CHECK_EQ(gale::defaultTelemetryPath(8787).string(),
                 (stateDir / "telemetry-8787.json").string());
     // One file per port: two instances on two ports are two instances, and the
     // file is what tells a second start who is holding the one it wants.
-    LR_CHECK_EQ(literouter::defaultPidPath(0).string(), (stateDir / "literouter-0.pid").string());
+    LR_CHECK_EQ(gale::defaultPidPath(0).string(), (stateDir / "gale-0.pid").string());
 
     // loadDefault() on a directory that has no config yields the seed.
     auto loaded = ConfigStore::loadDefault();
@@ -817,7 +817,7 @@ void testValidateProviders() {
         provider.price_in_per_million = value;
         provider.model_prices["m"].price_out_per_million = value;
         config.providers = {provider};
-        const auto report = literouter::validate(config);
+        const auto report = gale::validate(config);
         LR_CHECK_MSG(findIssueContaining(report, "finite", kError) != nullptr && report.count(kError) == 2,
                      "non-finite prices passed validation");
     }
@@ -825,7 +825,7 @@ void testValidateProviders() {
         AppConfig config;
         config.providers = {ProviderConfig{.id = "dup", .base_url = "https://a.example/v1"},
                             ProviderConfig{.id = "dup", .base_url = "https://b.example/v1"}};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "providers[1].id", kError) != nullptr);
         LR_CHECK_EQ(static_cast<long long>(report.count(kError)), 1);
@@ -838,56 +838,56 @@ void testValidateProviders() {
         config.providers = {ProviderConfig{.id = "priced",
                                            .base_url = "https://relay.example/v1",
                                            .price_in_per_million = -1.0}};
-        LR_CHECK(findIssue(literouter::validate(config), "providers[0].price_in_per_million",
+        LR_CHECK(findIssue(gale::validate(config), "providers[0].price_in_per_million",
                            kError) != nullptr);
         config.providers[0].price_in_per_million = 0.0;
         config.providers[0].model_prices = {{"gpt-4o", {.price_in_per_million = -0.5}}};
-        LR_CHECK(findIssue(literouter::validate(config), "providers[0].model_prices[\"gpt-4o\"]",
+        LR_CHECK(findIssue(gale::validate(config), "providers[0].model_prices[\"gpt-4o\"]",
                            kError) != nullptr);
         config.providers[0].model_prices.clear();
-        LR_CHECK(literouter::validate(config).ok());
+        LR_CHECK(gale::validate(config).ok());
     }
     {
         AppConfig config;
         config.providers = {ProviderConfig{.id = "bad", .base_url = "ftp://relay.example/v1"}};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(findIssue(report, "providers[0].base_url", kError) != nullptr);
         LR_CHECK(!report.ok());
     }
     {
         AppConfig config;
         config.providers = {ProviderConfig{.id = "bad", .base_url = "relay.example/v1"}};
-        LR_CHECK(findIssue(literouter::validate(config), "providers[0].base_url", kError) !=
+        LR_CHECK(findIssue(gale::validate(config), "providers[0].base_url", kError) !=
                  nullptr);
     }
     {
         AppConfig config;
         config.providers = {ProviderConfig{.id = "", .base_url = "https://a.example/v1"}};
-        LR_CHECK(findIssue(literouter::validate(config), "providers[0].id", kError) != nullptr);
+        LR_CHECK(findIssue(gale::validate(config), "providers[0].id", kError) != nullptr);
     }
     {
         // A malformed reference is an error; an unset-but-well-formed one is
         // only a warning, so a config still loads on a machine without the key.
-        const lr_test::EnvGuard guard{"LITEROUTER_TEST_ABSENT_KEY"};
+        const lr_test::EnvGuard guard{"GALE_TEST_ABSENT_KEY"};
         guard.clear();
         AppConfig config;
         ProviderConfig provider;
         provider.id = "ref";
         provider.base_url = "https://a.example/v1";
-        provider.api_key = "${LITEROUTER_TEST_ABSENT_KEY}";
+        provider.api_key = "${GALE_TEST_ABSENT_KEY}";
         config.providers = {provider};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(report.ok());
         LR_CHECK(findIssue(report, "providers[0].api_key", kWarning) != nullptr);
 
         config.providers[0].api_key = "${UNTERMINATED";
-        const ValidationReport malformed = literouter::validate(config);
+        const ValidationReport malformed = gale::validate(config);
         LR_CHECK(!malformed.ok());
         LR_CHECK(findIssueContaining(malformed, "malformed", kError) != nullptr);
     }
     {
         AppConfig config;
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(report.ok());
         LR_CHECK(findIssue(report, "providers", kWarning) != nullptr);
     }
@@ -900,33 +900,33 @@ void testValidateServer() {
         key.clear();
         AppConfig config;
         config.server.api_key = "${LR_CONFIG_ADMIN_KEY}";
-        LR_CHECK_MSG(findIssue(literouter::validate(config), "server.api_key", kError) != nullptr,
+        LR_CHECK_MSG(findIssue(gale::validate(config), "server.api_key", kError) != nullptr,
                      "an unset administrator key was accepted");
         config.server.api_key = "${LR_CONFIG_ADMIN_KEY:-usable-fallback}";
-        LR_CHECK_MSG(literouter::validate(config).ok(), "a usable fallback was refused");
+        LR_CHECK_MSG(gale::validate(config).ok(), "a usable fallback was refused");
         config.server.api_key = "$LR_CONFIG_ADMIN_KEY";
         key.assign("usable-key");
-        LR_CHECK_MSG(literouter::validate(config).ok(), "a resolved key was refused");
+        LR_CHECK_MSG(gale::validate(config).ok(), "a resolved key was refused");
         key.assign("");
-        LR_CHECK_MSG(!literouter::validate(config).ok(), "an empty administrator key was accepted");
+        LR_CHECK_MSG(!gale::validate(config).ok(), "an empty administrator key was accepted");
     }
     {
         AppConfig config;
         config.server.port = 70000;
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "server.port", kError) != nullptr);
     }
     {
         AppConfig config;
         config.server.port = -1;
-        LR_CHECK(findIssue(literouter::validate(config), "server.port", kError) != nullptr);
+        LR_CHECK(findIssue(gale::validate(config), "server.port", kError) != nullptr);
     }
     {
         // Port 0 is legal — the kernel picks one — and only informational.
         AppConfig config;
         config.server.port = 0;
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(report.ok());
         LR_CHECK(findIssue(report, "server.port", kInfo) != nullptr);
         LR_CHECK(findIssue(report, "server.port", kError) == nullptr);
@@ -934,38 +934,38 @@ void testValidateServer() {
     {
         AppConfig config;
         config.server.host = "";
-        LR_CHECK(findIssue(literouter::validate(config), "server.host", kError) != nullptr);
+        LR_CHECK(findIssue(gale::validate(config), "server.host", kError) != nullptr);
     }
     {
         // A deadline is a choice; a negative one is a mistake.
         AppConfig config;
         config.server.request_deadline_sec = -1;
-        LR_CHECK(findIssue(literouter::validate(config), "server.request_deadline_sec", kError) !=
+        LR_CHECK(findIssue(gale::validate(config), "server.request_deadline_sec", kError) !=
                  nullptr);
         config.server.request_deadline_sec = 3;
-        LR_CHECK(findIssueContaining(literouter::validate(config), "no room for a second relay",
+        LR_CHECK(findIssueContaining(gale::validate(config), "no room for a second relay",
                                      kWarning) != nullptr);
         config.server.request_deadline_sec = 30;
-        LR_CHECK(literouter::validate(config).ok());
+        LR_CHECK(gale::validate(config).ok());
         config.server.session_affinity_sec = -5;
-        LR_CHECK(findIssue(literouter::validate(config), "server.session_affinity_sec", kError) !=
+        LR_CHECK(findIssue(gale::validate(config), "server.session_affinity_sec", kError) !=
                  nullptr);
         config.server.session_affinity_sec = 0;
         config.server.routing_policy = "sometimes";
-        LR_CHECK(findIssueContaining(literouter::validate(config), "not a routing policy",
+        LR_CHECK(findIssueContaining(gale::validate(config), "not a routing policy",
                                      kWarning) != nullptr);
         config.server.routing_policy = "fastest";
-        LR_CHECK(literouter::validate(config).ok());
+        LR_CHECK(gale::validate(config).ok());
         config.server.routing_policy = "round_robin";
-        LR_CHECK(literouter::validate(config).ok());
+        LR_CHECK(gale::validate(config).ok());
         config.server.routing_policy = "priority";
-        LR_CHECK(findIssue(literouter::validate(config), "server.request_deadline_sec", kWarning) ==
+        LR_CHECK(findIssue(gale::validate(config), "server.request_deadline_sec", kWarning) ==
                  nullptr);
     }
     {
         AppConfig config;
         config.server.host = "0.0.0.0";
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(report.ok());
         LR_CHECK(findIssueContaining(report, "no server.api_key is set", kWarning) != nullptr);
     }
@@ -974,12 +974,12 @@ void testValidateServer() {
         // prompts on disk, so it is the combination that gets flagged.
         AppConfig config;
         config.server.log_bodies = true;
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(report.ok());
         LR_CHECK(findIssueContaining(report, "outlive the process", kWarning) != nullptr);
 
         config.server.persist_telemetry = false;
-        LR_CHECK(findIssueContaining(literouter::validate(config), "outlive the process", kWarning) ==
+        LR_CHECK(findIssueContaining(gale::validate(config), "outlive the process", kWarning) ==
                  nullptr);
     }
 }
@@ -993,7 +993,7 @@ void testValidateRoutes() {
         route.model = "m";
         route.targets = {RouteTarget{.provider = "ghost", .model = {}}};
         config.routes = {route};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "routes[0].targets[0].provider", kError) != nullptr);
     }
@@ -1003,7 +1003,7 @@ void testValidateRoutes() {
         RouteConfig route;
         route.model = "m";
         config.routes = {route};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "routes[0].targets", kError) != nullptr);
     }
@@ -1015,7 +1015,7 @@ void testValidateRoutes() {
         first.targets = {RouteTarget{.provider = "a", .model = {}}};
         RouteConfig second = first;
         config.routes = {first, second};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "routes[1].model", kError) != nullptr);
     }
@@ -1026,7 +1026,7 @@ void testValidateRoutes() {
         route.model = "";
         route.targets = {RouteTarget{.provider = "a", .model = {}}};
         config.routes = {route};
-        LR_CHECK(findIssue(literouter::validate(config), "routes[0].model", kError) != nullptr);
+        LR_CHECK(findIssue(gale::validate(config), "routes[0].model", kError) != nullptr);
     }
     {
         // A hop through a disabled relay is a warning, not an error: the rest
@@ -1041,7 +1041,7 @@ void testValidateRoutes() {
         route.model = "m";
         route.targets = {RouteTarget{.provider = "off", .model = {}}};
         config.routes = {route};
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK_MSG(report.ok(), "a disabled hop must not make the config unusable");
         LR_CHECK(findIssue(report, "routes[0].targets[0].provider", kWarning) != nullptr);
         LR_CHECK(findIssueContaining(report, "is disabled", kWarning) != nullptr);
@@ -1071,7 +1071,7 @@ void testValidateRoutes() {
                         .targets = {RouteTarget{.provider = "p1", .policy = "magic"}},
                         .policy = "bogus"},
         };
-        const ValidationReport report = literouter::validate(config);
+        const ValidationReport report = gale::validate(config);
         LR_CHECK(!report.ok());
         LR_CHECK(findIssue(report, "routes[1].targets[0].group", kError) != nullptr);
         LR_CHECK(findIssue(report, "routes[2].targets[0].group", kWarning) != nullptr);
@@ -1141,7 +1141,7 @@ void testValidationReportShape() {
     AppConfig config;
     config.server.port = 70000;
     config.server.log_capacity = 4;
-    const ValidationReport report = literouter::validate(config);
+    const ValidationReport report = gale::validate(config);
     LR_CHECK(!report.ok());
     LR_CHECK_EQ(static_cast<long long>(report.count(kError)), 1);
     LR_CHECK(report.count(kWarning) >= 1);
@@ -1152,7 +1152,7 @@ void testValidationReportShape() {
     LR_CHECK_EQ(ValidationIssue{.level = kWarning}.levelName(), "warning");
     LR_CHECK_EQ(ValidationIssue{.level = kError}.levelName(), "error");
 
-    const ValidationReport clean = literouter::validate(AppConfig{});
+    const ValidationReport clean = gale::validate(AppConfig{});
     LR_CHECK(clean.count(kError) == 0);
 }
 
@@ -1165,14 +1165,14 @@ void testValidationReportShape() {
 // means the two can never drift apart again without this failing.
 void testProviderReaderDefaults() {
     LR_GROUP("provider reader defaults match the contract");
-    const auto parsed = literouter::appConfigFromJson(R"({"providers":[{"id":"bare"}]})");
+    const auto parsed = gale::appConfigFromJson(R"({"providers":[{"id":"bare"}]})");
     LR_CHECK_MSG(parsed.has_value(), parsed ? "" : parsed.error());
     if (!parsed) {
         return;
     }
     LR_CHECK_EQ(parsed->providers.size(), std::size_t{1});
-    const literouter::ProviderConfig &actual = parsed->providers[0];
-    const literouter::ProviderConfig fallback; // the contract's own defaults
+    const gale::ProviderConfig &actual = parsed->providers[0];
+    const gale::ProviderConfig fallback; // the contract's own defaults
     LR_CHECK_EQ(actual.base_url, fallback.base_url);
     LR_CHECK_EQ(actual.api_key, fallback.api_key);
     LR_CHECK_EQ(actual.enabled, fallback.enabled);
@@ -1228,28 +1228,28 @@ void testConfigSchema() {
             ]
         })";
         std::string rewritten;
-        auto migration = literouter::migrateConfigJson(legacy, rewritten);
+        auto migration = gale::migrateConfigJson(legacy, rewritten);
         LR_CHECK_MSG(migration.has_value(),
                      migration ? "" : "a schema-1 document must migrate: " + migration.error());
         if (migration) {
             LR_CHECK_EQ(migration->from_schema, 1);
-            LR_CHECK_EQ(migration->to_schema, literouter::kConfigSchema);
+            LR_CHECK_EQ(migration->to_schema, gale::kConfigSchema);
             LR_CHECK(migration->changed());
             LR_CHECK_MSG(migration->notes.size() >= 2,
                          std::format("each normalisation should be reported, got {}",
                                      migration->notes.size()));
         }
-        auto parsed = literouter::appConfigFromJson(rewritten);
+        auto parsed = gale::appConfigFromJson(rewritten);
         LR_CHECK(parsed.has_value());
         if (parsed) {
-            LR_CHECK_EQ(parsed->schema, literouter::kConfigSchema);
+            LR_CHECK_EQ(parsed->schema, gale::kConfigSchema);
             LR_CHECK_EQ(parsed->providers.size(), std::size_t{2});
             if (parsed->providers.size() == 2) {
                 LR_CHECK_EQ(parsed->providers[0].protocol, "openai");
                 LR_CHECK_EQ(parsed->providers[1].protocol, "openai");
             }
             // The migrated document is an ordinary one: it round-trips.
-            LR_CHECK(literouter::appConfigFromJson(literouter::toJsonString(*parsed)).has_value());
+            LR_CHECK(gale::appConfigFromJson(gale::toJsonString(*parsed)).has_value());
         }
     }
 
@@ -1261,9 +1261,9 @@ void testConfigSchema() {
             "providers": [{"id": "a", "base_url": "https://a.example/v1", "groups": ["legacy-acl"]}]
         })";
         std::string rewritten;
-        auto migration = literouter::migrateConfigJson(legacy2, rewritten);
+        auto migration = gale::migrateConfigJson(legacy2, rewritten);
         LR_CHECK(migration.has_value());
-        auto parsed = literouter::appConfigFromJson(rewritten);
+        auto parsed = gale::appConfigFromJson(rewritten);
         LR_CHECK(parsed.has_value());
         if (parsed && parsed->providers.size() == 1) {
             LR_CHECK_MSG(parsed->providers[0].groups.empty(),
@@ -1275,21 +1275,21 @@ void testConfigSchema() {
     // this build has never heard of. Dropping them on the next save is the quiet
     // damage a tolerant reader would cause.
     {
-        auto parsed = literouter::appConfigFromJson(R"({"schema": 999, "server": {"port": 1}})");
+        auto parsed = gale::appConfigFromJson(R"({"schema": 999, "server": {"port": 1}})");
         LR_CHECK_MSG(!parsed.has_value(), "a newer schema must not load");
         if (!parsed) {
             LR_CHECK_MSG(parsed.error().find("newer") != std::string::npos,
                          "the refusal has to say why: " + parsed.error());
         }
         std::string rewritten;
-        LR_CHECK(!literouter::migrateConfigJson(R"({"schema": 999})", rewritten).has_value());
+        LR_CHECK(!gale::migrateConfigJson(R"({"schema": 999})", rewritten).has_value());
     }
 
     // A current document is left alone: no notes, nothing to write back.
     {
         std::string rewritten;
-        auto migration = literouter::migrateConfigJson(
-            literouter::toJsonString(ConfigStore::seedDefault()), rewritten);
+        auto migration = gale::migrateConfigJson(
+            gale::toJsonString(ConfigStore::seedDefault()), rewritten);
         LR_CHECK(migration.has_value());
         if (migration) {
             LR_CHECK(!migration->changed());
@@ -1314,7 +1314,7 @@ void testConfigSchema() {
             LR_CHECK(store->needsMigration());
             LR_CHECK(store->migration().changed());
             LR_CHECK(!store->migration().notes.empty());
-            LR_CHECK_EQ(store->config().schema, literouter::kConfigSchema);
+            LR_CHECK_EQ(store->config().schema, gale::kConfigSchema);
             LR_CHECK_EQ(store->config().providers.at(0).protocol, "openai");
         }
         LR_CHECK_MSG(readFile(path).find("openai_compatible") != std::string::npos,
@@ -1338,7 +1338,7 @@ void testValidateProtocolCredentials() {
     const auto validateOne = [](const ProviderConfig &provider) {
         AppConfig config;
         config.providers = {provider};
-        return literouter::validate(config);
+        return gale::validate(config);
     };
 
     {
@@ -1385,7 +1385,7 @@ void testValidateProtocolCredentials() {
         bedrock.protocol = "bedrock";
         bedrock.region = "us-east-1";
         bedrock.aws_access_key = "AKIAEXAMPLE";
-        bedrock.aws_secret_key = "${LITEROUTER_TEST_AWS_SECRET}";
+        bedrock.aws_secret_key = "${GALE_TEST_AWS_SECRET}";
         const auto report = validateOne(bedrock);
         LR_CHECK_EQ(static_cast<long long>(report.count(kError)), 0);
     }
@@ -1452,10 +1452,10 @@ void testValidateProtocolCredentials() {
 // providers.
 void testServerCompactionDefaults() {
     LR_GROUP("server compaction reader defaults match the contract");
-    const auto parsed = literouter::appConfigFromJson(R"({"providers":[{"id":"bare"}]})");
+    const auto parsed = gale::appConfigFromJson(R"({"providers":[{"id":"bare"}]})");
     LR_CHECK_MSG(parsed.has_value(), parsed ? "" : parsed.error());
     if (!parsed) return;
-    const literouter::ServerConfig fallback;
+    const gale::ServerConfig fallback;
     LR_CHECK_MSG(parsed->server.compact_after_turns == fallback.compact_after_turns,
                  std::format("compact_after_turns: reader={} contract={}",
                              parsed->server.compact_after_turns, fallback.compact_after_turns));

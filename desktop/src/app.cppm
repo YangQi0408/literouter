@@ -13,10 +13,10 @@ module;
 #include "console_logic.hpp"
 #include "tray_icon.hpp"
 
-export module literouter.desktop;
+export module gale.desktop;
 import std;
 import huxerui;
-import literouter.core;
+import gale.core;
 
 using namespace huxerui;
 using namespace lrdesktop;
@@ -47,7 +47,7 @@ struct UpdateSnapshot {
     bool restart_required = false;
     std::uint64_t downloaded = 0;
     std::uint64_t total = 0;
-    literouter::UpdateInfo info;
+    gale::UpdateInfo info;
     std::string staged_path;
     std::string status_message;
     std::string error;
@@ -91,13 +91,13 @@ void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent,
         ++runtime->state.generation;
     }
     std::thread([runtime = std::move(runtime), silent, prefs = std::move(prefs)] {
-        literouter::UpdateCheckOptions opts;
-        opts.kind = literouter::UpdateChannelKind::Desktop;
+        gale::UpdateCheckOptions opts;
+        opts.kind = gale::UpdateChannelKind::Desktop;
         opts.china_mirror = prefs.china_mirror;
         opts.channel = prefs.channel.empty() ? "every" : prefs.channel;
         opts.source = prefs.source.empty() ? "auto" : prefs.source;
         opts.mirror = prefs.mirror;
-        auto result = literouter::checkForUpdate(opts);
+        auto result = gale::checkForUpdate(opts);
         std::scoped_lock lock{runtime->mutex};
         runtime->state.checking = false;
         if (result) {
@@ -112,7 +112,7 @@ void launchUpdateCheck(std::shared_ptr<UpdateRuntime> runtime, bool silent,
 }
 
 void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
-                         literouter::UpdateInfo info,
+                         gale::UpdateInfo info,
                          std::filesystem::path executable,
                          std::vector<std::string> relaunch_args,
                          std::string mirror_prefix = {}) {
@@ -135,8 +135,8 @@ void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
                  executable = std::move(executable),
                  relaunch_args = std::move(relaunch_args),
                  mirror_prefix = std::move(mirror_prefix)] {
-        const std::filesystem::path download_dir = literouter::defaultStateDir() / "updates";
-        auto downloaded = literouter::downloadAndVerifyUpdate(
+        const std::filesystem::path download_dir = gale::defaultStateDir() / "updates";
+        auto downloaded = gale::downloadAndVerifyUpdate(
             info, download_dir,
             [&runtime](std::uint64_t done, std::uint64_t total) {
                 std::scoped_lock lock{runtime->mutex};
@@ -154,17 +154,17 @@ void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
             ++runtime->state.generation;
             return;
         }
-        auto applied = literouter::applyDesktopUpdate(
+        auto applied = gale::applyDesktopUpdate(
             downloaded->file_path, executable, relaunch_args, true);
         std::scoped_lock lock{runtime->mutex};
         runtime->state.installing = false;
         if (!applied) {
             runtime->state.error = applied.error();
-            runtime->state.staged_path = literouter::pathToUtf8(downloaded->file_path);
+            runtime->state.staged_path = gale::pathToUtf8(downloaded->file_path);
         } else {
             runtime->state.applied = applied->applied;
             runtime->state.restart_required = applied->restart_required;
-            runtime->state.staged_path = literouter::pathToUtf8(applied->staged_path);
+            runtime->state.staged_path = gale::pathToUtf8(applied->staged_path);
             runtime->state.status_message = applied->message;
             if (!applied->applied) {
                 runtime->state.error.clear();
@@ -179,7 +179,7 @@ void launchUpdateInstall(std::shared_ptr<UpdateRuntime> runtime,
 // half-constructed server behind, and released after RunApplication returns so
 // the listener outlives every window.
 struct Gateway {
-    std::unique_ptr<literouter::ProxyServer> server;
+    std::unique_ptr<gale::ProxyServer> server;
     std::string url;
 
     ~Gateway() {
@@ -198,7 +198,7 @@ AutostartState autostart_state = AutostartState::Disabled;
 DesktopArgs last_args;
 
 std::string base() {
-    return consoleUrl(options.https, options.port, "/__literouter");
+    return consoleUrl(options.https, options.port, "/__gale");
 }
 
 // Core resolves the config and state paths from the environment, which is what
@@ -4016,7 +4016,7 @@ View PluginInstallCard(State<PluginInstall> install, State<std::string> key,
                         std::string problem;
                         const auto pluginFile = [](const std::string &name) {
                             return name.ends_with(".js") || name.ends_with(".mjs") ||
-                                   name == "package.json" || name == "literouter.json";
+                                   name == "package.json" || name == "gale.json";
                         };
                         if (source) {
                             if (!is_directory) {
@@ -5018,7 +5018,7 @@ View ConfigDocumentCard(std::string document, State<std::string> key, State<bool
     auto http = UseService<HttpClient>();
     const auto picker = UseService<FilePicker>();
     const auto clipboard = UseApplication().Clipboard();
-    const File scratch = UseApplication().Directories().temporary_directory.Child("literouter-config.json");
+    const File scratch = UseApplication().Directories().temporary_directory.Child("gale-config.json");
     const std::string credential = key;
     View inner = Column {
         SectionTitle(tr({"Configuration JSON", "配置 JSON"}),
@@ -5060,7 +5060,7 @@ View ConfigDocumentCard(std::string document, State<std::string> key, State<bool
                         tasks.Launch([=]() -> Task<void> {
                             if (co_await scratch.WriteStringAsync(content)) {
                                 co_await picker->SaveFileAsync(scratch,
-                                    SaveFileOptions{.suggested_name = "literouter-config.json",
+                                    SaveFileOptions{.suggested_name = "gale-config.json",
                                         .filter = {.name = "JSON", .extensions = {"json"},
                                                    .content_types = {"application/json"}}});
                             } else {
@@ -5445,8 +5445,8 @@ View UpdatesPanel(const UpdateSnapshot &update, const Setting *auto_check_settin
                   std::function<void()> on_install) {
     const ThemeSpec &theme = UseTheme();
     const auto clipboard = UseApplication().Clipboard();
-    const std::string current_ver = std::format("v{}", literouter::kVersion);
-    const std::string platform = literouter::currentUpdatePlatform();
+    const std::string current_ver = std::format("v{}", gale::kVersion);
+    const std::string platform = gale::currentUpdatePlatform();
 
     Views overview_rows;
     overview_rows.Add(
@@ -5950,8 +5950,8 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                                 .With(Enabled(!visible.empty() && picker->CanSaveFiles()))
                                 .OnClick([=] {
                                     tasks.Launch([=]() -> Task<void> {
-                                        co_await exportLogs(picker, export_directory.Child("literouter-logs.csv"),
-                                                            logsCsv(visible), "literouter-logs.csv", "CSV",
+                                        co_await exportLogs(picker, export_directory.Child("gale-logs.csv"),
+                                                            logsCsv(visible), "gale-logs.csv", "CSV",
                                                             "csv", "text/csv");
                                     });
                                 }),
@@ -5961,8 +5961,8 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                                 .With(Enabled(!visible.empty() && picker->CanSaveFiles()))
                                 .OnClick([=] {
                                     tasks.Launch([=]() -> Task<void> {
-                                        co_await exportLogs(picker, export_directory.Child("literouter-logs.json"),
-                                                            logsJson(visible), "literouter-logs.json", "JSON",
+                                        co_await exportLogs(picker, export_directory.Child("gale-logs.json"),
+                                                            logsJson(visible), "gale-logs.json", "JSON",
                                                             "json", "application/json");
                                     });
                                 }),
@@ -6579,7 +6579,7 @@ void InstallShell(ApplicationContext &context) {
             icon.push_back(static_cast<std::byte>(value));
         }
         tray.Show(ImageAsset::FromEncoded(std::move(icon)),
-                  {.tooltip = "literouter",
+                  {.tooltip = "gale",
                    .menu =
                        {
                            MenuItem(tr({"Show window", "显示窗口"}), [model] { model->ShowWindow(); }),
@@ -6588,7 +6588,7 @@ void InstallShell(ApplicationContext &context) {
                                     [application] { application.Quit(); }),
                        }});
     } catch (const std::exception &error) {
-        std::fprintf(stderr, "literouter-desktop: no tray icon: %s\n", error.what());
+        std::fprintf(stderr, "gale-desktop: no tray icon: %s\n", error.what());
     }
 }
 
@@ -6643,7 +6643,7 @@ View Sidebar(State<std::size_t> selected, State<bool> dark, State<bool> chinese,
                   CrossAlign(CrossAxisAlignment::Center),
                   Background(theme.colors.primary),
                   CornerRadius(theme.shapes.medium)),
-        Text("literouter", TextRole::Body)
+        Text("gale", TextRole::Body)
             .Style(TextStyle{.font = Font::Monospace(15.0F).WithWeight(FontWeight::SemiBold),
                              .foreground = theme.colors.on_surface}),
     }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center));
@@ -6851,7 +6851,7 @@ View Console(State<bool> dark, State<bool> chinese) {
 
     const auto currentUpdatePrefs = [=]() -> UpdatePreferences {
         UpdatePreferences prefs;
-        if (auto store = literouter::ConfigStore::load(literouter::defaultConfigPath())) {
+        if (auto store = gale::ConfigStore::load(gale::defaultConfigPath())) {
             const auto &s = store->config().server;
             prefs.china_mirror = s.china_mirror;
             prefs.channel = s.update_channel;
@@ -6878,8 +6878,9 @@ View Console(State<bool> dark, State<bool> chinese) {
 
     // Silent background update check once on startup when enabled.
     Lifecycle([=] {
-        if (shouldAutoCheckUpdates(std::getenv("LITEROUTER_NO_UPDATE_CHECK"),
-                                   options.auto_check_updates)) {
+        const char *no_check = std::getenv("GALE_NO_UPDATE_CHECK");
+        if (no_check == nullptr) no_check = std::getenv("LITEROUTER_NO_UPDATE_CHECK");
+        if (shouldAutoCheckUpdates(no_check, options.auto_check_updates)) {
             triggerCheck(true);
         }
     });
@@ -6957,7 +6958,7 @@ View App() {
 
 const Application application{
     App,
-    {.window = {.title = "literouter", .initial_size = {1140.0F, 740.0F},
+    {.window = {.title = "gale", .initial_size = {1140.0F, 740.0F},
                 .minimum_size = Size{760.0F, 480.0F}},
      .show_debug_overlay = false,
      .application_hooks = {InstallShell}}};
@@ -6975,7 +6976,7 @@ export int configureDesktop(int argc, char **argv) {
     last_args = args;
 
     if (!args.error.empty()) {
-        std::fprintf(stderr, "literouter-desktop: %s", args.error.c_str());
+        std::fprintf(stderr, "gale-desktop: %s", args.error.c_str());
         std::fputs(kUsage.data(), stderr);
         return 2;
     }
@@ -6984,14 +6985,14 @@ export int configureDesktop(int argc, char **argv) {
         return 0;
     }
 
-    setExecutablePath(literouter::pathFromUtf8(argv[0]));
+    setExecutablePath(gale::pathFromUtf8(argv[0]));
     // Set before the defaults are resolved, so `--config` and `--state-dir`
     // reach the same resolution the CLI uses and a login entry reproduces the
     // paths it was created with.
-    if (!args.config_path.empty()) setPathEnvironment("LITEROUTER_CONFIG", args.config_path);
-    if (!args.state_dir.empty()) setPathEnvironment("LITEROUTER_STATE_DIR", args.state_dir);
-    const std::filesystem::path config_path = literouter::defaultConfigPath();
-    const std::filesystem::path state_dir = literouter::defaultStateDir();
+    if (!args.config_path.empty()) setPathEnvironment("GALE_CONFIG", args.config_path);
+    if (!args.state_dir.empty()) setPathEnvironment("GALE_STATE_DIR", args.state_dir);
+    const std::filesystem::path config_path = gale::defaultConfigPath();
+    const std::filesystem::path state_dir = gale::defaultStateDir();
 
     // Decided before a port is bound: asking "is autostart on?" must work while
     // another instance holds the port.
@@ -6999,14 +7000,14 @@ export int configureDesktop(int argc, char **argv) {
         const AutostartStatus status = queryAutostart();
         std::printf("%s\n", tr(autostartLabel(status.state)));
         if (!status.path.empty()) std::printf("%s\n", status.path.c_str());
-        if (!status.message.empty()) std::fprintf(stderr, "literouter: %s\n", status.message.c_str());
+        if (!status.message.empty()) std::fprintf(stderr, "gale: %s\n", status.message.c_str());
         return status.state == AutostartState::Unsupported ? 1 : 0;
     }
     if (args.autostart || args.no_autostart) {
         const AutostartStatus status =
             args.autostart ? enableAutostart(autostartArguments(args)) : disableAutostart();
         std::printf("%s: %s\n", tr(autostartLabel(status.state)), status.path.c_str());
-        if (!status.message.empty()) std::fprintf(stderr, "literouter: %s\n", status.message.c_str());
+        if (!status.message.empty()) std::fprintf(stderr, "gale: %s\n", status.message.c_str());
         if (status.state == AutostartState::Unsupported) return 1;
         // Falls through: setting autostart is a one-time action, and the user who
         // typed it expects the application to come up afterwards.
@@ -7026,12 +7027,12 @@ export int configureDesktop(int argc, char **argv) {
     }
 
     // ── host the gateway ──────────────────────────────────────────────────
-    auto store = literouter::ConfigStore::loadOrSeed(config_path);
+    auto store = gale::ConfigStore::loadOrSeed(config_path);
     if (!store) {
-        std::fprintf(stderr, "literouter: %s\n", store.error().c_str());
+        std::fprintf(stderr, "gale: %s\n", store.error().c_str());
         return 1;
     }
-    literouter::AppConfig config = store->config();
+    gale::AppConfig config = store->config();
     options.auto_check_updates = config.server.check_updates;
     // `--port` is an override for this run only, exactly as the CLI's flag is:
     // it must reach the listener, not just the address the window prints. The
@@ -7040,22 +7041,22 @@ export int configureDesktop(int argc, char **argv) {
     if (args.port_given) {
         config.server.port = args.port;
     }
-    if (const auto validation = literouter::validate(config); !validation.ok()) {
-        std::fprintf(stderr, "literouter: %s\n", validation.summary().c_str());
+    if (const auto validation = gale::validate(config); !validation.ok()) {
+        std::fprintf(stderr, "gale: %s\n", validation.summary().c_str());
         return 1;
     }
     if (!store->existsOnDisk()) {
         if (const auto saved = store->save(); !saved) {
-            std::fprintf(stderr, "literouter: %s\n", saved.error().c_str());
+            std::fprintf(stderr, "gale: %s\n", saved.error().c_str());
             return 1;
         }
     }
 
     auto hosted = std::make_unique<Gateway>();
-    hosted->server = std::make_unique<literouter::ProxyServer>();
-    hosted->server->setConfigPath(literouter::pathToUtf8(config_path));
+    hosted->server = std::make_unique<gale::ProxyServer>();
+    hosted->server->setConfigPath(gale::pathToUtf8(config_path));
     if (const auto started = hosted->server->start(config); !started) {
-        std::fprintf(stderr, "literouter: %s\n", started.error().c_str());
+        std::fprintf(stderr, "gale: %s\n", started.error().c_str());
         return 1;
     }
     // The bound port, not the requested one: with `--port 0` the kernel chose,

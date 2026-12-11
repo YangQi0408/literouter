@@ -17,16 +17,16 @@
 #include "lr_test_check.h"
 
 import nlohmann.json;
-import literouter.core;
+import gale.core;
 
 namespace {
 
-using literouter::ProviderConfig;
-using literouter::UpstreamHeader;
+using gale::ProviderConfig;
+using gale::UpstreamHeader;
 
 std::string headerValue(const std::vector<UpstreamHeader> &headers, std::string_view name) {
     for (const auto &header : headers) {
-        if (literouter::toLower(header.name) == literouter::toLower(name)) {
+        if (gale::toLower(header.name) == gale::toLower(name)) {
             return header.value;
         }
     }
@@ -35,7 +35,7 @@ std::string headerValue(const std::vector<UpstreamHeader> &headers, std::string_
 
 bool hasHeader(const std::vector<UpstreamHeader> &headers, std::string_view name) {
     for (const auto &header : headers) {
-        if (literouter::toLower(header.name) == literouter::toLower(name)) {
+        if (gale::toLower(header.name) == gale::toLower(name)) {
             return true;
         }
     }
@@ -53,7 +53,7 @@ void testSimpleProtocolHeaders() {
         openai.protocol = "openai";
         openai.api_key = "sk-openai";
         const auto headers =
-            literouter::upstreamAuthHeaders(openai, "POST", "/v1/chat/completions", "{}", 0.0);
+            gale::upstreamAuthHeaders(openai, "POST", "/v1/chat/completions", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "authorization"), "Bearer sk-openai");
@@ -63,7 +63,7 @@ void testSimpleProtocolHeaders() {
         ProviderConfig anthropic;
         anthropic.protocol = "anthropic";
         anthropic.api_key = "sk-ant";
-        const auto headers = literouter::upstreamAuthHeaders(anthropic, "POST", "/v1/messages", "{}", 0.0);
+        const auto headers = gale::upstreamAuthHeaders(anthropic, "POST", "/v1/messages", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "x-api-key"), "sk-ant");
@@ -78,7 +78,7 @@ void testSimpleProtocolHeaders() {
         // A keyless Anthropic-shaped local gateway still needs the version.
         ProviderConfig anthropic;
         anthropic.protocol = "anthropic";
-        const auto headers = literouter::upstreamAuthHeaders(anthropic, "POST", "/v1/messages", "{}", 0.0);
+        const auto headers = gale::upstreamAuthHeaders(anthropic, "POST", "/v1/messages", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "anthropic-version"), "2023-06-01");
@@ -89,7 +89,7 @@ void testSimpleProtocolHeaders() {
         ProviderConfig gemini;
         gemini.protocol = "gemini";
         gemini.api_key = "AIza-example";
-        const auto headers = literouter::upstreamAuthHeaders(gemini, "POST", "/v1beta/models/x", "{}", 0.0);
+        const auto headers = gale::upstreamAuthHeaders(gemini, "POST", "/v1beta/models/x", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "x-goog-api-key"), "AIza-example");
@@ -101,7 +101,7 @@ void testSimpleProtocolHeaders() {
         ProviderConfig azure;
         azure.protocol = "azure";
         azure.api_key = "az-key";
-        const auto headers = literouter::upstreamAuthHeaders(azure, "POST", "/openai/deployments/d/chat/completions", "{}", 0.0);
+        const auto headers = gale::upstreamAuthHeaders(azure, "POST", "/openai/deployments/d/chat/completions", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "api-key"), "az-key");
@@ -114,7 +114,7 @@ void testSimpleProtocolHeaders() {
         // it would reject.
         ProviderConfig ollama;
         ollama.protocol = "ollama";
-        const auto headers = literouter::upstreamAuthHeaders(ollama, "POST", "/api/chat", "{}", 0.0);
+        const auto headers = gale::upstreamAuthHeaders(ollama, "POST", "/api/chat", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK(headers->empty());
@@ -123,18 +123,18 @@ void testSimpleProtocolHeaders() {
     {
         // A `${VAR}` reference is resolved here, at request time — and an unset
         // variable yields no header rather than a literal "${VAR}".
-        const lr_test::EnvGuard guard{"LITEROUTER_TEST_AUTH_KEY"};
+        const lr_test::EnvGuard guard{"GALE_TEST_AUTH_KEY"};
         ProviderConfig openai;
         openai.protocol = "openai";
-        openai.api_key = "${LITEROUTER_TEST_AUTH_KEY}";
+        openai.api_key = "${GALE_TEST_AUTH_KEY}";
         guard.assign("sk-from-env");
-        auto headers = literouter::upstreamAuthHeaders(openai, "POST", "/x", "{}", 0.0);
+        auto headers = gale::upstreamAuthHeaders(openai, "POST", "/x", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_EQ(headerValue(*headers, "authorization"), "Bearer sk-from-env");
         }
         guard.clear();
-        headers = literouter::upstreamAuthHeaders(openai, "POST", "/x", "{}", 0.0);
+        headers = gale::upstreamAuthHeaders(openai, "POST", "/x", "{}", 0.0);
         LR_CHECK(headers.has_value());
         if (headers) {
             LR_CHECK_MSG(headers->empty(), "an unset reference must produce no credential");
@@ -155,7 +155,7 @@ void testBedrockSigV4() {
     const std::string path = "/model/anthropic.claude-3-5-sonnet-20241022-v2:0/converse";
     const std::string body = R"({"messages":[]})";
     const auto headers =
-        literouter::upstreamAuthHeaders(bedrock, "POST", path, body, kSigV4Instant);
+        gale::upstreamAuthHeaders(bedrock, "POST", path, body, kSigV4Instant);
     LR_CHECK_MSG(headers.has_value(), headers ? "" : headers.error());
     if (!headers) {
         return;
@@ -185,7 +185,7 @@ void testBedrockSigV4() {
     // signature, which changes the signature.
     bedrock.aws_session_token = "session-token-value";
     const auto with_token =
-        literouter::upstreamAuthHeaders(bedrock, "POST", path, body, kSigV4Instant);
+        gale::upstreamAuthHeaders(bedrock, "POST", path, body, kSigV4Instant);
     LR_CHECK(with_token.has_value());
     if (with_token) {
         LR_CHECK_EQ(headerValue(*with_token, "x-amz-security-token"), "session-token-value");
@@ -199,7 +199,7 @@ void testBedrockSigV4() {
     // A different body is a different signature: this is what makes the
     // signature cover the payload rather than only the URL.
     const auto other_body =
-        literouter::upstreamAuthHeaders(bedrock, "POST", path, R"({"messages":[1]})", kSigV4Instant);
+        gale::upstreamAuthHeaders(bedrock, "POST", path, R"({"messages":[1]})", kSigV4Instant);
     LR_CHECK(other_body.has_value());
     if (other_body) {
         LR_CHECK(headerValue(*other_body, "authorization") !=
@@ -213,7 +213,7 @@ void testBedrockSigV4() {
     incomplete.region = "us-east-1";
     incomplete.aws_access_key = "AKIDEXAMPLE";
     const auto refused =
-        literouter::upstreamAuthHeaders(incomplete, "POST", path, body, kSigV4Instant);
+        gale::upstreamAuthHeaders(incomplete, "POST", path, body, kSigV4Instant);
     LR_CHECK_MSG(!refused.has_value(), "a half-configured Bedrock relay must not be signed");
     if (!refused) {
         LR_CHECK(refused.error().find("aws_access_key") != std::string::npos);
@@ -264,7 +264,7 @@ void testVertexOAuth2() {
     LR_GROUP("Vertex mints and caches an OAuth2 token from a service-account key");
 
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / ("literouter-auth-test-" + literouter::hexId(6));
+        std::filesystem::temp_directory_path() / ("gale-auth-test-" + gale::hexId(6));
     std::filesystem::create_directories(directory);
     const auto credentials = directory / "service-account.json";
 
@@ -274,7 +274,7 @@ void testVertexOAuth2() {
         vertex.base_url = "https://us-central1-aiplatform.googleapis.com";
         vertex.project = "demo";
         vertex.credentials_file = credentials.string();
-        const auto missing = literouter::upstreamAuthHeaders(vertex, "POST", "/x", "{}", 0.0);
+        const auto missing = gale::upstreamAuthHeaders(vertex, "POST", "/x", "{}", 0.0);
         LR_CHECK_MSG(!missing.has_value(), "a missing key file must be an error, not a 401 later");
         if (!missing) {
             LR_CHECK(missing.error().find("cannot read") != std::string::npos);
@@ -314,8 +314,8 @@ void testVertexOAuth2() {
     vertex.credentials_file = credentials.string();
     vertex.region = "us-central1";
 
-    const double now = literouter::nowUnix();
-    const auto headers = literouter::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now);
+    const double now = gale::nowUnix();
+    const auto headers = gale::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now);
     LR_CHECK_MSG(headers.has_value(), headers ? "" : headers.error());
     if (headers) {
         LR_CHECK_EQ(headerValue(*headers, "authorization"), "Bearer ya29.test-token");
@@ -332,7 +332,7 @@ void testVertexOAuth2() {
 
     // A second call inside the token's lifetime reuses it: minting a token per
     // request would add a round trip to every single call.
-    const auto again = literouter::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now + 10.0);
+    const auto again = gale::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now + 10.0);
     LR_CHECK(again.has_value());
     if (again) {
         LR_CHECK_EQ(headerValue(*again, "authorization"), "Bearer ya29.test-token");
@@ -341,7 +341,7 @@ void testVertexOAuth2() {
 
     // And past its expiry it is renewed, which is what keeps a long-running
     // proxy working rather than answering 401s an hour in.
-    const auto renewed = literouter::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now + 7200.0);
+    const auto renewed = gale::upstreamAuthHeaders(vertex, "POST", "/x", "{}", now + 7200.0);
     LR_CHECK(renewed.has_value());
     LR_CHECK_MSG(exchanges.load() == 2, "an expired token must be re-exchanged");
 

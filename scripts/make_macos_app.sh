@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wrap the literouter binary in a macOS .app bundle.
+# Wrap the gale binary in a macOS .app bundle.
 #
 # Why a bundle at all, when the binary already runs: a bare executable started
 # from Finder or LaunchServices gets no bundle identity. That costs three
@@ -24,11 +24,11 @@ NO_SIGN=0
 
 usage() {
     cat <<'EOF'
-Build a macOS .app bundle around the literouter binary.
+Build a macOS .app bundle around the gale binary.
 
-  --binary PATH     the built literouter executable (required)
+  --binary PATH     the built gale executable (required)
   --version VERSION version string for CFBundleShortVersionString (required)
-  --output DIR      directory to write literouter.app into (required)
+  --output DIR      directory to write gale.app into (required)
   --sign IDENTITY   codesign identity; omit for ad-hoc signing on macOS
   --no-sign         skip signing (packaging fixtures or explicit manual signing)
   -h, --help        show this message
@@ -56,7 +56,7 @@ NUMERIC_VERSION="${VERSION#v}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-APP="$OUTPUT/literouter.app"
+APP="$OUTPUT/gale.app"
 CONTENTS="$APP/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
@@ -64,9 +64,9 @@ RESOURCES="$CONTENTS/Resources"
 rm -rf "$APP"
 mkdir -p "$MACOS" "$RESOURCES"
 
-install -m 0755 "$BINARY" "$MACOS/literouter"
+install -m 0755 "$BINARY" "$MACOS/gale"
 mkdir -p "$MACOS/assets"
-install -m 0644 "$REPO_ROOT/desktop/assets/literouter.png" "$MACOS/assets/literouter.png"
+install -m 0644 "$REPO_ROOT/desktop/assets/gale.png" "$MACOS/assets/gale.png"
 for doc in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
     install -m 0644 "$REPO_ROOT/$doc" "$RESOURCES/$doc"
 done
@@ -90,13 +90,13 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>              <string>literouter</string>
-    <key>CFBundleDisplayName</key>       <string>literouter</string>
-    <key>CFBundleIdentifier</key>        <string>io.github.yangqi0408.literouter</string>
+    <key>CFBundleName</key>              <string>gale</string>
+    <key>CFBundleDisplayName</key>       <string>gale</string>
+    <key>CFBundleIdentifier</key>        <string>io.github.yangqi0408.gale</string>
     <key>CFBundleVersion</key>           <string>${NUMERIC_VERSION}</string>
     <key>CFBundleShortVersionString</key><string>${NUMERIC_VERSION}</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>
-    <key>CFBundleExecutable</key>        <string>literouter</string>
+    <key>CFBundleExecutable</key>        <string>gale</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>LSMinimumSystemVersion</key>    <string>${MINIMUM}</string>
     <key>LSUIElement</key>              <true/>

@@ -1,4 +1,4 @@
-// Input is already normalized to Responses by literouter. The native
+// Input is already normalized to Responses by gale. The native
 // transport binds credentials and destination independently of this hook.
 export function codexRequest(body) {
   const out = { ...body, store: false, stream: true };

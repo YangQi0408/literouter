@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="YangQi0408/literouter"
+REPO="YangQi0408/gale"
 PREFIX="/usr/local"
 VERSION="latest"
 FROM=""
@@ -12,11 +12,11 @@ ASSUME_YES=0
 
 usage() {
     cat <<'EOF'
-Install literouter on Linux x86_64 or macOS arm64.
+Install gale on Linux x86_64 or macOS arm64.
 
 Linux installs the desktop app and the CLI together: the desktop app is the
 form most people want, and the CLI alone has no window. The app goes into
-PREFIX/lib/literouter and a menu entry is written for the invoking user.
+PREFIX/lib/gale and a menu entry is written for the invoking user.
 
 Options:
   --prefix DIR     Install into DIR (default /usr/local)
@@ -51,13 +51,13 @@ need_root() {
 }
 
 BIN_DIR="${PREFIX}/bin"
-TARGET="${BIN_DIR}/literouter"
-APP_DIR="${PREFIX}/lib/literouter"
+TARGET="${BIN_DIR}/gale"
+APP_DIR="${PREFIX}/lib/gale"
 MENU_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-MENU_ENTRY="$MENU_DIR/literouter.desktop"
-UNIT_PATH="/etc/systemd/system/literouter.service"
-STATE_DIR="/var/lib/literouter"
-CONFIG_DIR="/etc/literouter"
+MENU_ENTRY="$MENU_DIR/gale.desktop"
+UNIT_PATH="/etc/systemd/system/gale.service"
+STATE_DIR="/var/lib/gale"
+CONFIG_DIR="/etc/gale"
 OS="$(uname -s)"
 VERSION_REF="main"
 if [ "$VERSION" != "latest" ]; then
@@ -75,7 +75,7 @@ sha256_of() {
 if [ "$UNINSTALL" -eq 1 ]; then
     need_root "--uninstall"
     if command -v systemctl >/dev/null 2>&1; then
-        systemctl disable --now literouter 2>/dev/null || true
+        systemctl disable --now gale 2>/dev/null || true
         systemctl daemon-reload 2>/dev/null || true
     fi
     rm -f "$UNIT_PATH" "$TARGET" "$MENU_ENTRY"
@@ -128,9 +128,9 @@ if [ -n "$SOURCE_BINARY" ]; then
     INSTALL_DESKTOP=0
 else
     command -v curl >/dev/null 2>&1 || die "curl is required to download a release"
-    if [ -n "${LITEROUTER_RELEASE_BASE:-}" ]; then
+    if [ -n "${GALE_RELEASE_BASE:-}" ]; then
         # A mirror, or a local directory during packaging tests.
-        BASE="${LITEROUTER_RELEASE_BASE%/}"
+        BASE="${GALE_RELEASE_BASE%/}"
     elif [ "$VERSION" = "latest" ]; then
         BASE="https://github.com/${REPO}/releases/latest/download"
     else
@@ -139,18 +139,18 @@ else
     fi
     if [ "$INSTALL_DESKTOP" -eq 1 ] && [ "$OS" = "Linux" ]; then
         ARCHIVE="$TMP_DIR/package.tar.gz"
-        URL="${BASE}/literouter-${PLATFORM}.tar.gz"
+        URL="${BASE}/gale-${PLATFORM}.tar.gz"
         echo "Downloading $URL"
         fetch "$URL" "$ARCHIVE" || die "download failed"
         fetch "$URL.sha256" "$ARCHIVE.sha256" 2>/dev/null || true
         verify "$ARCHIVE" "$ARCHIVE.sha256"
         tar -xzf "$ARCHIVE" -C "$TMP_DIR" || die "the archive is not readable"
-        SOURCE_BINARY="$(find "$TMP_DIR" -maxdepth 2 -type f -name literouter -perm -u+x | head -n 1)"
-        [ -n "$SOURCE_BINARY" ] || die "the archive has no literouter binary"
+        SOURCE_BINARY="$(find "$TMP_DIR" -maxdepth 2 -type f -name gale -perm -u+x | head -n 1)"
+        [ -n "$SOURCE_BINARY" ] || die "the archive has no gale binary"
         PACKAGE_ROOT="$(dirname "$SOURCE_BINARY")"
     else
-        SOURCE_BINARY="$TMP_DIR/literouter"
-        URL="${BASE}/literouter-${PLATFORM}"
+        SOURCE_BINARY="$TMP_DIR/gale"
+        URL="${BASE}/gale-${PLATFORM}"
         echo "Downloading $URL"
         fetch "$URL" "$SOURCE_BINARY" || die "download failed"
         fetch "$URL.sha256" "$SOURCE_BINARY.sha256" 2>/dev/null || true
@@ -183,24 +183,24 @@ if [ "$INSTALL_DESKTOP" -eq 1 ] && [ "$OS" = "Linux" ]; then
     cp -a "$PACKAGE_ROOT" "$APP_DIR"
     echo "Installed desktop app in $APP_DIR"
 
-    if [ -f "$PACKAGE_ROOT/literouter.desktop.in" ] && mkdir -p "$MENU_DIR" 2>/dev/null; then
+    if [ -f "$PACKAGE_ROOT/gale.desktop.in" ] && mkdir -p "$MENU_DIR" 2>/dev/null; then
         # Paths are filled in here, not baked into the archive: the tarball is
         # extracted wherever the user put it.
-        sed -e "s|@EXEC@|$APP_DIR/literouter-desktop|" \
-            -e "s|@ICON@|$APP_DIR/assets/literouter.png|" \
-            "$PACKAGE_ROOT/literouter.desktop.in" > "$MENU_ENTRY"
+        sed -e "s|@EXEC@|$APP_DIR/gale-desktop|" \
+            -e "s|@ICON@|$APP_DIR/assets/gale.png|" \
+            "$PACKAGE_ROOT/gale.desktop.in" > "$MENU_ENTRY"
         chmod 0644 "$MENU_ENTRY"
         command -v update-desktop-database >/dev/null 2>&1 && \
             update-desktop-database "$MENU_DIR" 2>/dev/null || true
         echo "Installed the menu entry $MENU_ENTRY"
     else
-        echo "warning: no menu entry was written; start $APP_DIR/literouter-desktop yourself" >&2
+        echo "warning: no menu entry was written; start $APP_DIR/gale-desktop yourself" >&2
     fi
 fi
 
 if [ "$INSTALL_SERVICE" -eq 0 ]; then
     if [ "$INSTALL_DESKTOP" -eq 1 ] && [ "$OS" = "Linux" ]; then
-        note "open literouter from your application menu, or run: $APP_DIR/literouter-desktop"
+        note "open gale from your application menu, or run: $APP_DIR/gale-desktop"
     fi
     note "start the headless gateway with: $TARGET serve"
     exit 0
@@ -210,7 +210,7 @@ need_root "--service"
 [ "$OS" = "Linux" ] || die "--service is only supported on Linux with systemd"
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not available"
 if [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; then
-    printf 'Install and enable the literouter systemd service? [y/N] '
+    printf 'Install and enable the gale systemd service? [y/N] '
     read -r answer
     case "$answer" in
         y|Y|yes|YES) ;;
@@ -221,27 +221,27 @@ fi
 UNIT_SOURCE=""
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 if [ -n "$SCRIPT_SOURCE" ] && [ -f "$SCRIPT_SOURCE" ]; then
-    UNIT_SOURCE="$(cd "$(dirname "$SCRIPT_SOURCE")/.." && pwd)/deploy/literouter.service"
+    UNIT_SOURCE="$(cd "$(dirname "$SCRIPT_SOURCE")/.." && pwd)/deploy/gale.service"
 fi
 if [ ! -f "$UNIT_SOURCE" ]; then
-    UNIT_SOURCE="$TMP_DIR/literouter.service"
-    UNIT_URL="https://raw.githubusercontent.com/${REPO}/${VERSION_REF}/deploy/literouter.service"
+    UNIT_SOURCE="$TMP_DIR/gale.service"
+    UNIT_URL="https://raw.githubusercontent.com/${REPO}/${VERSION_REF}/deploy/gale.service"
     curl -fsSL --retry 3 --connect-timeout 15 -o "$UNIT_SOURCE" "$UNIT_URL" || \
-        die "cannot download deploy/literouter.service from $UNIT_URL"
+        die "cannot download deploy/gale.service from $UNIT_URL"
 fi
-if ! id literouter >/dev/null 2>&1; then
-    useradd --system --no-create-home --home-dir "$STATE_DIR" --shell /usr/sbin/nologin literouter
+if ! id gale >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir "$STATE_DIR" --shell /usr/sbin/nologin gale
 fi
-install -d -o literouter -g literouter -m 0750 "$STATE_DIR"
+install -d -o gale -g gale -m 0750 "$STATE_DIR"
 # 0770, not 0750: the service saves the config by writing a temp file next to it
 # and renaming it, so it needs write access to the directory to allow the Web
 # console to save configuration. root stays the owner; only the group can write.
-install -d -o root -g literouter -m 0770 "$CONFIG_DIR"
+install -d -o root -g gale -m 0770 "$CONFIG_DIR"
 if [ ! -f "$CONFIG_DIR/config.json" ]; then
-    LITEROUTER_CONFIG="$CONFIG_DIR/config.json" "$TARGET" config init --force >/dev/null
-    chown literouter:literouter "$CONFIG_DIR/config.json"
+    GALE_CONFIG="$CONFIG_DIR/config.json" "$TARGET" config init --force >/dev/null
+    chown gale:gale "$CONFIG_DIR/config.json"
     chmod 0640 "$CONFIG_DIR/config.json"
 fi
 install -m 0644 "$UNIT_SOURCE" "$UNIT_PATH"
 systemctl daemon-reload
-systemctl enable --now literouter
+systemctl enable --now gale

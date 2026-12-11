@@ -3,11 +3,11 @@
 // is the point of testing them here rather than only through the proxy.
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
-using namespace literouter;
+using namespace gale;
 
 ProviderConfig providerWithLimits(std::string id, int max_concurrent, int rpm) {
     ProviderConfig p;

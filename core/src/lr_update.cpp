@@ -34,24 +34,25 @@ module;
 #  include <unistd.h>
 #endif
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
 
 #include "lr_tls.h"
 #include "lr_http_tls.h"
+#include "lr_env.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
 namespace h = httplib;
 using json = nlohmann::json;
 
-constexpr std::string_view kDefaultUpdateApi = "https://api.github.com/repos/YangQi0408/literouter";
-constexpr std::string_view kDefaultRepoWeb = "https://github.com/YangQi0408/literouter";
-constexpr std::string_view kDefaultRepoRaw = "https://raw.githubusercontent.com/YangQi0408/literouter";
+constexpr std::string_view kDefaultUpdateApi = "https://api.github.com/repos/YangQi0408/gale";
+constexpr std::string_view kDefaultRepoWeb = "https://github.com/YangQi0408/gale";
+constexpr std::string_view kDefaultRepoRaw = "https://raw.githubusercontent.com/YangQi0408/gale";
 constexpr std::string_view kDefaultChannelsRef = "channels";
 constexpr std::string_view kReleaseSigningPublicKeyB64 =
     "QFlmu6Z2yYxXT0wNkHigUaMoCGm0t+I3QfBqILlbDMs=";
@@ -516,7 +517,10 @@ std::string resolveRedirectUrl(const ParsedUrl &current, std::string_view locati
 }
 
 std::string envString(const char *name) {
-    if (const char *raw = std::getenv(name); raw != nullptr && *raw != '\0') {
+    // The pre-rename spelling of the same variable, derived rather than passed:
+    // every caller here has a GALE_* name.
+    const std::string legacy = "LITEROUTER_" + std::string{name}.substr(5);
+    if (const char *raw = envCompat(name, legacy.c_str()); raw != nullptr) {
         return std::string{raw};
     }
     return {};
@@ -986,24 +990,24 @@ std::string expectedUpdateAssetName(std::string_view tag, std::string_view platf
                                                    : ("v" + std::string{tag});
     if (kind == UpdateChannelKind::Desktop) {
         if (platform == "linux-x86_64") {
-            return std::format("literouter-{}-linux-x86_64.tar.gz", vtag);
+            return std::format("gale-{}-linux-x86_64.tar.gz", vtag);
         }
         if (platform == "macos-arm64") {
-            return std::format("literouter-{}-macos-arm64-app.zip", vtag);
+            return std::format("gale-{}-macos-arm64-app.zip", vtag);
         }
         if (platform == "windows-x86_64") {
-            return std::format("literouter-{}-windows-x86_64-setup.exe", vtag);
+            return std::format("gale-{}-windows-x86_64-setup.exe", vtag);
         }
         return {};
     }
     if (platform == "linux-x86_64") {
-        return std::format("literouter-{}-linux-x86_64", vtag);
+        return std::format("gale-{}-linux-x86_64", vtag);
     }
     if (platform == "macos-arm64") {
-        return std::format("literouter-{}-macos-arm64", vtag);
+        return std::format("gale-{}-macos-arm64", vtag);
     }
     if (platform == "windows-x86_64") {
-        return std::format("literouter-{}-windows-x86_64.exe", vtag);
+        return std::format("gale-{}-windows-x86_64.exe", vtag);
     }
     return {};
 }
@@ -1291,10 +1295,10 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
     }
 
     const bool using_default_api =
-        options.api_base.empty() && envString("LITEROUTER_UPDATE_API").empty();
+        options.api_base.empty() && envString("GALE_UPDATE_API").empty();
     std::string api_base = options.api_base;
     if (api_base.empty()) {
-        api_base = envString("LITEROUTER_UPDATE_API");
+        api_base = envString("GALE_UPDATE_API");
     }
     if (api_base.empty()) {
         api_base = std::string{kDefaultUpdateApi};
@@ -1303,7 +1307,7 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
 
     std::string release_base = options.release_base;
     if (release_base.empty()) {
-        release_base = envString("LITEROUTER_RELEASE_BASE");
+        release_base = envString("GALE_RELEASE_BASE");
     }
     if (!release_base.empty()) {
         release_base = trimTrailingSlash(std::move(release_base));
@@ -1590,7 +1594,7 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
     std::string attestation_note;
     std::string attest_base = trimTrailingSlash(std::string{attestation_api_base});
     if (attest_base.empty() && info.signature_verified &&
-        startsWith(info.asset.download_url, "https://github.com/YangQi0408/literouter/")) {
+        startsWith(info.asset.download_url, "https://github.com/YangQi0408/gale/")) {
         attest_base = std::string{kDefaultUpdateApi};
     }
     if (!attest_base.empty()) {
@@ -1653,7 +1657,7 @@ std::expected<UpdateApplyResult, std::string> applyCliUpdate(
         return std::unexpected("cannot determine target installation directory");
     }
 
-    const std::filesystem::path staged = dir / (".literouter.update." + hexId(6));
+    const std::filesystem::path staged = dir / (".gale.update." + hexId(6));
     std::filesystem::copy_file(verified_binary, staged,
                                std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
@@ -1745,9 +1749,9 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
 
     if (has_uninstaller && relaunch && !current_executable.empty()) {
         // Spawn a tiny detached helper so the installer waits until this process
-        // releases literouter-desktop.exe, runs silently, and relaunches the app.
+        // releases gale-desktop.exe, runs silently, and relaunches the app.
         const std::filesystem::path helper =
-            verified_artifact.parent_path() / ("literouter-apply-" + hexId(6) + ".cmd");
+            verified_artifact.parent_path() / ("gale-apply-" + hexId(6) + ".cmd");
         {
             std::ofstream out{helper, std::ios::binary | std::ios::trunc};
             if (out) {
@@ -1811,12 +1815,12 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
         .restart_required = true,
         .launched_installer = true,
         .staged_path = verified_artifact,
-        .message = "Installer launched; closing literouter-desktop",
+        .message = "Installer launched; closing gale-desktop",
     };
 
 #elif defined(__APPLE__)
     (void)relaunch_args;
-    // Locate enclosing literouter.app bundle: <bundle>/Contents/MacOS/<exe>.
+    // Locate enclosing gale.app bundle: <bundle>/Contents/MacOS/<exe>.
     std::filesystem::path bundle;
     if (!current_executable.empty()) {
         const auto macos_dir = current_executable.parent_path();
@@ -1840,7 +1844,7 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     }
 
     const std::filesystem::path parent = bundle.parent_path();
-    const std::filesystem::path staging = parent / (".literouter-update-" + hexId(6));
+    const std::filesystem::path staging = parent / (".gale-update-" + hexId(6));
     std::filesystem::create_directories(staging, ec);
     if (ec) {
         return UpdateApplyResult{
@@ -1860,14 +1864,14 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
         return std::unexpected("failed to extract macOS .app update archive");
     }
 
-    const std::filesystem::path extracted_app = staging / "literouter.app";
-    if (!std::filesystem::is_regular_file(extracted_app / "Contents" / "MacOS" / "literouter",
+    const std::filesystem::path extracted_app = staging / "gale.app";
+    if (!std::filesystem::is_regular_file(extracted_app / "Contents" / "MacOS" / "gale",
                                           ec)) {
         std::filesystem::remove_all(staging, ec);
-        return std::unexpected("extracted macOS archive does not contain a valid literouter.app");
+        return std::unexpected("extracted macOS archive does not contain a valid gale.app");
     }
 
-    const std::filesystem::path helper = parent / (".literouter-apply-" + hexId(6) + ".sh");
+    const std::filesystem::path helper = parent / (".gale-apply-" + hexId(6) + ".sh");
     {
         std::ofstream out{helper, std::ios::binary | std::ios::trunc};
         if (!out) {
@@ -1915,23 +1919,23 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
         .restart_required = true,
         .launched_installer = false,
         .staged_path = verified_artifact,
-        .message = "Update staged; restarting literouter.app",
+        .message = "Update staged; restarting gale.app",
     };
 
 #else
-    // Linux staged package: <app_dir>/literouter-desktop + <app_dir>/lib/desktop/literouter-desktop.bin
+    // Linux staged package: <app_dir>/gale-desktop + <app_dir>/lib/desktop/gale-desktop.bin
     std::filesystem::path app_dir;
     if (!current_executable.empty()) {
         const auto parent = current_executable.parent_path();
-        if (std::filesystem::is_regular_file(parent / "literouter-desktop", ec) &&
-            std::filesystem::is_regular_file(parent / "lib" / "desktop" / "literouter-desktop.bin",
+        if (std::filesystem::is_regular_file(parent / "gale-desktop", ec) &&
+            std::filesystem::is_regular_file(parent / "lib" / "desktop" / "gale-desktop.bin",
                                              ec)) {
             app_dir = parent;
         } else if (parent.filename() == "desktop" &&
                    parent.parent_path().filename() == "lib") {
             const auto root = parent.parent_path().parent_path();
-            if (std::filesystem::is_regular_file(root / "literouter-desktop", ec) &&
-                std::filesystem::is_regular_file(root / "lib" / "desktop" / "literouter-desktop.bin",
+            if (std::filesystem::is_regular_file(root / "gale-desktop", ec) &&
+                std::filesystem::is_regular_file(root / "lib" / "desktop" / "gale-desktop.bin",
                                                  ec)) {
                 app_dir = root;
             }
@@ -1951,7 +1955,7 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     }
 
     const std::filesystem::path parent = app_dir.parent_path();
-    const std::filesystem::path staging = parent / (".literouter-update-" + hexId(6));
+    const std::filesystem::path staging = parent / (".gale-update-" + hexId(6));
     std::filesystem::create_directories(staging, ec);
     if (ec) {
         return UpdateApplyResult{
@@ -1972,8 +1976,8 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     }
 
     std::filesystem::path extracted_root;
-    if (std::filesystem::is_regular_file(staging / "literouter-desktop", ec) &&
-        std::filesystem::is_regular_file(staging / "lib" / "desktop" / "literouter-desktop.bin",
+    if (std::filesystem::is_regular_file(staging / "gale-desktop", ec) &&
+        std::filesystem::is_regular_file(staging / "lib" / "desktop" / "gale-desktop.bin",
                                          ec)) {
         extracted_root = staging;
     } else {
@@ -1981,9 +1985,9 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
             if (!entry.is_directory(ec)) {
                 continue;
             }
-            if (std::filesystem::is_regular_file(entry.path() / "literouter-desktop", ec) &&
+            if (std::filesystem::is_regular_file(entry.path() / "gale-desktop", ec) &&
                 std::filesystem::is_regular_file(
-                    entry.path() / "lib" / "desktop" / "literouter-desktop.bin", ec)) {
+                    entry.path() / "lib" / "desktop" / "gale-desktop.bin", ec)) {
                 extracted_root = entry.path();
                 break;
             }
@@ -1992,21 +1996,21 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     if (extracted_root.empty()) {
         std::filesystem::remove_all(staging, ec);
         return std::unexpected(
-            "extracted archive does not contain a valid literouter-desktop package");
+            "extracted archive does not contain a valid gale-desktop package");
     }
 
-    // If installed under <prefix>/lib/literouter, also update sibling <prefix>/bin/literouter
+    // If installed under <prefix>/lib/gale, also update sibling <prefix>/bin/gale
     // when that directory is writable.
     std::string cli_target;
-    if (app_dir.filename() == "literouter" && parent.filename() == "lib") {
+    if (app_dir.filename() == "gale" && parent.filename() == "lib") {
         const auto bin_dir = parent.parent_path() / "bin";
-        const auto candidate = bin_dir / "literouter";
+        const auto candidate = bin_dir / "gale";
         if (std::filesystem::exists(candidate, ec) && ::access(bin_dir.c_str(), W_OK) == 0) {
             cli_target = pathToUtf8(candidate);
         }
     }
 
-    const std::filesystem::path helper = parent / (".literouter-apply-" + hexId(6) + ".sh");
+    const std::filesystem::path helper = parent / (".gale-apply-" + hexId(6) + ".sh");
     {
         std::ofstream out{helper, std::ios::binary | std::ios::trunc};
         if (!out) {
@@ -2036,9 +2040,9 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
             << "  rm -rf \"$staging\" \"$self\"\n"
             << "  exit 1\n"
             << "fi\n"
-            << "if [ -n \"$cli_target\" ] && [ -f \"$target/literouter\" ]; then\n"
+            << "if [ -n \"$cli_target\" ] && [ -f \"$target/gale\" ]; then\n"
             << "  tmp_cli=\"${cli_target}.new.${pid}\"\n"
-            << "  if cp \"$target/literouter\" \"$tmp_cli\" 2>/dev/null; then\n"
+            << "  if cp \"$target/gale\" \"$tmp_cli\" 2>/dev/null; then\n"
             << "    chmod 0755 \"$tmp_cli\" 2>/dev/null || true\n"
             << "    mv \"$tmp_cli\" \"$cli_target\" 2>/dev/null || rm -f \"$tmp_cli\"\n"
             << "  fi\n"
@@ -2059,7 +2063,7 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
         relaunch ? "1" : "0",
     };
     if (relaunch) {
-        helper_args.push_back(pathToUtf8(app_dir / "literouter-desktop"));
+        helper_args.push_back(pathToUtf8(app_dir / "gale-desktop"));
         for (const auto &arg : relaunch_args) {
             helper_args.push_back(arg);
         }
@@ -2076,9 +2080,9 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
         .restart_required = true,
         .launched_installer = false,
         .staged_path = verified_artifact,
-        .message = "Update staged; restarting literouter-desktop",
+        .message = "Update staged; restarting gale-desktop",
     };
 #endif
 }
 
-} // namespace literouter
+} // namespace gale

@@ -1,15 +1,15 @@
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
-using namespace literouter;
+using namespace gale;
 using json = nlohmann::json;
 
 int main() {
     lr_test::ProxyEnvironment environment;
-    const lr_test::EnvGuard state{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard state{"GALE_STATE_DIR"};
     struct Temp {
         std::filesystem::path dir = std::filesystem::temp_directory_path() / ("lr-js-" + hexId(8));
         ~Temp() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
@@ -90,7 +90,7 @@ export function stream(ctx) {
     upstream.wait_until_ready();
 
     const auto base = std::format("http://127.0.0.1:{}", port);
-    const auto settings_path = plugin / "literouter.json";
+    const auto settings_path = plugin / "gale.json";
     std::ofstream(settings_path) << json{
         {"enabled", true}, {"entry", "index.mjs"}, {"options", {{"alias", "fast"}}},
         {"providers", json::array({
@@ -124,7 +124,7 @@ export function stream(ctx) {
         };
         const auto chat = [&](json body) { return post("/v1/chat/completions", body); };
         const auto desc = [](const auto &r) { return r ? r->body : "no HTTP reply"; };
-        const auto listing = get("/__literouter/plugins");
+        const auto listing = get("/__gale/plugins");
         LR_CHECK_MSG(listing && listing->status == 200, desc(listing));
         const auto list = listing ? json::parse(listing->body, nullptr, false) : json{};
         LR_CHECK_MSG(list.is_object() && list.value("supported", false), "QuickJS is required on all CI platforms: " + list.dump());
@@ -148,21 +148,21 @@ export function stream(ctx) {
             LR_CHECK_MSG(timeout && timeout->status == 200, desc(timeout));
 
             LR_GROUP("live options and enable state");
-            const auto options = post("/__literouter/plugins", {{"id", "fixture"}, {"options", {{"alias", "new"}}}});
+            const auto options = post("/__gale/plugins", {{"id", "fixture"}, {"options", {{"alias", "new"}}}});
             LR_CHECK_MSG(options && options->status == 200, desc(options));
             const auto updated = chat({{"model", "new"}});
             LR_CHECK_MSG(updated && updated->status == 200 && updated->body.contains("\"model\":\"new\""), desc(updated));
-            const auto disabled = post("/__literouter/plugins", {{"id", "fixture"}, {"enabled", false}});
+            const auto disabled = post("/__gale/plugins", {{"id", "fixture"}, {"enabled", false}});
             LR_CHECK_MSG(disabled && disabled->status == 200, desc(disabled));
-            const auto disabled_config = get("/__literouter/config");
+            const auto disabled_config = get("/__gale/config");
             LR_CHECK_MSG(disabled_config && json::parse(disabled_config->body, nullptr, false).value("plugin_providers", json{}) == json::array(), desc(disabled_config));
             const auto raw = chat({{"model", "new"}});
             LR_CHECK_MSG(raw && raw->status == 404, desc(raw));
-            const auto enabled = post("/__literouter/plugins", {{"id", "fixture"}, {"enabled", true}});
+            const auto enabled = post("/__gale/plugins", {{"id", "fixture"}, {"enabled", true}});
             LR_CHECK_MSG(enabled && enabled->status == 200, desc(enabled));
 
             LR_GROUP("provider discovery and transport through the gateway");
-            const auto catalog_response = get("/__literouter/config");
+            const auto catalog_response = get("/__gale/config");
             const auto catalog = json::parse(desc(catalog_response), nullptr, false);
             const auto presets = catalog.is_object() ? catalog.value("plugin_providers", json::array()) : json::array();
             LR_CHECK_MSG(catalog.is_object() && catalog["config"]["providers"].size() == 2,
@@ -181,9 +181,9 @@ export function stream(ctx) {
             cfg.routes.push_back({.model = "custom", .targets = {{.provider = "script", .model = "remote"}}});
             cfg.routes.push_back({.model = "broken-stream", .targets = {{.provider = "script", .model = "broken"},
                                                                       {.provider = "second"}}});
-            auto saved = client.Put("/__literouter/config", key, toJsonString(cfg), "application/json");
+            auto saved = client.Put("/__gale/config", key, toJsonString(cfg), "application/json");
             LR_CHECK_MSG(saved && saved->status == 200, desc(saved));
-            const auto found = post("/__literouter/probe", {{"provider", "script"}});
+            const auto found = post("/__gale/probe", {{"provider", "script"}});
             LR_CHECK_MSG(found && found->status == 200 && found->body.contains("script-model"), desc(found));
             const auto result = chat({{"model", "custom"}});
             LR_CHECK_MSG(result && result->status == 200 && result->body.contains("\"custom\":42"), desc(result));
@@ -193,9 +193,9 @@ export function stream(ctx) {
             const auto broken = chat({{"model", "broken-stream"}, {"stream", true}});
             LR_CHECK_MSG(calls == before_broken + 1 && (!broken || !broken->body.contains("[DONE]")),
                          "a failed committed stream must not try another provider or emit DONE: " + desc(broken));
-            const auto blocked = post("/__literouter/plugins", {{"id", "fixture"}, {"enabled", false}});
+            const auto blocked = post("/__gale/plugins", {{"id", "fixture"}, {"enabled", false}});
             LR_CHECK_MSG(blocked && blocked->status == 409, desc(blocked));
-            const std::string remove_path = "/__literouter/plugins/remove";
+            const std::string remove_path = "/__gale/plugins/remove";
             const auto blocked_remove = post(remove_path, {{"id", "fixture"}});
             LR_CHECK_MSG(blocked_remove && blocked_remove->status == 409 && std::filesystem::is_regular_file(settings_path),
                          desc(blocked_remove));
@@ -205,14 +205,14 @@ export function stream(ctx) {
                 {"enabled", true}, {"entry", "index.mjs"},
                 {"providers", json::array({{{"id", "bad"}, {"base_url", base}, {"api_key", "not-public"}}})},
             }.dump();
-            const auto rejected = post("/__literouter/plugins/reload", json::object());
+            const auto rejected = post("/__gale/plugins/reload", json::object());
             LR_CHECK_MSG(rejected && rejected->status == 200 && rejected->body.contains("Invalid plugin provider presets") &&
                          !rejected->body.contains("not-public"), desc(rejected));
 
             LR_GROUP("local upload is authorized, validated and installed disabled");
-            const std::string install_path = "/__literouter/plugins/install";
+            const std::string install_path = "/__gale/plugins/install";
             const json upload{{"folder", "upload-demo"}, {"files", json::array({
-                {{"path", "literouter.json"}, {"source", R"({"entry":"index.mjs","enabled":true,"providers":[{"id":"demo","base_url":"http://127.0.0.1:9"}]})"}},
+                {{"path", "gale.json"}, {"source", R"({"entry":"index.mjs","enabled":true,"providers":[{"id":"demo","base_url":"http://127.0.0.1:9"}]})"}},
                 {{"path", "index.mjs"}, {"source", "export {encode, decode} from './parts/hooks.mjs';"}},
                 {{"path", "parts/hooks.mjs"}, {"source", "export function encode() { return {path:'/chat',body:{}} } export function decode() { return {} }"}},
             })}};
@@ -239,19 +239,31 @@ export function stream(ctx) {
                          std::ranges::any_of(installed_json["plugins"], [](const auto &p) {
                              return p.value("id", "") == "upload-demo" && !p.value("enabled", true) && p.value("provider", false);
                          }), desc(installed));
-            std::ifstream input(uploaded_dir / "literouter.json");
+            std::ifstream input(uploaded_dir / "gale.json");
             const auto manifest = json::parse(input, nullptr, false);
             LR_CHECK_MSG(manifest.is_object() && !manifest.value("enabled", true) &&
                          std::filesystem::is_regular_file(uploaded_dir / "parts/hooks.mjs"), manifest.dump());
             input.close();
             const auto duplicate = post(install_path, upload);
             LR_CHECK_MSG(duplicate && duplicate->status == 409, desc(duplicate));
-            const auto activated = post("/__literouter/plugins", {{"id", "upload-demo"}, {"enabled", true}});
+            const auto activated = post("/__gale/plugins", {{"id", "upload-demo"}, {"enabled", true}});
             LR_CHECK_MSG(activated && activated->status == 200 && activated->body.contains("upload-demo/demo"), desc(activated));
             const auto single = post(install_path, {{"files", json::array({
                 {{"path", "single.middleware.js"}, {"source", "throw new Error('not run on install')"}},
             })}});
             LR_CHECK_MSG(single && single->status == 201 && single->body.contains("\"installed\":\"single\""), desc(single));
+
+            // A package published before the rename carries literouter.json.
+            // It must install, and the installed manifest is rewritten under
+            // the current name so nothing has two spellings to read.
+            const auto legacy_upload = post(install_path, {{"folder", "legacy-demo"}, {"files", json::array({
+                {{"path", "literouter.json"}, {"source", R"({"entry":"index.mjs","enabled":true,"providers":[{"id":"legacy","base_url":"http://127.0.0.1:9"}]})"}},
+                {{"path", "index.mjs"}, {"source", "export function onRequest(body) { return body; }"}},
+            })}});
+            const auto legacy_dir = temp.dir / "plugins" / "legacy-demo";
+            LR_CHECK_MSG(legacy_upload && legacy_upload->status == 201 &&
+                         std::filesystem::is_regular_file(legacy_dir / "gale.json") &&
+                         !std::filesystem::exists(legacy_dir / "literouter.json"), desc(legacy_upload));
 
             LR_GROUP("plugin removal checks authorization and removes only the installed package");
             const json remove_upload{{"id", "upload-demo"}};
@@ -268,7 +280,7 @@ export function stream(ctx) {
                          std::filesystem::is_regular_file(settings_path), desc(removed));
             const auto already_removed = post(remove_path, remove_upload);
             LR_CHECK_MSG(already_removed && already_removed->status == 404, desc(already_removed));
-            const auto reloaded = post("/__literouter/plugins/reload", json::object());
+            const auto reloaded = post("/__gale/plugins/reload", json::object());
             LR_CHECK_MSG(reloaded && reloaded->status == 200 && !desc(reloaded).contains("upload-demo"), desc(reloaded));
 
             LR_GROUP("plugin configuration forms and panels use validated manifests");
@@ -279,7 +291,7 @@ export function stream(ctx) {
                     {"fields", json::array({{{"key", "mapping"}, {"type", "string-map"}, {"label", "Rules"}}})},
                 }}};
                 return json{{"id", "ui-demo"}, {"files", json::array({
-                    {{"path", "literouter.json"}, {"source", settings.dump()}},
+                    {{"path", "gale.json"}, {"source", settings.dump()}},
                     {{"path", "index.mjs"}, {"source", "export function onRequest(body) { return body }"}},
                 })}};
             };
@@ -287,22 +299,22 @@ export function stream(ctx) {
             LR_CHECK_MSG(invalid_ui && invalid_ui->status == 422 && desc(invalid_ui).contains("Invalid plugin UI manifest"), desc(invalid_ui));
             const auto installed_ui = post(install_path, ui_upload(false));
             LR_CHECK_MSG(installed_ui && installed_ui->status == 201 && desc(installed_ui).contains("Fixture panel"), desc(installed_ui));
-            const auto inactive_panels = get("/__literouter/config");
+            const auto inactive_panels = get("/__gale/config");
             LR_CHECK_MSG(inactive_panels && !desc(inactive_panels).contains("Fixture panel"), desc(inactive_panels));
-            const auto invalid_options = post("/__literouter/plugins", {{"id", "ui-demo"}, {"options", {{"mapping", "not-an-object"}}}});
+            const auto invalid_options = post("/__gale/plugins", {{"id", "ui-demo"}, {"options", {{"mapping", "not-an-object"}}}});
             LR_CHECK_MSG(invalid_options && invalid_options->status == 422, desc(invalid_options));
-            const auto saved_ui = post("/__literouter/plugins", {{"id", "ui-demo"}, {"enabled", true},
+            const auto saved_ui = post("/__gale/plugins", {{"id", "ui-demo"}, {"enabled", true},
                 {"options", {{"mapping", {{"fast", "served"}}}, {"extra", 12}}}});
             LR_CHECK_MSG(saved_ui && saved_ui->status == 200 && desc(saved_ui).contains("\"extra\":12"), desc(saved_ui));
-            const auto panels = get("/__literouter/config");
+            const auto panels = get("/__gale/config");
             LR_CHECK_MSG(panels && desc(panels).contains("Fixture panel") && !desc(panels).contains("\"extra\""), desc(panels));
-            const auto disabled_ui = post("/__literouter/plugins", {{"id", "ui-demo"}, {"enabled", false}});
-            const auto disabled_panels = get("/__literouter/config");
+            const auto disabled_ui = post("/__gale/plugins", {{"id", "ui-demo"}, {"enabled", false}});
+            const auto disabled_panels = get("/__gale/config");
             LR_CHECK_MSG(disabled_ui && disabled_ui->status == 200 && disabled_panels &&
                          !desc(disabled_panels).contains("Fixture panel"), desc(disabled_panels));
 
             LR_GROUP("marketplace lists pinned entries and installs the built-in provider disabled");
-            const std::string market_path = "/__literouter/plugins/market";
+            const std::string market_path = "/__gale/plugins/market";
             const auto market = get(market_path);
             const auto catalog_payload = json::parse(desc(market), nullptr, false);
             const auto market_entries = catalog_payload.is_object() ? catalog_payload.value("entries", json::array()) : json::array();
@@ -329,7 +341,7 @@ export function stream(ctx) {
                              }), desc(market_result));
                 const auto market_duplicate = post(market_install, example);
                 LR_CHECK_MSG(market_duplicate && market_duplicate->status == 409, desc(market_duplicate));
-                const auto market_enabled = post("/__literouter/plugins", {{"id", "example-provider"}, {"enabled", true}});
+                const auto market_enabled = post("/__gale/plugins", {{"id", "example-provider"}, {"enabled", true}});
                 LR_CHECK_MSG(market_enabled && market_enabled->status == 200 && market_enabled->body.contains("example-provider/demo"), desc(market_enabled));
                 const auto market_removed = post(remove_path, example);
                 const auto market_reinstalled = post(market_install, example);
@@ -345,7 +357,7 @@ export function stream(ctx) {
                 const auto compact_install = post(market_install, compactor);
                 LR_CHECK_MSG(compact_install && compact_install->status == 201 &&
                              !compact_install->body.contains("\"enabled\": true"), desc(compact_install));
-                const auto compact_on = post("/__literouter/plugins", {{"id", "context-compactor"}, {"enabled", true},
+                const auto compact_on = post("/__gale/plugins", {{"id", "context-compactor"}, {"enabled", true},
                     {"options", {{"max_turns", 2}, {"keep_recent", 2}, {"digest_chars", 40}, {"digest_budget", 400}}}});
                 LR_CHECK_MSG(compact_on && compact_on->status == 200, desc(compact_on));
                 // Six assistant turns is over the budget of two. The gateway
@@ -366,11 +378,14 @@ export function stream(ctx) {
                 LR_CHECK_MSG(compacted && compacted->status == 200 && kept.is_array() && kept.size() == 4 &&
                              kept[0].value("role", "") == "system" &&
                              kept[1].value("role", "") == "user" &&
-                             kept[1].value("content", "").contains("literouter compacted 10 earlier messages") &&
+                             // Product name left out: this suite may install the
+                             // package from the live catalog, whose bytes are not
+                             // this repository's to pin.
+                             kept[1].value("content", "").contains("compacted 10 earlier messages") &&
                              kept[1].value("content", "").contains("answer 5") &&
                              kept[2].value("content", "") == "question 6" &&
                              kept[3].value("content", "") == "answer 6", forwarded.dump());
-                const auto compact_off = post("/__literouter/plugins", {{"id", "context-compactor"}, {"enabled", false}});
+                const auto compact_off = post("/__gale/plugins", {{"id", "context-compactor"}, {"enabled", false}});
                 LR_CHECK_MSG(compact_off && compact_off->status == 200, desc(compact_off));
                 const auto untouched = chat({{"model", "served"}, {"messages", turns}});
                 const auto plain = lastForwarded();
@@ -381,7 +396,7 @@ export function stream(ctx) {
             }
 
             LR_GROUP("Codex login is opt-in and accepts only a matching callback");
-            const std::string login = "/__literouter/plugins/login/";
+            const std::string login = "/__gale/plugins/login/";
             auto statusOf = [](const auto &r) {
                 auto body = r ? json::parse(r->body, nullptr, false) : json{};
                 return body.is_object() ? body.value("status", "") : std::string{};
@@ -391,7 +406,7 @@ export function stream(ctx) {
             if (std::ranges::any_of(market_entries, [](const auto &entry) { return entry.value("id", "") == "codex-subscription"; })) {
                 const auto codex = post(market_install, {{"id", "codex-subscription"}});
                 LR_CHECK_MSG(codex && codex->status == 201 && !codex->body.contains("\"login\":"), desc(codex));
-                const auto enabled = post("/__literouter/plugins", {{"id", "codex-subscription"}, {"enabled", true}});
+                const auto enabled = post("/__gale/plugins", {{"id", "codex-subscription"}, {"enabled", true}});
                 LR_CHECK_MSG(enabled && enabled->status == 200 && enabled->body.contains("\"login\":\"codex\""), desc(enabled));
                 const json login_start{{"provider", "codex"}};
                 const auto unauth_login = client.Post(login + "start", login_start.dump(), "application/json");
@@ -412,7 +427,7 @@ export function stream(ctx) {
                 LR_CHECK_MSG(concurrent && concurrent->status == 409, desc(concurrent));
                 const auto cancelled = post(login + "cancel", {{"id", session_id}});
                 LR_CHECK_MSG(statusOf(cancelled) == "cancelled", desc(cancelled));
-                const auto probe = post("/__literouter/probe", {{"id", "codex"}, {"base_url", "https://chatgpt.com/backend-api/codex"},
+                const auto probe = post("/__gale/probe", {{"id", "codex"}, {"base_url", "https://chatgpt.com/backend-api/codex"},
                                                                {"protocol", "plugin:js-codex-subscription"}});
                 LR_CHECK_MSG(probe && probe->status == 200 && desc(probe).contains("Sign in to the Codex subscription first"), desc(probe));
                 const auto pending_login = post(login + "start", login_start);

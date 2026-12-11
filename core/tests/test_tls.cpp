@@ -1,6 +1,6 @@
 // CA bundle resolution (lr_util.cpp). The bug this file exists for: mcpp builds
 // OpenSSL from source, so its compiled-in default verify path points at the mcpp
-// build tree instead of the machine's trust store — literouter then reports
+// build tree instead of the machine's trust store — gale then reports
 // "upstream certificate rejected" for an endpoint curl reaches fine. The
 // invariant that keeps that from coming back is "resolveCaBundle() is either
 // empty or a file that exists".
@@ -9,7 +9,7 @@
 
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 namespace {
@@ -19,7 +19,7 @@ class TempFile {
 public:
     TempFile() {
         path_ = std::filesystem::temp_directory_path() /
-                ("literouter-ca-test-" + literouter::hexId(6) + ".pem");
+                ("gale-ca-test-" + gale::hexId(6) + ".pem");
         std::ofstream out{path_, std::ios::binary | std::ios::trunc};
         out << "-----BEGIN CERTIFICATE-----\nnot a real certificate\n"
                "-----END CERTIFICATE-----\n";
@@ -43,17 +43,17 @@ private:
 class CaEnvironment {
 public:
     void clearAll() {
-        literouter_.clear();
+        gale_.clear();
         ssl_cert_file_.clear();
         curl_.clear();
     }
 
-    lr_test::EnvGuard &literouter() { return literouter_; }
+    lr_test::EnvGuard &gale() { return gale_; }
     lr_test::EnvGuard &sslCertFile() { return ssl_cert_file_; }
     lr_test::EnvGuard &curl() { return curl_; }
 
 private:
-    lr_test::EnvGuard literouter_{"LITEROUTER_CA_BUNDLE"};
+    lr_test::EnvGuard gale_{"GALE_CA_BUNDLE"};
     lr_test::EnvGuard ssl_cert_file_{"SSL_CERT_FILE"};
     lr_test::EnvGuard curl_{"CURL_CA_BUNDLE"};
 };
@@ -71,7 +71,7 @@ bool fileExists(const std::filesystem::path &path) {
 // The invariant, asserted in one place because it is the whole point: whatever
 // comes back must be usable, never a path that does not exist.
 void checkResolvedPathIsUsable(std::string_view context) {
-    const auto bundle = literouter::resolveCaBundle();
+    const auto bundle = gale::resolveCaBundle();
     LR_CHECK_MSG(bundle.empty() || fileExists(bundle),
                  std::string{context} + ": resolved to a path that is not a regular file: " +
                      bundle.string());
@@ -98,7 +98,7 @@ void testInvariantAndSystemFallback() {
         anyWellKnownExists = anyWellKnownExists || fileExists(candidate);
     }
     if (anyWellKnownExists) {
-        LR_CHECK_MSG(!literouter::resolveCaBundle().empty(),
+        LR_CHECK_MSG(!gale::resolveCaBundle().empty(),
                      "a system trust store exists but resolveCaBundle() found nothing");
     } else {
         LR_NOTE("no well-known system bundle on this machine; only the invariant is checked");
@@ -106,23 +106,23 @@ void testInvariantAndSystemFallback() {
 
     // The summary is the same answer, printable: empty means "the TLS library's
     // own defaults", which is what `doctor` shows.
-    const auto bundle = literouter::resolveCaBundle();
+    const auto bundle = gale::resolveCaBundle();
     if (bundle.empty()) {
-        LR_CHECK_EQ(literouter::caBundleSummary(), "");
+        LR_CHECK_EQ(gale::caBundleSummary(), "");
     } else {
-        LR_CHECK_EQ(literouter::caBundleSummary(), bundle.string());
+        LR_CHECK_EQ(gale::caBundleSummary(), bundle.string());
     }
 }
 
 void testOverrideWins() {
-    LR_GROUP("resolveCaBundle: LITEROUTER_CA_BUNDLE wins");
+    LR_GROUP("resolveCaBundle: GALE_CA_BUNDLE wins");
     CaEnvironment environment;
     environment.clearAll();
 
     const TempFile override_file;
-    environment.literouter().assign(override_file.path().string());
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), override_file.path().string());
-    LR_CHECK_EQ(literouter::caBundleSummary(), override_file.path().string());
+    environment.gale().assign(override_file.path().string());
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), override_file.path().string());
+    LR_CHECK_EQ(gale::caBundleSummary(), override_file.path().string());
     checkResolvedPathIsUsable("with a valid override set");
 }
 
@@ -134,20 +134,20 @@ void testMissingOverrideIsSkipped() {
     // Handing OpenSSL a path that does not exist is how a bad override turns
     // into "verification is impossible" instead of "this override is ignored".
     const auto missing = std::filesystem::temp_directory_path() /
-                         ("literouter-ca-missing-" + literouter::hexId(6) + ".pem");
+                         ("gale-ca-missing-" + gale::hexId(6) + ".pem");
     LR_CHECK(!fileExists(missing));
 
-    environment.literouter().assign(missing.string());
-    LR_CHECK_MSG(literouter::resolveCaBundle() != missing, "a nonexistent override was returned");
+    environment.gale().assign(missing.string());
+    LR_CHECK_MSG(gale::resolveCaBundle() != missing, "a nonexistent override was returned");
     checkResolvedPathIsUsable("with a nonexistent override set");
 
     // The same for the machine-wide variables.
-    environment.literouter().clear();
+    environment.gale().clear();
     environment.sslCertFile().assign(missing.string());
-    LR_CHECK(literouter::resolveCaBundle() != missing);
+    LR_CHECK(gale::resolveCaBundle() != missing);
     environment.sslCertFile().clear();
     environment.curl().assign(missing.string());
-    LR_CHECK(literouter::resolveCaBundle() != missing);
+    LR_CHECK(gale::resolveCaBundle() != missing);
     checkResolvedPathIsUsable("with a nonexistent CURL_CA_BUNDLE set");
 }
 
@@ -156,12 +156,12 @@ void testEmptyOverrideIsIgnored() {
     CaEnvironment environment;
     environment.clearAll();
 
-    const auto withoutEmpty = literouter::resolveCaBundle();
-    environment.literouter().assign("");
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), withoutEmpty.string());
+    const auto withoutEmpty = gale::resolveCaBundle();
+    environment.gale().assign("");
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), withoutEmpty.string());
     environment.sslCertFile().assign("");
     environment.curl().assign("");
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), withoutEmpty.string());
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), withoutEmpty.string());
     checkResolvedPathIsUsable("with empty overrides set");
 }
 
@@ -174,26 +174,26 @@ void testPrecedence() {
     const TempFile second;
     const TempFile third;
 
-    // All three set: literouter's own variable is the most specific.
-    environment.literouter().assign(first.path().string());
+    // All three set: gale's own variable is the most specific.
+    environment.gale().assign(first.path().string());
     environment.sslCertFile().assign(second.path().string());
     environment.curl().assign(third.path().string());
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), first.path().string());
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), first.path().string());
 
     // Then the machine-wide SSL_CERT_FILE, which is what curl and everything
     // else on the machine already uses.
-    environment.literouter().clear();
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), second.path().string());
+    environment.gale().clear();
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), second.path().string());
 
     // Then CURL_CA_BUNDLE.
     environment.sslCertFile().clear();
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), third.path().string());
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), third.path().string());
 
     // A higher-precedence non-file does not shadow a lower-precedence real one.
     const auto missing = std::filesystem::temp_directory_path() /
-                         ("literouter-ca-gap-" + literouter::hexId(6) + ".pem");
-    environment.literouter().assign(missing.string());
-    LR_CHECK_EQ(literouter::resolveCaBundle().string(), third.path().string());
+                         ("gale-ca-gap-" + gale::hexId(6) + ".pem");
+    environment.gale().assign(missing.string());
+    LR_CHECK_EQ(gale::resolveCaBundle().string(), third.path().string());
     checkResolvedPathIsUsable("with a broken override above a working one");
 }
 
@@ -208,40 +208,40 @@ void testProxyAbsentMeansDirect() {
     LR_GROUP("resolveUpstreamProxy: no variable set means connect directly");
     lr_test::ProxyEnvironment environment;
 
-    const auto proxy = literouter::resolveUpstreamProxy();
+    const auto proxy = gale::resolveUpstreamProxy();
     LR_CHECK(!proxy.enabled);
     LR_CHECK(proxy.warning.empty());
     LR_CHECK_EQ(proxy.host, "");
 }
 
 void testProxyPrecedence() {
-    LR_GROUP("resolveUpstreamProxy: LITEROUTER_PROXY > HTTPS_PROXY > HTTP_PROXY");
+    LR_GROUP("resolveUpstreamProxy: GALE_PROXY > HTTPS_PROXY > HTTP_PROXY");
     lr_test::ProxyEnvironment environment;
 
     // HTTPS_PROXY is the one curl prefers for an https upstream, which is what
     // every real relay is.
     environment.httpUpper().assign("http://from-http:1111");
-    auto proxy = literouter::resolveUpstreamProxy();
+    auto proxy = gale::resolveUpstreamProxy();
     LR_CHECK(proxy.enabled);
     LR_CHECK_EQ(proxy.host, "from-http");
     LR_CHECK_EQ(proxy.port, 1111);
 
     environment.httpsUpper().assign("http://from-https:2222");
-    proxy = literouter::resolveUpstreamProxy();
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "from-https");
     LR_CHECK_EQ(proxy.port, 2222);
 
-    environment.literouter().assign("http://from-literal:3333");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://from-literal:3333");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "from-literal");
     LR_CHECK_EQ(proxy.port, 3333);
 
     // The lowercase spelling of a higher-precedence variable still beats the
     // uppercase spelling of a lower-precedence one.
-    environment.literouter().clear();
+    environment.gale().clear();
     environment.httpsUpper().clear();
     environment.httpsLower().assign("http://from-https-lower:4444");
-    proxy = literouter::resolveUpstreamProxy();
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "from-https-lower");
     LR_CHECK_EQ(proxy.port, 4444);
 
@@ -249,7 +249,7 @@ void testProxyPrecedence() {
     environment.httpsLower().clear();
     environment.httpUpper().clear();
     environment.httpLower().assign("http://from-http-lower:5555");
-    proxy = literouter::resolveUpstreamProxy();
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "from-http-lower");
     LR_CHECK_EQ(proxy.port, 5555);
 }
@@ -259,8 +259,8 @@ void testProxyUrlShapes() {
     lr_test::ProxyEnvironment environment;
 
     // A scheme is optional — `proxy.corp:3128` is as common as the URL form.
-    environment.literouter().assign("proxy.corp:3128");
-    auto proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("proxy.corp:3128");
+    auto proxy = gale::resolveUpstreamProxy();
     LR_CHECK(proxy.enabled);
     LR_CHECK_EQ(proxy.scheme, "http");
     LR_CHECK_EQ(proxy.host, "proxy.corp");
@@ -268,41 +268,41 @@ void testProxyUrlShapes() {
 
     // Credentials are split on the LAST `@`, so a password containing one
     // survives, and both halves are percent-decoded.
-    environment.literouter().assign("http://user:p%40ss%3Aword@proxy.corp:3128");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://user:p%40ss%3Aword@proxy.corp:3128");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.username, "user");
     LR_CHECK_EQ(proxy.password, "p@ss:word");
     LR_CHECK_EQ(proxy.host, "proxy.corp");
 
     // A username with no password is still a username.
-    environment.literouter().assign("http://solo@proxy.corp");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://solo@proxy.corp");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.username, "solo");
     LR_CHECK_EQ(proxy.password, "");
     LR_CHECK_EQ(proxy.host, "proxy.corp");
 
     // A trailing slash or path means nothing for CONNECT and is dropped.
-    environment.literouter().assign("http://proxy.corp:8080/");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://proxy.corp:8080/");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "proxy.corp");
     LR_CHECK_EQ(proxy.port, 8080);
 
     // HTTPS proxy transport is rejected, never silently downgraded to HTTP.
-    environment.literouter().assign("http://proxy.corp");
-    LR_CHECK_EQ(literouter::resolveUpstreamProxy().port, 8080);
-    environment.literouter().assign("https://proxy.corp");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://proxy.corp");
+    LR_CHECK_EQ(gale::resolveUpstreamProxy().port, 8080);
+    environment.gale().assign("https://proxy.corp");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.scheme, "https");
     LR_CHECK_MSG(!proxy.enabled && !proxy.warning.empty(), "HTTPS proxy was downgraded");
-    const literouter::ProviderConfig unused{.id = "unused", .base_url = "http://127.0.0.1:1"};
-    const auto post = literouter::upstreamPost(unused, "/completions", "{}");
+    const gale::ProviderConfig unused{.id = "unused", .base_url = "http://127.0.0.1:1"};
+    const auto post = gale::upstreamPost(unused, "/completions", "{}");
     LR_CHECK_MSG(!post.ok && post.error == proxy.warning, post.error);
-    const auto probe = literouter::probeProvider(unused);
+    const auto probe = gale::probeProvider(unused);
     LR_CHECK_MSG(!probe.reachable && probe.detail == proxy.warning, probe.detail);
 
     // A bracketed IPv6 literal keeps its brackets out of the port split.
-    environment.literouter().assign("http://[::1]:3128");
-    proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("http://[::1]:3128");
+    proxy = gale::resolveUpstreamProxy();
     LR_CHECK_EQ(proxy.host, "::1");
     LR_CHECK_EQ(proxy.port, 3128);
 }
@@ -317,16 +317,16 @@ void testProxyRejectsUnusableValues() {
     for (const char *bad : {"https://proxy.corp:443", "socks5://proxy.corp:1080", "http://proxy.corp:notaport",
                             "http://proxy.corp:99999", "http://proxy.corp:0", "http://",
                             "http://[::1", ":3128"}) {
-        environment.literouter().assign(bad);
-        const auto proxy = literouter::resolveUpstreamProxy();
+        environment.gale().assign(bad);
+        const auto proxy = gale::resolveUpstreamProxy();
         LR_CHECK_MSG(!proxy.enabled, std::format("`{}` was accepted as a proxy", bad));
         LR_CHECK_MSG(!proxy.warning.empty(),
                      std::format("`{}` was refused without a warning", bad));
     }
 
     // An empty value is not a mistake, it is "unset".
-    environment.literouter().assign("");
-    const auto proxy = literouter::resolveUpstreamProxy();
+    environment.gale().assign("");
+    const auto proxy = gale::resolveUpstreamProxy();
     LR_CHECK(!proxy.enabled);
     LR_CHECK(proxy.warning.empty());
 
@@ -337,8 +337,8 @@ void testProxyRejectsUnusableValues() {
     for (const char *bad : {"https://user:s3cret@proxy.corp:443", "socks5://user:s3cret@proxy.corp:1080",
                             "http://user:s3cret@proxy.corp:notaport",
                             "http://user:s3cret@[::1", "http://user:s3cret@"}) {
-        environment.literouter().assign(bad);
-        const auto refused = literouter::resolveUpstreamProxy();
+        environment.gale().assign(bad);
+        const auto refused = gale::resolveUpstreamProxy();
         LR_CHECK_MSG(!refused.enabled, std::format("`{}` was accepted", bad));
         LR_CHECK_MSG(refused.warning.find("s3cret") == std::string::npos,
                      std::format("the warning for `{}` leaked the password: {}", bad,
@@ -350,8 +350,8 @@ void testProxyRejectsUnusableValues() {
     // above that carry no host at all are excluded on purpose.
     for (const char *bad : {"socks5://user:s3cret@proxy.corp:1080",
                             "http://user:s3cret@proxy.corp:notaport"}) {
-        environment.literouter().assign(bad);
-        const auto refused = literouter::resolveUpstreamProxy();
+        environment.gale().assign(bad);
+        const auto refused = gale::resolveUpstreamProxy();
         LR_CHECK_MSG(refused.warning.find("proxy.corp") != std::string::npos,
                      std::format("the warning for `{}` lost the host: {}", bad,
                                  refused.warning));
@@ -362,10 +362,10 @@ void testNoProxyList() {
     LR_GROUP("resolveNoProxyList: comma-separated, trimmed, wildcard kept");
     lr_test::ProxyEnvironment environment;
 
-    LR_CHECK(literouter::resolveNoProxyList().empty());
+    LR_CHECK(gale::resolveNoProxyList().empty());
 
     environment.noProxyUpper().assign("localhost, 127.0.0.1,.corp.example");
-    auto list = literouter::resolveNoProxyList();
+    auto list = gale::resolveNoProxyList();
     LR_CHECK_EQ(list.size(), 3u);
     LR_CHECK_EQ(list[0], "localhost");
     LR_CHECK_EQ(list[1], "127.0.0.1");
@@ -373,7 +373,7 @@ void testNoProxyList() {
 
     // Empty entries are dropped rather than handed to httplib as "" patterns.
     environment.noProxyUpper().assign("a,,  ,b,");
-    list = literouter::resolveNoProxyList();
+    list = gale::resolveNoProxyList();
     LR_CHECK_EQ(list.size(), 2u);
     LR_CHECK_EQ(list[0], "a");
     LR_CHECK_EQ(list[1], "b");
@@ -381,14 +381,14 @@ void testNoProxyList() {
     // `*` is preserved verbatim: httplib reads it as "bypass everything", so
     // it must not be trimmed away or treated as a hostname.
     environment.noProxyUpper().assign("*");
-    list = literouter::resolveNoProxyList();
+    list = gale::resolveNoProxyList();
     LR_CHECK_EQ(list.size(), 1u);
     LR_CHECK_EQ(list[0], "*");
 
     // The lowercase spelling is honoured when the uppercase one is absent.
     environment.noProxyUpper().clear();
     environment.noProxyLower().assign("only.lower");
-    list = literouter::resolveNoProxyList();
+    list = gale::resolveNoProxyList();
     LR_CHECK_EQ(list.size(), 1u);
     LR_CHECK_EQ(list[0], "only.lower");
 }
@@ -401,10 +401,10 @@ void testDirectoriesAreNotBundles() {
     // A directory named ca-certificates.crt would satisfy "exists" but not
     // OpenSSL, so the check has to be is_regular_file.
     const auto directory = std::filesystem::temp_directory_path() /
-                           ("literouter-ca-dir-" + literouter::hexId(6));
+                           ("gale-ca-dir-" + gale::hexId(6));
     std::filesystem::create_directories(directory);
-    environment.literouter().assign(directory.string());
-    LR_CHECK_MSG(literouter::resolveCaBundle().string() != directory.string(),
+    environment.gale().assign(directory.string());
+    LR_CHECK_MSG(gale::resolveCaBundle().string() != directory.string(),
                  "a directory was accepted as a CA bundle");
     checkResolvedPathIsUsable("with a directory as the override");
     std::error_code ec;
@@ -418,7 +418,7 @@ class TlsFixture {
 public:
     explicit TlsFixture(bool expired = false, bool wrong_host = false) {
         directory_ = std::filesystem::temp_directory_path() /
-                     literouter::pathFromUtf8("literouter-listener-tls-\u4e2d\u6587-" + literouter::hexId(6));
+                     gale::pathFromUtf8("gale-listener-tls-\u4e2d\u6587-" + gale::hexId(6));
         std::filesystem::create_directories(directory_);
         ca_path = directory_ / "ca.pem";
         cert_path = directory_ / "chain.pem";
@@ -445,13 +445,13 @@ public:
         std::error_code ec;
         std::filesystem::remove_all(directory_, ec);
     }
-    literouter::AppConfig config() const {
-        literouter::AppConfig config;
+    gale::AppConfig config() const {
+        gale::AppConfig config;
         config.server.port = 0;
         config.server.persist_telemetry = false;
         config.server.api_key = "tls-test-admin-key";
-        config.server.tls_cert_file = literouter::pathToUtf8(cert_path);
-        config.server.tls_key_file = literouter::pathToUtf8(key_path);
+        config.server.tls_cert_file = gale::pathToUtf8(cert_path);
+        config.server.tls_key_file = gale::pathToUtf8(key_path);
         return config;
     }
     bool valid = false;
@@ -479,7 +479,7 @@ private:
         X509_gmtime_adj(X509_getm_notAfter(cert.get()), expired ? -60 : 86400);
         X509_set_pubkey(cert.get(), key);
         X509_NAME *name = X509_get_subject_name(cert.get());
-        const std::string cn = ca ? "literouter test CA" : "localhost";
+        const std::string cn = ca ? "gale test CA" : "localhost";
         X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
             reinterpret_cast<const unsigned char *>(cn.c_str()), -1, -1, 0);
         X509_set_issuer_name(cert.get(), issuer ? X509_get_subject_name(issuer) : name);
@@ -516,16 +516,16 @@ void testHttpsListener() {
     const TlsFixture fixture;
     LR_CHECK(fixture.valid);
     if (!fixture.valid) return;
-    lr_test::EnvGuard state_dir{"LITEROUTER_STATE_DIR"};
-    state_dir.assign(literouter::pathToUtf8(fixture.ca_path.parent_path() / "state"));
+    lr_test::EnvGuard state_dir{"GALE_STATE_DIR"};
+    state_dir.assign(gale::pathToUtf8(fixture.ca_path.parent_path() / "state"));
     CaEnvironment environment;
     environment.clearAll();
-    environment.literouter().assign(literouter::pathToUtf8(fixture.ca_path));
+    environment.gale().assign(gale::pathToUtf8(fixture.ca_path));
     auto config = fixture.config();
-    LR_CHECK(literouter::validate(config).ok());
-    literouter::ProxyServer proxy;
+    LR_CHECK(gale::validate(config).ok());
+    gale::ProxyServer proxy;
     const auto configPath = fixture.ca_path.parent_path() / "gateway.json";
-    proxy.setConfigPath(literouter::pathToUtf8(configPath));
+    proxy.setConfigPath(gale::pathToUtf8(configPath));
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
@@ -540,33 +540,33 @@ void testHttpsListener() {
     client.set_read_timeout(2);
     const auto health = client.Get("/health");
     LR_CHECK(health && health->status == 200);
-    const auto unauthorized = client.Get("/__literouter/status");
+    const auto unauthorized = client.Get("/__gale/status");
     LR_CHECK(unauthorized && unauthorized->status == 401);
-    const auto status = literouter::fetchStatus(base, config.server.api_key);
+    const auto status = gale::fetchStatus(base, config.server.api_key);
     LR_CHECK_MSG(status.reachable, status.error);
     LR_CHECK_EQ(status.snapshot.base_url, base);
     // Dynamic discovery must retain HTTPS and verify this exact config path.
-    const auto dynamic = literouter::runningServerBaseUrl(config.server, configPath);
+    const auto dynamic = gale::runningServerBaseUrl(config.server, configPath);
     LR_CHECK_MSG(dynamic && dynamic->starts_with("https://") &&
-                 literouter::fetchStatus(*dynamic, config.server.api_key).reachable,
+                 gale::fetchStatus(*dynamic, config.server.api_key).reachable,
                  dynamic ? *dynamic : dynamic.error());
-    const auto logs = literouter::fetchLogs(base, 0, 10, config.server.api_key);
+    const auto logs = gale::fetchLogs(base, 0, 10, config.server.api_key);
     LR_CHECK_MSG(logs.reachable, logs.error);
-    const auto reset = literouter::adminPost(base, "/reset-stats", "", config.server.api_key);
+    const auto reset = gale::adminPost(base, "/reset-stats", "", config.server.api_key);
     LR_CHECK(reset.reachable && reset.status == 200);
     const httplib::Headers headers{{"Authorization", "Bearer " + config.server.api_key}};
     const auto models = client.Get("/v1/models", headers);
     LR_CHECK(models && models->status == 200);
-    const auto stored = client.Get("/__literouter/config", headers);
+    const auto stored = client.Get("/__gale/config", headers);
     LR_CHECK(stored && stored->status == 200);
     LR_CHECK(stored && stored->body.find("BEGIN PRIVATE KEY") == std::string::npos);
 
     // A private CA is never trusted merely because the process serves it.
     environment.clearAll();
-    LR_CHECK(!literouter::fetchStatus(base, config.server.api_key).reachable);
-    const auto untrusted_logs = literouter::fetchLogs(base, 0, 10, config.server.api_key);
+    LR_CHECK(!gale::fetchStatus(base, config.server.api_key).reachable);
+    const auto untrusted_logs = gale::fetchLogs(base, 0, 10, config.server.api_key);
     LR_CHECK(!untrusted_logs.reachable);
-    const auto untrusted_post = literouter::adminPost(base, "/reset-stats", "", config.server.api_key);
+    const auto untrusted_post = gale::adminPost(base, "/reset-stats", "", config.server.api_key);
     LR_CHECK(!untrusted_post.reachable);
     httplib::Client plaintext{"127.0.0.1", proxy.boundPort()};
     plaintext.set_connection_timeout(1);
@@ -576,20 +576,20 @@ void testHttpsListener() {
     // The health probe cannot validate this private CA now. The OS must still
     // prevent a second listener sharing the socket (including HTTP vs HTTPS).
     config.server.port = proxy.boundPort();
-    literouter::ProxyServer other;
+    gale::ProxyServer other;
     LR_CHECK(!other.start(config));
     auto plain_config = config;
     plain_config.server.tls_cert_file.clear();
     plain_config.server.tls_key_file.clear();
     LR_CHECK(!other.start(plain_config));
 
-    environment.literouter().assign(literouter::pathToUtf8(fixture.ca_path));
+    environment.gale().assign(gale::pathToUtf8(fixture.ca_path));
     // Editing to HTTP must save successfully but leave the active socket and
     // status HTTPS until stop/start. This exercises the real Web save path.
     plain_config.server.host = "localhost";
     plain_config.server.port = 0;
-    const auto saved = client.Put("/__literouter/config", headers,
-                                  literouter::toJsonString(plain_config), "application/json");
+    const auto saved = client.Put("/__gale/config", headers,
+                                  gale::toJsonString(plain_config), "application/json");
     LR_CHECK(saved && saved->status == 200);
     LR_CHECK_EQ(proxy.snapshot().base_url, base);
     LR_CHECK_EQ(proxy.boundAddress(), "127.0.0.1");
@@ -598,14 +598,14 @@ void testHttpsListener() {
     const auto restarted = proxy.start(plain_config);
     LR_CHECK_MSG(restarted.has_value(), restarted ? "" : restarted.error());
     if (restarted) {
-        LR_CHECK(literouter::startsWith(proxy.snapshot().base_url, "http://localhost:"));
-        LR_CHECK(literouter::fetchStatus(proxy.snapshot().base_url, config.server.api_key).reachable);
+        LR_CHECK(gale::startsWith(proxy.snapshot().base_url, "http://localhost:"));
+        LR_CHECK(gale::fetchStatus(proxy.snapshot().base_url, config.server.api_key).reachable);
     }
     proxy.stop();
 }
 
 void testOAuthPlugin() {
-    using namespace literouter;
+    using namespace gale;
     using json = nlohmann::json;
     LR_GROUP("OAuth plugin: authenticated HTTPS model discovery, management actions and chat");
     const TlsFixture tls;
@@ -613,9 +613,9 @@ void testOAuthPlugin() {
     if (!tls.valid) return;
     CaEnvironment ca;
     ca.clearAll();
-    ca.literouter().assign(pathToUtf8(tls.ca_path));
+    ca.gale().assign(pathToUtf8(tls.ca_path));
     lr_test::ProxyEnvironment no_proxy;
-    lr_test::EnvGuard state_dir{"LITEROUTER_STATE_DIR"};
+    lr_test::EnvGuard state_dir{"GALE_STATE_DIR"};
     state_dir.assign(pathToUtf8(tls.ca_path.parent_path() / "state"));
     const auto read = [](const auto &p) {
         std::ifstream f{p, std::ios::binary};
@@ -688,10 +688,10 @@ void testOAuthPlugin() {
     const httplib::Headers auth{{"Authorization", "Bearer fixture-admin"}};
     const auto post = [&](const std::string &path, const json &body) { return local.Post(path, auth, body.dump(), "application/json"); };
     const auto text = [](const auto &r) { return r ? r->body : "no response"; };
-    const std::string plugins = "/__literouter/plugins";
+    const std::string plugins = "/__gale/plugins";
     const auto upload = [&](const json &doc) {
         return post(plugins + "/install", {{"id", id}, {"files", json::array({
-            {{"path", "literouter.json"}, {"source", doc.dump()}}, {{"path", "index.mjs"}, {"source", R"js(
+            {{"path", "gale.json"}, {"source", doc.dump()}}, {{"path", "index.mjs"}, {"source", R"js(
                 export function encode(ctx) {
                     if (JSON.stringify(ctx).includes('second-access')) throw new Error('credential crossed the runtime');
                     return { path: '/chat/completions', body: ctx.body };
@@ -731,9 +731,9 @@ void testOAuthPlugin() {
     LR_CHECK_MSG(balance && balance->status == 200 && text(balance) == R"({"values":{"active":true,"credits":12}})" &&
                  actions == 1 && tokens == 2, text(balance));
     cfg.providers.push_back({.id = id, .base_url = base, .models = {"fixture-model"}, .protocol = "plugin:js-" + id});
-    const auto saved = local.Put("/__literouter/config", auth, toJsonString(cfg), "application/json");
+    const auto saved = local.Put("/__gale/config", auth, toJsonString(cfg), "application/json");
     LR_CHECK_MSG(saved && saved->status == 200, text(saved));
-    const auto models = post("/__literouter/probe", {{"provider", id}});
+    const auto models = post("/__gale/probe", {{"provider", id}});
     LR_CHECK_MSG(models && models->status == 200 && text(models).contains("fixture-model"), text(models));
     const auto reply = post("/v1/chat/completions", {{"model", "fixture-model"}, {"messages", json::array()}});
     LR_CHECK_MSG(reply && reply->status == 200 && text(reply).contains("fixture-chat"), text(reply));
@@ -750,23 +750,23 @@ void testInvalidListenerCredentials() {
     const TlsFixture wrong_host{false, true};
     LR_CHECK(good.valid && expired.valid && wrong_host.valid);
     if (!good.valid || !expired.valid || !wrong_host.valid) return;
-    lr_test::EnvGuard state_dir{"LITEROUTER_STATE_DIR"};
-    state_dir.assign(literouter::pathToUtf8(good.ca_path.parent_path() / "state"));
+    lr_test::EnvGuard state_dir{"GALE_STATE_DIR"};
+    state_dir.assign(gale::pathToUtf8(good.ca_path.parent_path() / "state"));
     auto bad = good.config();
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     bad.server.tls_key_file.clear();
-    LR_CHECK(!literouter::validate(bad).ok());
+    LR_CHECK(!gale::validate(bad).ok());
     LR_CHECK(!proxy.start(bad));
     bad = good.config();
     bad.server.tls_cert_file = "relative.pem";
     LR_CHECK(!proxy.start(bad));
-    bad.server.tls_cert_file = literouter::pathToUtf8(good.cert_path) + ".missing";
+    bad.server.tls_cert_file = gale::pathToUtf8(good.cert_path) + ".missing";
     LR_CHECK(!proxy.start(bad));
     const TempFile malformed;
     bad.server.tls_cert_file = malformed.path().string();
     LR_CHECK(!proxy.start(bad));
     bad = good.config();
-    bad.server.tls_key_file = literouter::pathToUtf8(wrong_host.key_path);
+    bad.server.tls_key_file = gale::pathToUtf8(wrong_host.key_path);
     LR_CHECK(!proxy.start(bad));
     LR_CHECK(!proxy.start(expired.config()));
 
@@ -778,19 +778,19 @@ void testInvalidListenerCredentials() {
         staged << leaf << "\n-----BEGIN CERTIFICATE-----\nnot-base64\n-----END CERTIFICATE-----\n";
         staged.close();
         auto broken = good.config();
-        broken.server.tls_cert_file = literouter::pathToUtf8(brokenChain);
-        LR_CHECK_MSG(!literouter::validate(broken).ok() && !proxy.start(broken),
+        broken.server.tls_cert_file = gale::pathToUtf8(brokenChain);
+        LR_CHECK_MSG(!gale::validate(broken).ok() && !proxy.start(broken),
                      "a malformed intermediate certificate was accepted as EOF");
     }
 
     // A valid chain is insufficient when SAN does not cover the URL hostname.
     CaEnvironment environment;
     environment.clearAll();
-    environment.literouter().assign(literouter::pathToUtf8(wrong_host.ca_path));
+    environment.gale().assign(gale::pathToUtf8(wrong_host.ca_path));
     const auto started = proxy.start(wrong_host.config());
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (started) {
-        LR_CHECK(!literouter::fetchStatus(proxy.snapshot().base_url,
+        LR_CHECK(!gale::fetchStatus(proxy.snapshot().base_url,
                                          wrong_host.config().server.api_key).reachable);
     }
     proxy.stop();
@@ -798,13 +798,13 @@ void testInvalidListenerCredentials() {
 
 void testListenerUrls() {
     LR_GROUP("listener URL helper keeps scheme and IPv6 literal brackets");
-    literouter::ServerConfig config;
-    LR_CHECK_EQ(literouter::serverBaseUrl(config, "/v1"), "http://127.0.0.1:8787/v1");
+    gale::ServerConfig config;
+    LR_CHECK_EQ(gale::serverBaseUrl(config, "/v1"), "http://127.0.0.1:8787/v1");
     config.host = "::1";
     config.tls_cert_file = "/test/chain.pem";
-    LR_CHECK_EQ(literouter::serverBaseUrl(config), "https://[::1]:8787");
-    LR_CHECK_EQ(literouter::ProxyServer::adminUrl(config, "/health"), "https://[::1]:8787/health");
-    LR_CHECK_EQ(literouter::ProxyServer::adminUrl("::1", 42, "/health"), "http://[::1]:42/health");
+    LR_CHECK_EQ(gale::serverBaseUrl(config), "https://[::1]:8787");
+    LR_CHECK_EQ(gale::ProxyServer::adminUrl(config, "/health"), "https://[::1]:8787/health");
+    LR_CHECK_EQ(gale::ProxyServer::adminUrl("::1", 42, "/health"), "http://[::1]:42/health");
 }
 
 } // namespace

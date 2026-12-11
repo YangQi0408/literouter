@@ -5,7 +5,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_json.hpp"
@@ -14,7 +14,7 @@ namespace lrcli {
 namespace {
 
 using json = nlohmann::json;
-using literouter::i18n::tr;
+using gale::i18n::tr;
 
 struct UpdateArgs {
     bool checkOnly = false;
@@ -28,9 +28,9 @@ struct UpdateArgs {
     std::string releaseBase;
 };
 
-void emitJson(const literouter::UpdateInfo &info,
-              const std::optional<literouter::UpdateDownloadResult> &downloaded,
-              const std::optional<literouter::UpdateApplyResult> &applied,
+void emitJson(const gale::UpdateInfo &info,
+              const std::optional<gale::UpdateDownloadResult> &downloaded,
+              const std::optional<gale::UpdateApplyResult> &applied,
               const std::string &error = {}) {
     json out = json::object();
     out["current_version"] = info.current_version;
@@ -51,7 +51,7 @@ void emitJson(const literouter::UpdateInfo &info,
     }
     if (downloaded) {
         out["downloaded"] = {
-            {"path", literouter::pathToUtf8(downloaded->file_path)},
+            {"path", gale::pathToUtf8(downloaded->file_path)},
             {"sha256", downloaded->sha256},
             {"bytes", downloaded->bytes},
             {"signature_verified", downloaded->signature_verified},
@@ -61,7 +61,7 @@ void emitJson(const literouter::UpdateInfo &info,
     }
     if (applied) {
         out["applied"] = applied->applied;
-        out["staged_path"] = literouter::pathToUtf8(applied->staged_path);
+        out["staged_path"] = gale::pathToUtf8(applied->staged_path);
         out["message"] = applied->message;
     }
     if (!error.empty()) {
@@ -73,8 +73,8 @@ void emitJson(const literouter::UpdateInfo &info,
 void runUpdate(Context &ctx, const UpdateArgs &args) {
     configureColor(ctx.noColor);
 
-    literouter::ServerConfig cfg;
-    if (auto store = literouter::ConfigStore::load(ctx.configPath)) {
+    gale::ServerConfig cfg;
+    if (auto store = gale::ConfigStore::load(ctx.configPath)) {
         cfg = store->config().server;
     }
 
@@ -88,7 +88,7 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         args.chinaMirrorSet ? args.chinaMirror : cfg.china_mirror;
 
     if (!effective_mirror.empty()) {
-        if (auto check = literouter::validateUpdateMirror(effective_mirror); !check) {
+        if (auto check = gale::validateUpdateMirror(effective_mirror); !check) {
             if (ctx.json) {
                 std::println("{}", dumpJson(json{{"error", check.error()}}, 2));
             } else {
@@ -99,8 +99,8 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         }
     }
 
-    literouter::UpdateCheckOptions opts;
-    opts.kind = literouter::UpdateChannelKind::Cli;
+    gale::UpdateCheckOptions opts;
+    opts.kind = gale::UpdateChannelKind::Cli;
     opts.target_version = args.version;
     opts.channel = effective_channel;
     opts.source = effective_source;
@@ -108,7 +108,7 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
     opts.china_mirror = effective_china;
     opts.release_base = args.releaseBase;
 
-    auto checked = literouter::checkForUpdate(opts);
+    auto checked = gale::checkForUpdate(opts);
     if (!checked) {
         if (ctx.json) {
             std::println("{}", dumpJson(json{{"error", checked.error()}}, 2));
@@ -119,7 +119,7 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         return;
     }
 
-    const literouter::UpdateInfo &info = *checked;
+    const gale::UpdateInfo &info = *checked;
     const bool needs_install = args.force || !args.version.empty() || info.update_available;
 
     if (args.checkOnly || !needs_install) {
@@ -141,7 +141,7 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
             kv.add(tr("Asset"),
                    info.asset.size > 0
                        ? std::format("{} ({})", info.asset.name,
-                                     literouter::humanBytes(info.asset.size))
+                                     gale::humanBytes(info.asset.size))
                        : info.asset.name);
         }
         if (!info.release_url.empty()) {
@@ -168,8 +168,8 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
                   false);
     }
 
-    const std::filesystem::path download_dir = literouter::defaultStateDir() / "updates";
-    auto downloaded = literouter::downloadAndVerifyUpdate(
+    const std::filesystem::path download_dir = gale::defaultStateDir() / "updates";
+    auto downloaded = gale::downloadAndVerifyUpdate(
         info, download_dir, {}, 300, effective_mirror);
     if (!downloaded) {
         if (ctx.json) {
@@ -181,8 +181,8 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         return;
     }
 
-    const std::filesystem::path self_exe = literouter::currentExecutablePath();
-    auto applied = literouter::applyCliUpdate(downloaded->file_path, self_exe);
+    const std::filesystem::path self_exe = gale::currentExecutablePath();
+    auto applied = gale::applyCliUpdate(downloaded->file_path, self_exe);
     if (!applied) {
         if (ctx.json) {
             emitJson(info, *downloaded, std::nullopt, applied.error());
@@ -211,7 +211,7 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
         printNote(std::format("{} · {} → {}", tr("Updated successfully"),
                               "v" + info.current_version, info.tag),
                   ctx.quiet);
-        printNote(tr("Restart any running literouter service to use the new version"), ctx.quiet);
+        printNote(tr("Restart any running gale service to use the new version"), ctx.quiet);
     }
 
     if (!applied->applied) {
@@ -222,9 +222,9 @@ void runUpdate(Context &ctx, const UpdateArgs &args) {
 } // namespace
 
 void register_update(CLI::App &root, Context &ctx) {
-    using literouter::i18n::tr;
+    using gale::i18n::tr;
     auto *cmd = root.add_subcommand("update",
-                                    std::string{tr("Check for updates and upgrade literouter in place")});
+                                    std::string{tr("Check for updates and upgrade gale in place")});
     auto args = std::make_shared<UpdateArgs>();
     cmd->add_flag("--check", args->checkOnly,
                   std::string{tr("Only check for a newer release without downloading or installing")});

@@ -3,17 +3,17 @@
 // health view are all exercised against hand-built AppConfig values.
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
-using literouter::AppConfig;
-using literouter::Candidate;
-using literouter::ProviderConfig;
-using literouter::ProviderHealth;
-using literouter::RouteConfig;
-using literouter::RouteTarget;
-using literouter::Router;
+using gale::AppConfig;
+using gale::Candidate;
+using gale::ProviderConfig;
+using gale::ProviderHealth;
+using gale::RouteConfig;
+using gale::RouteTarget;
+using gale::Router;
 
 ProviderConfig relay(std::string id, int priority = 100, int weight = 1) {
     ProviderConfig provider;
@@ -212,7 +212,7 @@ void testSameProviderModelFallbacks() {
              (std::vector<std::string>{"primary", "backup"}));
     LR_CHECK(!candidates[0].skipped && !candidates[1].skipped);
 
-    const double base = literouter::nowUnix();
+    const double base = gale::nowUnix();
     router.recordFailure("relay", "primary", "HTTP 429", base);
     candidates = router.candidatesFor("logical");
     LR_CHECK(candidates.size() == 2);
@@ -246,7 +246,7 @@ void testCircuitBreaker() {
 
     // The failure times are the real clock, because candidatesFor() reads the
     // clock itself when it decides whether a candidate is skipped.
-    const double base = literouter::nowUnix();
+    const double base = gale::nowUnix();
     LR_CHECK(!router.circuitOpen("p", base));
     LR_CHECK(!router.circuitOpen("never-seen", base));
     LR_CHECK_EQ(router.openBreakerCount(base), 0);
@@ -347,7 +347,7 @@ void testHealthStates() {
     router.recordFailure("parked", std::string(600, 'x'), 111.0);
     rows = router.health(111.0);
     LR_CHECK(rows[1].last_error.size() <= 243);
-    LR_CHECK(literouter::endsWith(rows[1].last_error, "…"));
+    LR_CHECK(gale::endsWith(rows[1].last_error, "…"));
 
     // forget() drops a relay's state (used when a config removes it).
     router.forget("live");
@@ -381,7 +381,7 @@ void testRetryableStatus() {
 // status code.
 void testCapacityErrorBody() {
     LR_GROUP("isCapacityErrorBody");
-    using literouter::Router;
+    using gale::Router;
 
     // The real shape: a local account-pool gateway, HTTP 400, nothing about the
     // caller's request at fault.
@@ -469,10 +469,10 @@ void testSetConfigReplacesModel() {
     config.server.circuit_cooldown_sec = 30;
     config.providers = {relay("p1")};
     router.setConfig(config);
-    router.recordFailure("p1", "boom", literouter::nowUnix());
-    LR_CHECK(router.circuitOpen("p1", literouter::nowUnix()));
+    router.recordFailure("p1", "boom", gale::nowUnix());
+    LR_CHECK(router.circuitOpen("p1", gale::nowUnix()));
     router.setConfig(config);
-    LR_CHECK(router.circuitOpen("p1", literouter::nowUnix()));
+    LR_CHECK(router.circuitOpen("p1", gale::nowUnix()));
 }
 
 } // namespace
@@ -488,7 +488,7 @@ void testRetryAfterWindow() {
     route.targets = {RouteTarget{.provider = "p", .model = {}}};
     config.routes = {route};
 
-    const double base = literouter::nowUnix();
+    const double base = gale::nowUnix();
     {
         // The upstream asked for longer than the operator configured: it wins.
         Router router;
@@ -545,7 +545,7 @@ void testBreakerRegressions() {
     config.routes = {RouteConfig{.model = "m", .targets = {{.provider = "a"}, {.provider = "b"}}}};
     Router router;
     router.setConfig(config);
-    const double now = literouter::nowUnix();
+    const double now = gale::nowUnix();
     router.recordFailure("b", "m", "older failure", now - 5);
     router.recordFailure("a", "m", "newer failure", now);
     auto chain = router.candidatesFor("m");

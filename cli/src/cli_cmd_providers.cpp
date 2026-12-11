@@ -5,7 +5,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -87,7 +87,7 @@ std::string joinGroups(const std::vector<std::string> &groups) {
     return out;
 }
 
-json providerJson(const literouter::ProviderConfig &provider) {
+json providerJson(const gale::ProviderConfig &provider) {
     json node = json::object();
     node["id"] = provider.id;
     node["name"] = provider.name.empty() ? provider.id : provider.name;
@@ -110,10 +110,10 @@ json providerJson(const literouter::ProviderConfig &provider) {
     return node;
 }
 
-bool saveOrFail(Context &ctx, const literouter::ConfigStore &store) {
+bool saveOrFail(Context &ctx, const gale::ConfigStore &store) {
     if (auto saved = store.save(); !saved) {
         printError(
-            std::format("cannot write config `{}`: {}", literouter::pathToUtf8(store.path()),
+            std::format("cannot write config `{}`: {}", gale::pathToUtf8(store.path()),
                         saved.error()));
         ctx.exitCode = kExitFail;
         return false;
@@ -121,7 +121,7 @@ bool saveOrFail(Context &ctx, const literouter::ConfigStore &store) {
     return true;
 }
 
-std::string headerTargets(const literouter::AppConfig &config, const std::string &id) {
+std::string headerTargets(const gale::AppConfig &config, const std::string &id) {
     std::string routes;
     for (const auto &route : config.routes) {
         for (const auto &target : route.targets) {
@@ -143,7 +143,7 @@ void runList(Context &ctx) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = storeOpt->config();
+    const gale::AppConfig &config = storeOpt->config();
 
     if (ctx.json) {
         json array = json::array();
@@ -151,7 +151,7 @@ void runList(Context &ctx) {
             array.push_back(providerJson(provider));
         }
         json root = json::object();
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["providers"] = std::move(array);
         std::println("{}", dumpJson(root, 2));
         return;
@@ -159,8 +159,8 @@ void runList(Context &ctx) {
 
     if (config.providers.empty()) {
         printInfo(std::format("no relays configured in {}",
-                              literouter::pathToUtf8(storeOpt->path())));
-        printHint("add one with `literouter providers add <id> --base-url https://…/v1`");
+                              gale::pathToUtf8(storeOpt->path())));
+        printHint("add one with `gale providers add <id> --base-url https://…/v1`");
         return;
     }
 
@@ -195,23 +195,23 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
+    gale::AppConfig &config = storeOpt->config();
     if (config.provider(opts.id) != nullptr) {
         printError(std::format("relay `{}` already exists in {}", opts.id,
-                               literouter::pathToUtf8(storeOpt->path())));
-        printHint(std::format("remove it first with `literouter providers remove {}`", opts.id));
+                               gale::pathToUtf8(storeOpt->path())));
+        printHint(std::format("remove it first with `gale providers remove {}`", opts.id));
         ctx.exitCode = kExitConfig;
         return;
     }
 
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = opts.id;
     provider.name = opts.name.empty() ? opts.id : opts.name;
     provider.base_url = opts.baseUrl;
     if (!opts.fromPlugin.empty()) {
         const auto url = adminBaseUrlOf(*storeOpt);
         if (url.empty()) { ctx.exitCode = kExitUnreachable; return; }
-        const auto reply = literouter::adminGet(url, "/config", config.server.api_key);
+        const auto reply = gale::adminGet(url, "/config", config.server.api_key);
         if (!reply.reachable || reply.status != 200) {
             printError(tr("Cannot read provider presets from the running proxy"));
             ctx.exitCode = kExitUnreachable;
@@ -257,7 +257,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
             const std::string model = entry.substr(0, eq);
             const std::string prices = entry.substr(eq + 1);
             const auto colon = prices.find(':');
-            literouter::ModelPricing mp;
+            gale::ModelPricing mp;
             try {
                 if (colon != std::string::npos) {
                     mp.price_in_per_million = std::stod(prices.substr(0, colon));
@@ -273,7 +273,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     }
     if (!opts.models.empty()) provider.models = opts.models;
     for (const auto &rawGroup : opts.groups) {
-        const std::string tag = literouter::trim(rawGroup);
+        const std::string tag = gale::trim(rawGroup);
         if (!tag.empty() &&
             std::ranges::find(provider.groups, tag) == provider.groups.end()) {
             provider.groups.push_back(tag);
@@ -302,7 +302,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
         if (!std::getline(std::cin, line) || line.empty()) {
             printError(std::format("--key-stdin was given but no key arrived on stdin for relay `{}`",
                                    opts.id));
-            printHint("pipe the key in, e.g. `echo $KEY | literouter providers add … --key-stdin`");
+            printHint("pipe the key in, e.g. `echo $KEY | gale providers add … --key-stdin`");
             ctx.exitCode = kExitFail;
             return;
         }
@@ -323,8 +323,8 @@ void runAdd(Context &ctx, const AddOptions &opts) {
             ctx.exitCode = kExitFail;
             return;
         }
-        const std::string name = literouter::trim(header.substr(0, sep));
-        const std::string value = literouter::trim(header.substr(sep + 1));
+        const std::string name = gale::trim(header.substr(0, sep));
+        const std::string value = gale::trim(header.substr(sep + 1));
         if (name.empty()) {
             printError(std::format("--header `{}` has an empty name for relay `{}`", header,
                                    opts.id));
@@ -336,7 +336,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
 
     config.providers.push_back(provider);
     if (!opts.fromPlugin.empty()) {
-        const auto report = literouter::validate(config);
+        const auto report = gale::validate(config);
         if (!report.ok()) {
             printIssues(report, std::cerr);
             ctx.exitCode = kExitConfig;
@@ -350,7 +350,7 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     if (ctx.json) {
         json root = json::object();
         root["changed"] = "provider-added";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["provider"] = providerJson(provider);
         std::println("{}", dumpJson(root, 2));
         return;
@@ -367,9 +367,9 @@ void runAdd(Context &ctx, const AddOptions &opts) {
     }
     info.add("models", provider.models.empty() ? "(none advertised)"
                                                : std::format("{}", provider.models.size()));
-    info.add("saved to", literouter::pathToUtf8(storeOpt->path()));
+    info.add("saved to", gale::pathToUtf8(storeOpt->path()));
     info.print();
-    printNote(std::format("  test it with `literouter providers test {}`", provider.id), ctx.quiet);
+    printNote(std::format("  test it with `gale providers test {}`", provider.id), ctx.quiet);
 }
 
 void runRemove(Context &ctx, const RemoveOptions &opts) {
@@ -379,10 +379,10 @@ void runRemove(Context &ctx, const RemoveOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
+    gale::AppConfig &config = storeOpt->config();
     if (config.provider(opts.id) == nullptr) {
         printError(
-            std::format("no relay `{}` in {}", opts.id, literouter::pathToUtf8(storeOpt->path())));
+            std::format("no relay `{}` in {}", opts.id, gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitConfig;
         return;
     }
@@ -392,7 +392,7 @@ void runRemove(Context &ctx, const RemoveOptions &opts) {
         printError(std::format("refusing to remove relay `{}`: route(s) {} still target it",
                                opts.id, routes));
         printHint(std::format("remove those routes first, or re-run with "
-                              "`literouter providers remove {} --force`",
+                              "`gale providers remove {} --force`",
                               opts.id));
         ctx.exitCode = kExitConfig;
         return;
@@ -400,7 +400,7 @@ void runRemove(Context &ctx, const RemoveOptions &opts) {
 
     const auto before = config.providers.size();
     std::erase_if(config.providers,
-                  [&](const literouter::ProviderConfig &p) { return p.id == opts.id; });
+                  [&](const gale::ProviderConfig &p) { return p.id == opts.id; });
     if (!saveOrFail(ctx, *storeOpt)) {
         return;
     }
@@ -408,7 +408,7 @@ void runRemove(Context &ctx, const RemoveOptions &opts) {
     if (ctx.json) {
         json root = json::object();
         root["changed"] = "provider-removed";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["id"] = opts.id;
         root["providers_before"] = before;
         root["providers_after"] = config.providers.size();
@@ -416,7 +416,7 @@ void runRemove(Context &ctx, const RemoveOptions &opts) {
         return;
     }
     printInfo(std::format("removed relay `{}` from {} ({} relay(s) remain)", opts.id,
-                          literouter::pathToUtf8(storeOpt->path()), config.providers.size()));
+                          gale::pathToUtf8(storeOpt->path()), config.providers.size()));
 }
 
 void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
@@ -426,11 +426,11 @@ void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
-    literouter::ProviderConfig *provider = config.provider(opts.id);
+    gale::AppConfig &config = storeOpt->config();
+    gale::ProviderConfig *provider = config.provider(opts.id);
     if (provider == nullptr) {
         printError(std::format("no relay `{}` in {}", opts.id,
-                               literouter::pathToUtf8(storeOpt->path())));
+                               gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitConfig;
         return;
     }
@@ -442,14 +442,14 @@ void runToggle(Context &ctx, const ToggleOptions &opts, bool enable) {
     if (ctx.json) {
         json root = json::object();
         root["changed"] = enable ? "provider-enabled" : "provider-disabled";
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         root["id"] = opts.id;
         std::println("{}", dumpJson(root, 2));
         return;
     }
     printInfo(std::format("relay `{}` is now {} in {}",
                           opts.id, colorEnabled(enable, enable ? "enabled" : "disabled"),
-                          literouter::pathToUtf8(storeOpt->path())));
+                          gale::pathToUtf8(storeOpt->path())));
 }
 
 void runTest(Context &ctx, const TestOptions &opts) {
@@ -459,9 +459,9 @@ void runTest(Context &ctx, const TestOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = storeOpt->config();
+    const gale::AppConfig &config = storeOpt->config();
 
-    std::vector<literouter::ProviderConfig> selected;
+    std::vector<gale::ProviderConfig> selected;
     if (opts.ids.empty()) {
         for (const auto &provider : config.providers) {
             if (provider.enabled) {
@@ -470,17 +470,17 @@ void runTest(Context &ctx, const TestOptions &opts) {
         }
         if (selected.empty()) {
             printError(std::format("no enabled relay in {} to test",
-                                   literouter::pathToUtf8(storeOpt->path())));
-            printHint("enable one with `literouter providers enable <id>` or name it explicitly");
+                                   gale::pathToUtf8(storeOpt->path())));
+            printHint("enable one with `gale providers enable <id>` or name it explicitly");
             ctx.exitCode = kExitFail;
             return;
         }
     } else {
         for (const auto &id : opts.ids) {
-            const literouter::ProviderConfig *provider = config.provider(id);
+            const gale::ProviderConfig *provider = config.provider(id);
             if (provider == nullptr) {
                 printError(std::format("no relay `{}` in {}", id,
-                                       literouter::pathToUtf8(storeOpt->path())));
+                                       gale::pathToUtf8(storeOpt->path())));
                 ctx.exitCode = kExitConfig;
                 return;
             }
@@ -500,12 +500,12 @@ void runTest(Context &ctx, const TestOptions &opts) {
     table.column("DETAIL");
 
     for (const auto &provider : selected) {
-        const literouter::ProviderProbe probe = literouter::probeProvider(provider);
+        const gale::ProviderProbe probe = gale::probeProvider(provider);
         // A non-retryable 4xx is the caller's bad request, not a relay failure:
         // the probe reached the relay, so it counts as reachable. Only a
         // transport failure or a retryable status (5xx, 408/409/425/429) fails.
         const bool failed =
-            !probe.reachable || literouter::Router::retryableStatus(probe.status);
+            !probe.reachable || gale::Router::retryableStatus(probe.status);
         if (failed) {
             ++failures;
         }
@@ -522,13 +522,13 @@ void runTest(Context &ctx, const TestOptions &opts) {
         table.row({provider.id,
                    probe.reachable ? colorEnabled(true, "yes") : colorEnabled(false, "no"),
                    probe.status == 0 ? "—" : colorStatus(probe.status, std::to_string(probe.status)),
-                   literouter::humanMillis(probe.latency_ms),
+                   gale::humanMillis(probe.latency_ms),
                    std::to_string(probe.models.size()),
-                   sample.empty() ? "—" : literouter::truncateUtf8(sample, 48),
-                   literouter::truncateUtf8(literouter::i18n::tr(probe.detail), 60)});
+                   sample.empty() ? "—" : gale::truncateUtf8(sample, 48),
+                   gale::truncateUtf8(gale::i18n::tr(probe.detail), 60)});
 
         if (ctx.json) {
-            json node = json::parse(literouter::toJsonString(probe), nullptr, false);
+            json node = json::parse(gale::toJsonString(probe), nullptr, false);
             if (node.is_discarded()) {
                 node = json::object();
             }
@@ -625,10 +625,10 @@ void registerAdd(CLI::App &parent, Context &ctx) {
                   lrcli::tr("Strip Responses server-side state (item ids, encrypted reasoning, "
                             "previous_response_id) before forwarding"));
     sub->add_option("--max-concurrent", opts->maxConcurrent,
-                    lrcli::tr("Most requests literouter sends this relay at once; 0 is unlimited"))
+                    lrcli::tr("Most requests gale sends this relay at once; 0 is unlimited"))
         ->check(CLI::NonNegativeNumber);
     sub->add_option("--rpm", opts->rpm,
-                    lrcli::tr("Most requests literouter starts on this relay per minute; "
+                    lrcli::tr("Most requests gale starts on this relay per minute; "
                               "0 is unlimited"))
         ->check(CLI::NonNegativeNumber);
     sub->add_option("--note", opts->note, lrcli::tr("Free-form note"));
@@ -663,11 +663,11 @@ void runGroups(Context &ctx, const GroupsOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    literouter::AppConfig &config = storeOpt->config();
-    literouter::ProviderConfig *provider = config.provider(opts.id);
+    gale::AppConfig &config = storeOpt->config();
+    gale::ProviderConfig *provider = config.provider(opts.id);
     if (provider == nullptr) {
         printError(std::format("no relay `{}` in {}", opts.id,
-                               literouter::pathToUtf8(storeOpt->path())));
+                               gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitConfig;
         return;
     }
@@ -676,13 +676,13 @@ void runGroups(Context &ctx, const GroupsOptions &opts) {
         provider->groups.clear();
     }
     for (const auto &raw : opts.remove) {
-        const std::string tag = literouter::trim(raw);
+        const std::string tag = gale::trim(raw);
         std::erase(provider->groups, tag);
     }
     for (const auto &raw : opts.add) {
-        const std::string tag = literouter::trim(raw);
+        const std::string tag = gale::trim(raw);
         if (tag.empty()) {
-            printError(std::string{literouter::i18n::tr("group name must not be empty")});
+            printError(std::string{gale::i18n::tr("group name must not be empty")});
             ctx.exitCode = kExitConfig;
             return;
         }
@@ -697,7 +697,7 @@ void runGroups(Context &ctx, const GroupsOptions &opts) {
         json root = json::object();
         root["id"] = provider->id;
         root["groups"] = provider->groups;
-        root["path"] = literouter::pathToUtf8(storeOpt->path());
+        root["path"] = gale::pathToUtf8(storeOpt->path());
         std::println("{}", dumpJson(root, 2));
         return;
     }
@@ -731,7 +731,7 @@ void registerTest(CLI::App &parent, Context &ctx) {
 void register_providers(CLI::App &root, Context &ctx) {
     CLI::App *providers = root.add_subcommand(
         "providers",
-        std::string(literouter::i18n::tr("Manage relays (edits the config file, no server needed)")));
+        std::string(gale::i18n::tr("Manage relays (edits the config file, no server needed)")));
     providers->require_subcommand(1);
     providers->fallthrough();
     registerList(*providers, ctx);

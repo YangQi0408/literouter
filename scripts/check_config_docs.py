@@ -27,11 +27,11 @@ Run it as CI does:
 
   bin="$(python3 scripts/find_program.py)"   # newest exact CLI target, not tray/tests
   tmp="$(mktemp -d)"
-  LITEROUTER_CONFIG="$tmp/seed.json" "$bin" config init --force
+  GALE_CONFIG="$tmp/seed.json" "$bin" config init --force
   printf '{"providers":[{}],"routes":[{"targets":[{"provider":"p"}]}]}' > "$tmp/minimal.json"
   # --force: the minimal config is deliberately invalid (an empty relay id), and
   # printing the effective config must not depend on validation passing.
-  LITEROUTER_CONFIG="$tmp/minimal.json" "$bin" serve --print-config --force > "$tmp/defaults.json"
+  GALE_CONFIG="$tmp/minimal.json" "$bin" serve --print-config --force > "$tmp/defaults.json"
   python3 scripts/check_config_docs.py --seed "$tmp/seed.json" --defaults "$tmp/defaults.json"
 
 The selector uses modification time because a checkout can keep multiple build
@@ -421,15 +421,15 @@ def check_coverage_and_defaults(text: str, defaults: dict, lang: str, problems: 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", required=True, type=pathlib.Path,
-                        help="config.json written by `literouter config init`")
+                        help="config.json written by `gale config init`")
     parser.add_argument("--defaults", required=True, type=pathlib.Path,
-                        help="`literouter serve --print-config --force` for a minimal config")
+                        help="`gale serve --print-config --force` for a minimal config")
     parser.add_argument("--docs", default=pathlib.Path("docs"), type=pathlib.Path)
     parser.add_argument("--status", type=pathlib.Path,
-                        help="a real GET /__literouter/status body; validates the sample in "
+                        help="a real GET /__gale/status body; validates the sample in "
                              "protocols-api.md against it")
     parser.add_argument("--validate-report", type=pathlib.Path,
-                        help="`literouter config validate --json` for a config with a provider "
+                        help="`gale config validate --json` for a config with a provider "
                              "that has neither id nor base_url; upgrades the `required` prose "
                              "cells from recognised to verified")
     args = parser.parse_args()
@@ -456,7 +456,7 @@ def main() -> int:
         real = json.loads(args.status.read_text(encoding="utf-8"))
         for lang in ("zh", "en"):
             text = (args.docs / lang / "protocols-api.md").read_text(encoding="utf-8")
-            sample = json.loads(text.split("GET /__literouter/status", 1)[1]
+            sample = json.loads(text.split("GET /__gale/status", 1)[1]
                                     .split("```json", 1)[1].split("```", 1)[0])
             if set(sample) != set(real):
                 problems.append(

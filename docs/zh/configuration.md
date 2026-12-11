@@ -1,6 +1,6 @@
 # 配置文件与密钥管理
 
-本文档详细介绍 `literouter` 的配置文件结构、字段含义、密钥安全展开机制以及配置校验规则。
+本文档详细介绍 `gale` 的配置文件结构、字段含义、密钥安全展开机制以及配置校验规则。
 
 整数字段必须使用有符号 32 位范围内的 JSON 整数；小数和越界值会报错并指出字段路径，不再截断或回绕。价格必须为有限的非负数。
 
@@ -24,13 +24,15 @@
 
 ## 配置文件存储位置
 
-`literouter` 依据跨平台操作系统规范自动探测并创建默认配置目录：
+`gale` 依据跨平台操作系统规范自动探测并创建默认配置目录：
 
 | 操作系统 | 默认配置文件路径 | 说明 |
 |---|---|---|
-| **Linux** | `~/.config/literouter/config.json` | 遵循 XDG Base Directory 规范（`$XDG_CONFIG_HOME` 优先） |
-| **macOS** | `~/.config/literouter/config.json` | 与 Linux 一致（同样优先读取 `$XDG_CONFIG_HOME`） |
-| **Windows** | `%APPDATA%\literouter\config.json` | 如 `C:\Users\<User>\AppData\Roaming\literouter\config.json` |
+| **Linux** | `~/.config/gale/config.json` | 遵循 XDG Base Directory 规范（`$XDG_CONFIG_HOME` 优先） |
+| **macOS** | `~/.config/gale/config.json` | 与 Linux 一致（同样优先读取 `$XDG_CONFIG_HOME`） |
+| **Windows** | `%APPDATA%\gale\config.json` | 如 `C:\Users\<User>\AppData\Roaming\gale\config.json` |
+
+若 `gale` 路径下尚无配置文件、而改名前的 `~/.config/literouter/config.json`（或对应平台路径）存在，则沿用后者，原地升级不会丢失已配置的中转站。显式设置 `GALE_CONFIG` 或 `LITEROUTER_CONFIG` 时不做此回退。
 
 ### 显式指定配置路径
 
@@ -38,11 +40,11 @@
 
 1. **CLI 命令行选项**：
    ```bash
-   literouter serve --config /path/to/custom_config.json
+   gale serve --config /path/to/custom_config.json
    ```
 2. **环境变量**：
    ```bash
-   export LITEROUTER_CONFIG="/path/to/custom_config.json"
+   export GALE_CONFIG="/path/to/custom_config.json"
    ```
 
 ---
@@ -192,7 +194,7 @@
 | `compaction_model` | `string` | `""` | 负责写摘要的模型名，走**正常路由表**解析，因此摘要模型可以落在另一条中转站上。留空时使用确定性的摘录式压缩（免费、即时，但会丢失文件路径和工具输出）；填写后会额外发一次模型请求，失败或超时自动回退到摘录。该名字来自服务端配置，客户端不能在请求里选择摘要去向。 |
 | `compaction_keep_recent` | `int` | `8` | 原样保留的最近消息条数。裁剪只发生在报文前缀，因此最近一轮对话始终完整；system/developer 指令永不丢弃。 |
 | `compaction_timeout_sec` | `int` | `30` | 摘要模型调用的超时时间（秒）。超时或报错时请求仍会继续，只是改用摘录式摘要。该调用的 token 与花费会计入中转站统计。 |
-| `check_updates` | `bool` | `true` | 桌面应用启动时是否自动静默检查新版本（默认开启）。设为 `false` 后仅在手动点击「检查更新」或运行 `literouter update` 时联网查询。 |
+| `check_updates` | `bool` | `true` | 桌面应用启动时是否自动静默检查新版本（默认开启）。设为 `false` 后仅在手动点击「检查更新」或运行 `gale update` 时联网查询。 |
 | `china_mirror` | `bool` | `false` | **国内镜像总开关**。开启后，对受信任 GitHub 仓库的原始文件（插件市场索引、更新通道清单）优先通过 `cdn.jsdelivr.net/gh/...` 拉取，失败自动回退直连 GitHub；绝不自动经过第三方不可信代理。 |
 | `update_channel` | `string` | `"every"` | 应用更新通道：`every`（每次发布）、`stable`（稳定通道）或 `daily`（每日通道）。`stable` 与 `daily` 通过主仓库 `channels` 分支上的 `<channel>.json` 确定目标版本。 |
 | `update_source` | `string` | `"auto"` | 更新元数据来源策略：`auto`（允许国内镜像回退）或 `github`（仅访问 GitHub 端点）。 |
@@ -204,11 +206,11 @@
 
 填写后，同一监听端口上的模型接口、健康检查与管理接口全部使用 HTTPS。主机、端口、TLS 路径以及原路径上的证书文件更新均在重启监听后生效；保存或热重载不会中断正在传输的请求。状态接口始终返回当前实际监听的协议和地址。
 
-公有 CA 证书使用系统信任库。私有 CA 部署可在运行 CLI 的环境中设置 `LITEROUTER_CA_BUNDLE=/absolute/path/ca-bundle.pem`，`status`、`logs` 和管理命令会校验证书链及主机名；该 CA 包也用于上游请求，必要时包含系统根证书。浏览器和其他客户端需独立信任该 CA。绑定 `0.0.0.0` 或 `::` 时，远程客户端使用证书覆盖的实际服务域名；CLI 可使用仅将 `server.host` 改为该域名的本地管理配置。项目不会自动申请或续期证书。
+公有 CA 证书使用系统信任库。私有 CA 部署可在运行 CLI 的环境中设置 `GALE_CA_BUNDLE=/absolute/path/ca-bundle.pem`，`status`、`logs` 和管理命令会校验证书链及主机名；该 CA 包也用于上游请求，必要时包含系统根证书。浏览器和其他客户端需独立信任该 CA。绑定 `0.0.0.0` 或 `::` 时，远程客户端使用证书覆盖的实际服务域名；CLI 可使用仅将 `server.host` 改为该域名的本地管理配置。项目不会自动申请或续期证书。
 
 ### 成本估算与按模型定价
 
-literouter 支持为每个中转站设置全局默认单价，同时也支持**按模型单独配置差异化单价**（`model_prices`）。
+gale 支持为每个中转站设置全局默认单价，同时也支持**按模型单独配置差异化单价**（`model_prices`）。
 
 `price_in_per_million` / `price_out_per_million` 是该中转站的全局输入/输出每百万 token 单价（美元）。而在同一个中转站下，不同模型的调用成本往往天差地别（例如 `gpt-4o` 与 `gpt-4o-mini`，或 `claude-3-5-sonnet` 与 `claude-3-5-haiku`）。通过 `model_prices` 字典，可以为特定模型覆盖单独的价格：
 
@@ -241,7 +243,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 本地应答缓存
 
-`server.response_cache_ttl_sec` 打开后，**完全相同**的非流式请求在有效期内由内存直接作答，不再上行。命中时响应会带 `X-Literouter-Cache: hit`（存储时是 `miss`），日志里 `provider` 一列记为 `cache`，请求总数照常 +1，但**任何中转站统计都不动、不计 token**——这正是缓存的意义。
+`server.response_cache_ttl_sec` 打开后，**完全相同**的非流式请求在有效期内由内存直接作答，不再上行。命中时响应会带 `X-Gale-Cache: hit`（存储时是 `miss`），日志里 `provider` 一列记为 `cache`，请求总数照常 +1，但**任何中转站统计都不动、不计 token**——这正是缓存的意义。
 
 缓存键是「入站协议 + 逻辑模型 + 归一化后的请求体」的 SHA-256，字段长度前缀拼接，因此把字符挪过字段边界也是不同的键。
 
@@ -249,7 +251,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 中转站侧保护
 
-`providers[].max_concurrent` / `requests_per_minute` 管的是“literouter 自己往这个站发多少”：**中转站满了不是中转站坏了**，因此达到上限的候选会被跳过并尝试下一个（不计熔断失败、不会打开熔断器），日志里写 `skipping a full relay`；整条链都满时返回 `429` 并带真实的 `Retry-After`（滚动窗口最早一次启动离开窗口的秒数）。
+`providers[].max_concurrent` / `requests_per_minute` 管的是“gale 自己往这个站发多少”：**中转站满了不是中转站坏了**，因此达到上限的候选会被跳过并尝试下一个（不计熔断失败、不会打开熔断器），日志里写 `skipping a full relay`；整条链都满时返回 `429` 并带真实的 `Retry-After`（滚动窗口最早一次启动离开窗口的秒数）。
 
 每次启动都会记录进窗口，即使当时没有设限。只在设限时记录会让操作者打开限制的第一分钟“白送”——而那正是他最需要限制的时刻。窗口有固定上限，因此计数带来的内存是每站一个常数上界，与流量无关。
 
@@ -263,7 +265,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 遥测持久化
 
-`persist_telemetry` 为 `true`（默认）时，服务会把以下数据写入 **状态目录**（见[环境变量参考手册](environment.md)）下的 `telemetry-<port>.json`（`<port>` 为实例实际绑定的端口），并在下一次启动时读回，因此 `literouter status` 与桌面控制台不会在重启后归零：
+`persist_telemetry` 为 `true`（默认）时，服务会把以下数据写入 **状态目录**（见[环境变量参考手册](environment.md)）下的 `telemetry-<port>.json`（`<port>` 为实例实际绑定的端口），并在下一次启动时读回，因此 `gale status` 与桌面控制台不会在重启后归零：
 
 - 全局计数器：`total_requests` / `total_success` / `total_failure` / `bytes_out` / `tokens_*` / 平均延迟；
 - 逐中转站统计：请求数、成功/失败/中断数、重试吸收数、进出字节、token 数与延迟；
@@ -292,7 +294,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 | `aws_secret_key` | `string` | `""` | `bedrock`：SigV4 Secret Access Key（**必填**），同样支持 `${VAR}`。 |
 | `aws_session_token` | `string` | `""` | `bedrock`：临时凭据的 STS 会话令牌，会一并参与签名。 |
 | `strip_responses_state` | `bool` | `false` | 仅对 `protocol: openai_responses` 生效。转发前剥离 Responses 的服务端状态：`input` 中每个 item 的 `id`、item 上任何 `encrypted*` 字段（加密思维链）、顶层 `previous_response_id`，以及函数输出和历史多 agent 消息里的嵌套 `encrypted_content` 片段；消息正文、`call_id` 与工具参数原样透传，本轮最后一条 `agent_message` 保留。用于**在多个 Azure OpenAI 资源间轮转且无会话粘性**的中转站：Azure 按资源存储 item 并按资源加密思维链，会话落到另一个资源上会返回 400（`The requested item was created under a different Azure OpenAI resource`）。也用于 Codex 经第三方 Responses 上游执行多 agent/function 调用时，避免把其他后端签发的密文重放过去。代价是模型不再跨轮接续隐藏思维链，每轮重新推理。生效时请求日志会记录剥离字段数。移植自 [codex-strip-proxy](https://github.com/AnnaofArendelle/codex-strip-proxy)（作者 AnnaofArendelle）。 |
-| `max_concurrent` | `int` | `0` | **中转站侧**在途请求上限，`0` 不限制。它约束的是 literouter 自己往这个站发多少，而不是调用方能问多少。达到上限的站会像熔断一样被跳过并尝试下一个候选（**不**计熔断失败），整条链都满时返回 `429` 并带 `Retry-After`。 |
+| `max_concurrent` | `int` | `0` | **中转站侧**在途请求上限，`0` 不限制。它约束的是 gale 自己往这个站发多少，而不是调用方能问多少。达到上限的站会像熔断一样被跳过并尝试下一个候选（**不**计熔断失败），整条链都满时返回 `429` 并带 `Retry-After`。 |
 | `requests_per_minute` | `int` | `0` | **中转站侧**滚动 60 秒启动上限，`0` 不限制。每次启动都会计入窗口，即使当时未设限——否则操作者刚打开限制的那一分钟会白送。 |
 | `price_in_per_million` | `double` | `0` | 该中转站默认**输入** token 的单价（美元 / 百万 token）。`0` 表示未填写：未填写的中转站**不计入**花费估算，而不是按 0 元计。 |
 | `price_out_per_million` | `double` | `0` | 该中转站默认**输出** token 的单价（美元 / 百万 token）。 |
@@ -333,7 +335,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 支持的语法格式
 
-在配置文件的任意 `api_key` 字段中，literouter 支持以下 5 种声明格式：
+在配置文件的任意 `api_key` 字段中，gale 支持以下 5 种声明格式：
 
 ```text
 1. "${VAR_NAME}"          // 从环境变量读取，未设置时视为空字符串
@@ -345,7 +347,7 @@ literouter 支持为每个中转站设置全局默认单价，同时也支持**�
 
 ### 密钥引用保留与安全边界
 
-`literouter` 保留密钥引用并对管理配置脱敏，但不承诺所有配置、日志和自定义头绝无秘密：
+`gale` 保留密钥引用并对管理配置脱敏，但不承诺所有配置、日志和自定义头绝无秘密：
 
 1. **按需展开**：配置载入内存时保留原始占位符字符串。密钥**仅在实际发起网络请求瞬间**由内部模块调用 `resolveSecret()` 解析为明文并写入 HTTP 请求头。
 2. **引用不解引用保存**：桌面控制台保存、CLI 编辑与 `config export` 保留原始 `${VAR}` 引用，不写入展开后的值；用户主动输入的明文密钥仍会按原样保存。
@@ -391,7 +393,7 @@ mcpp run -p cli -- doctor
 
 ```bash
 # 方式 1：调用管理端点（配置访问密钥时增加 Authorization 头）
-curl -X POST http://127.0.0.1:8787/__literouter/reload
+curl -X POST http://127.0.0.1:8787/__gale/reload
 
 # 方式 2：在桌面控制台的服务控制中点击【重载配置】
 # 方式 3：显式开启 server.reload_on_change

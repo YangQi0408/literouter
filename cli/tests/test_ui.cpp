@@ -15,7 +15,7 @@
 
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -204,7 +204,7 @@ void testKeyValues() {
 void testBaseUrls() {
     LR_GROUP("baseUrlOf / clientBaseUrlOf");
 
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 8787;
 
@@ -257,19 +257,19 @@ void testJsonWithInvalidUtf8Path() {
     // user name on a DBCS Windows code page.
     const std::filesystem::path gbk{std::string{"/tmp/"} + "\xC4\xE3\xBA\xC3" +
                                     "/config.json"};
-    LR_CHECK(!literouter::isValidUtf8(gbk.string()));
+    LR_CHECK(!gale::isValidUtf8(gbk.string()));
 
     // Exactly what runPath()/runList()/runValidate() build.
     nlohmann::json root = nlohmann::json::object();
     root["exists"] = false;
-    root["path"] = literouter::pathToUtf8(gbk);
+    root["path"] = gale::pathToUtf8(gbk);
 
     const std::string text = dumpJson(root, 2);
     const nlohmann::json parsed = nlohmann::json::parse(text, nullptr, false);
     LR_CHECK_MSG(!parsed.is_discarded(), "the JSON did not parse");
     if (!parsed.is_discarded()) {
         const std::string path = parsed.at("path").get<std::string>();
-        LR_CHECK(literouter::isValidUtf8(path));
+        LR_CHECK(gale::isValidUtf8(path));
         // The tail is still readable, so the caller can still tell which file
         // this is even though the directory name could not be represented.
         LR_CHECK(path.find("config.json") != std::string::npos);
@@ -279,14 +279,14 @@ void testJsonWithInvalidUtf8Path() {
     // config file with a stray byte in it, which is what `providers list
     // --json` renders.
     nlohmann::json listing = nlohmann::json::object();
-    listing["path"] = literouter::pathToUtf8(gbk);
+    listing["path"] = gale::pathToUtf8(gbk);
     listing["providers"] = nlohmann::json::array();
     listing["providers"].push_back({{"id", std::string{"relay"} + "\xE9"}});
     const nlohmann::json listingParsed =
         nlohmann::json::parse(dumpJson(listing, 2), nullptr, false);
     LR_CHECK_MSG(!listingParsed.is_discarded(), "the provider listing did not parse");
     if (!listingParsed.is_discarded()) {
-        LR_CHECK(literouter::isValidUtf8(
+        LR_CHECK(gale::isValidUtf8(
             listingParsed.at("providers").at(0).at("id").get<std::string>()));
     }
 
@@ -301,18 +301,18 @@ void testTrAlias() {
     // CLI11 takes a `std::string` for every description, and core's tr()
     // returns a view — the alias exists for that conversion, so it is checked
     // in both languages rather than only that it compiles.
-    literouter::i18n::setLang(literouter::i18n::Lang::Zh);
+    gale::i18n::setLang(gale::i18n::Lang::Zh);
     LR_CHECK_EQ(lrcli::tr("config file"), "配置文件");
     LR_CHECK_EQ(lrcli::tr("no such string"), "no such string");
 
-    literouter::i18n::setLang(literouter::i18n::Lang::En);
+    gale::i18n::setLang(gale::i18n::Lang::En);
     LR_CHECK_EQ(lrcli::tr("config file"), "config file");
 }
 
 void testPrintIssues() {
     LR_GROUP("printIssues: the clean case says so in one line");
 
-    literouter::ValidationReport report;
+    gale::ValidationReport report;
     std::ostringstream out;
     lrcli::printIssues(report, out);
     LR_CHECK_EQ(lrcli::stripAnsi(out.str()), "no validation issues\n");

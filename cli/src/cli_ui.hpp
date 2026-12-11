@@ -3,7 +3,7 @@
 // and the error/warning printers.
 //
 // This header names no core type on purpose, so it can be the first include in
-// every translation unit — before `import literouter.core;` — and keep the
+// every translation unit — before `import gale.core;` — and keep the
 // verified include/import ordering intact.
 
 #include <atomic>
@@ -89,7 +89,7 @@ std::string colorEnabled(bool enabled, std::string_view text);
 std::string stripAnsi(std::string_view text);
 std::size_t visibleWidth(std::string_view text);
 
-// "literouter: error: …" on stderr.
+// "gale: error: …" on stderr.
 void printError(const std::string &message);
 void printWarn(const std::string &message);
 // A secondary "  hint: …" line, printed right after an error/warning.

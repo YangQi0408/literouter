@@ -17,7 +17,7 @@ module;
 #include <openssl/pem.h>
 #include <openssl/err.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
@@ -27,8 +27,9 @@ import nlohmann.json;
 #include "lr_http_tls.h"
 #include "lr_js_plugins.h"
 #include "lr_plugin_login.h"
+#include "lr_env.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -154,96 +155,96 @@ std::string metricsText(const Snapshot &snapshot) {
         out += std::format("{}{} {}\n", name, labels, value);
     };
 
-    header("literouter_build_info", "gauge", "Build information; the value is always 1.");
-    out += std::format("literouter_build_info{{version=\"{}\"}} 1\n", metricLabel(snapshot.version));
+    header("gale_build_info", "gauge", "Build information; the value is always 1.");
+    out += std::format("gale_build_info{{version=\"{}\"}} 1\n", metricLabel(snapshot.version));
 
-    header("literouter_running", "gauge", "1 while the listener is accepting requests.");
-    sample("literouter_running", "", snapshot.running ? 1 : 0);
-    header("literouter_uptime_seconds", "gauge", "Seconds since this listener started.");
-    sample("literouter_uptime_seconds", "", snapshot.uptime_sec);
-    header("literouter_active_requests", "gauge", "Requests currently in flight.");
-    sample("literouter_active_requests", "", static_cast<double>(snapshot.active_requests));
-    header("literouter_breakers_open", "gauge", "Relays whose breaker is open right now.");
-    sample("literouter_breakers_open", "", snapshot.breakers_open);
+    header("gale_running", "gauge", "1 while the listener is accepting requests.");
+    sample("gale_running", "", snapshot.running ? 1 : 0);
+    header("gale_uptime_seconds", "gauge", "Seconds since this listener started.");
+    sample("gale_uptime_seconds", "", snapshot.uptime_sec);
+    header("gale_active_requests", "gauge", "Requests currently in flight.");
+    sample("gale_active_requests", "", static_cast<double>(snapshot.active_requests));
+    header("gale_breakers_open", "gauge", "Relays whose breaker is open right now.");
+    sample("gale_breakers_open", "", snapshot.breakers_open);
 
-    header("literouter_requests_total", "counter", "Requests finished, by outcome.");
-    counter("literouter_requests_total", "", snapshot.total_requests);
-    counter("literouter_successes_total", "", snapshot.total_success);
-    counter("literouter_failures_total", "", snapshot.total_failure);
-    header("literouter_log_entries_total", "counter",
+    header("gale_requests_total", "counter", "Requests finished, by outcome.");
+    counter("gale_requests_total", "", snapshot.total_requests);
+    counter("gale_successes_total", "", snapshot.total_success);
+    counter("gale_failures_total", "", snapshot.total_failure);
+    header("gale_log_entries_total", "counter",
            "Request log entries written since this instance started.");
-    counter("literouter_log_entries_total", "", snapshot.log_seq);
-    header("literouter_bytes_out_total", "counter", "Response bytes relayed to clients.");
-    counter("literouter_bytes_out_total", "", snapshot.bytes_out);
-    header("literouter_tokens_total", "counter", "Tokens reported by relays.");
-    counter("literouter_tokens_prompt_total", "", snapshot.tokens_prompt);
-    counter("literouter_tokens_completion_total", "", snapshot.tokens_completion);
-    header("literouter_cost_usd_total", "counter",
+    counter("gale_log_entries_total", "", snapshot.log_seq);
+    header("gale_bytes_out_total", "counter", "Response bytes relayed to clients.");
+    counter("gale_bytes_out_total", "", snapshot.bytes_out);
+    header("gale_tokens_total", "counter", "Tokens reported by relays.");
+    counter("gale_tokens_prompt_total", "", snapshot.tokens_prompt);
+    counter("gale_tokens_completion_total", "", snapshot.tokens_completion);
+    header("gale_cost_usd_total", "counter",
            "Estimated spend, from the tokens relays reported and the prices configured for "
            "them. Relays without a price contribute nothing, so this is a floor.");
-    sample("literouter_cost_usd_total", "", snapshot.cost_usd);
-    header("literouter_latency_ms_avg", "gauge",
+    sample("gale_cost_usd_total", "", snapshot.cost_usd);
+    header("gale_latency_ms_avg", "gauge",
            "Exponentially weighted average request latency, in milliseconds.");
-    sample("literouter_latency_ms_avg", "", snapshot.latency_ms_avg);
+    sample("gale_latency_ms_avg", "", snapshot.latency_ms_avg);
 
-    header("literouter_relay_requests_total", "counter", "Attempts sent to a relay.");
-    header("literouter_relay_successes_total", "counter", "Attempts a relay answered usefully.");
-    header("literouter_relay_failures_total", "counter", "Attempts a relay failed.");
-    header("literouter_relay_aborted_total", "counter",
+    header("gale_relay_requests_total", "counter", "Attempts sent to a relay.");
+    header("gale_relay_successes_total", "counter", "Attempts a relay answered usefully.");
+    header("gale_relay_failures_total", "counter", "Attempts a relay failed.");
+    header("gale_relay_aborted_total", "counter",
            "Attempts the client abandoned, which count against nobody.");
-    header("literouter_relay_retries_in_total", "counter",
+    header("gale_relay_retries_in_total", "counter",
            "Attempts a relay absorbed after another one failed.");
-    header("literouter_relay_bytes_in_total", "counter", "Request bytes sent to a relay.");
-    header("literouter_relay_bytes_out_total", "counter", "Response bytes received from a relay.");
-    header("literouter_relay_tokens_prompt_total", "counter", "Prompt tokens a relay reported.");
-    header("literouter_relay_tokens_completion_total", "counter",
+    header("gale_relay_bytes_in_total", "counter", "Request bytes sent to a relay.");
+    header("gale_relay_bytes_out_total", "counter", "Response bytes received from a relay.");
+    header("gale_relay_tokens_prompt_total", "counter", "Prompt tokens a relay reported.");
+    header("gale_relay_tokens_completion_total", "counter",
            "Completion tokens a relay reported.");
-    header("literouter_relay_latency_ms_last", "gauge", "Latency of a relay's last attempt.");
-    header("literouter_relay_latency_ms_avg", "gauge", "A relay's average latency.");
-    header("literouter_relay_latency_ms_p95", "gauge",
+    header("gale_relay_latency_ms_last", "gauge", "Latency of a relay's last attempt.");
+    header("gale_relay_latency_ms_avg", "gauge", "A relay's average latency.");
+    header("gale_relay_latency_ms_p95", "gauge",
            "A relay's 95th percentile latency over its recent attempts.");
-    header("literouter_relay_last_used_unixtime", "gauge", "When a relay was last tried.");
-    header("literouter_relay_healthy", "gauge",
+    header("gale_relay_last_used_unixtime", "gauge", "When a relay was last tried.");
+    header("gale_relay_healthy", "gauge",
            "1 when a relay is usable, 0 while its breaker is open or it is disabled.");
-    header("literouter_relay_cooldown_seconds", "gauge",
+    header("gale_relay_cooldown_seconds", "gauge",
            "Seconds left in a relay's breaker window.");
-    header("literouter_relay_cost_usd_total", "counter",
+    header("gale_relay_cost_usd_total", "counter",
            "Estimated spend on this relay, from the tokens it reported and its configured "
            "prices.");
     for (const auto &stat : snapshot.providers) {
         const std::string labels = std::format("{{relay=\"{}\"}}", metricLabel(stat.provider));
-        counter("literouter_relay_requests_total", labels, stat.requests);
-        counter("literouter_relay_successes_total", labels, stat.successes);
-        counter("literouter_relay_failures_total", labels, stat.failures);
-        counter("literouter_relay_aborted_total", labels, stat.aborted);
-        counter("literouter_relay_retries_in_total", labels, stat.retries_in);
-        counter("literouter_relay_bytes_in_total", labels, stat.bytes_in);
-        counter("literouter_relay_bytes_out_total", labels, stat.bytes_out);
-        counter("literouter_relay_tokens_prompt_total", labels, stat.tokens_prompt);
-        counter("literouter_relay_tokens_completion_total", labels, stat.tokens_completion);
-        sample("literouter_relay_latency_ms_last", labels, stat.latency_ms_last);
-        sample("literouter_relay_latency_ms_avg", labels, stat.latency_ms_avg);
-        sample("literouter_relay_latency_ms_p95", labels, stat.latency_ms_p95);
-        sample("literouter_relay_last_used_unixtime", labels, stat.last_used_unix);
-        sample("literouter_relay_cost_usd_total", labels, stat.cost_usd);
+        counter("gale_relay_requests_total", labels, stat.requests);
+        counter("gale_relay_successes_total", labels, stat.successes);
+        counter("gale_relay_failures_total", labels, stat.failures);
+        counter("gale_relay_aborted_total", labels, stat.aborted);
+        counter("gale_relay_retries_in_total", labels, stat.retries_in);
+        counter("gale_relay_bytes_in_total", labels, stat.bytes_in);
+        counter("gale_relay_bytes_out_total", labels, stat.bytes_out);
+        counter("gale_relay_tokens_prompt_total", labels, stat.tokens_prompt);
+        counter("gale_relay_tokens_completion_total", labels, stat.tokens_completion);
+        sample("gale_relay_latency_ms_last", labels, stat.latency_ms_last);
+        sample("gale_relay_latency_ms_avg", labels, stat.latency_ms_avg);
+        sample("gale_relay_latency_ms_p95", labels, stat.latency_ms_p95);
+        sample("gale_relay_last_used_unixtime", labels, stat.last_used_unix);
+        sample("gale_relay_cost_usd_total", labels, stat.cost_usd);
     }
     for (const auto &health : snapshot.health) {
         const std::string labels = std::format("{{relay=\"{}\"}}", metricLabel(health.provider));
-        sample("literouter_relay_healthy", labels,
+        sample("gale_relay_healthy", labels,
                health.state == ProviderHealth::State::Healthy ? 1 : 0);
-        sample("literouter_relay_cooldown_seconds", labels, health.cooldown_remaining);
+        sample("gale_relay_cooldown_seconds", labels, health.cooldown_remaining);
     }
-    header("literouter_cache_enabled", "gauge",
+    header("gale_cache_enabled", "gauge",
            "1 while the local response cache is storing answers.");
-    sample("literouter_cache_enabled", "", snapshot.cache_enabled ? 1 : 0);
-    header("literouter_cache_hits_total", "counter",
+    sample("gale_cache_enabled", "", snapshot.cache_enabled ? 1 : 0);
+    header("gale_cache_hits_total", "counter",
            "Requests answered from the local response cache without asking a relay.");
-    counter("literouter_cache_hits_total", "", snapshot.cache_hits);
-    header("literouter_cache_misses_total", "counter",
+    counter("gale_cache_hits_total", "", snapshot.cache_hits);
+    header("gale_cache_misses_total", "counter",
            "Cache lookups that found nothing usable, including expired entries.");
-    counter("literouter_cache_misses_total", "", snapshot.cache_misses);
-    header("literouter_cache_entries", "gauge", "Answers currently held in the cache.");
-    sample("literouter_cache_entries", "", static_cast<double>(snapshot.cache_entries));
+    counter("gale_cache_misses_total", "", snapshot.cache_misses);
+    header("gale_cache_entries", "gauge", "Answers currently held in the cache.");
+    sample("gale_cache_entries", "", static_cast<double>(snapshot.cache_entries));
     return out;
 }
 
@@ -454,7 +455,7 @@ std::string requestCacheKey(const h::Request &req, const AppConfig &config,
     // Hash the actual forwarded values (after overrides), sorted independently
     // of breaker/latency ordering. Length prefixes prevent ambiguous joins.
     std::ranges::sort(contexts);
-    std::string material{"literouter-request-with-headers-v1"};
+    std::string material{"gale-request-with-headers-v1"};
     append(material, req.path);
     // The same-protocol path forwards the whole original body. Its cache key
     // must retain fields the cross-protocol adapter does not understand, such
@@ -748,7 +749,7 @@ std::int64_t currentProcessId() {
 // ── admin transport ─────────────────────────────────────────────────────────
 
 // True when `root` names this machine. `serve`'s pre-bind instance check and
-// `status` both talk to a loopback literouter, and tunnelling that through a
+// `status` both talk to a loopback gale, and tunnelling that through a
 // corporate proxy would break the two commands that have to work before
 // anything else does.
 bool isLoopbackRoot(std::string_view root) {
@@ -796,7 +797,7 @@ void applyAdminTransport(h::Client &client, std::string_view root) {
     }
 }
 
-// A literouter already answering on this address, if there is one.
+// A gale already answering on this address, if there is one.
 //
 // Identify the other end before binding so the error can name its pid and
 // explain how to stop it. Older listeners used httplib's SO_REUSEPORT default;
@@ -836,7 +837,7 @@ std::string existingInstance(const ServerConfig &server,
             holder = std::format(" (pid {})", doc.value("pid", 0));
         }
     }
-    return std::format("{}:{} already answers as a literouter listener{}; refusing to share the "
+    return std::format("{}:{} already answers as a gale listener{}; refusing to share the "
                        "port — stop that instance, or serve this one on another port",
                        host, port, holder);
 }
@@ -872,7 +873,7 @@ bool configTargetWritable(const std::string &path) {
     // A uniquely named temp file, then removed. The nonce is only there so a
     // stray probe can never be mistaken for, or clobber, a real file.
     const std::filesystem::path probe =
-        parent / std::format(".literouter-write-probe-{}",
+        parent / std::format(".gale-write-probe-{}",
                              std::chrono::steady_clock::now().time_since_epoch().count());
     std::ofstream output{probe, std::ios::binary | std::ios::trunc};
     if (!output) {
@@ -1189,7 +1190,7 @@ struct ProxyServer::Impl {
 
     void startPluginUpdates() {
         if (plugin_update_worker.joinable()) return;
-        if (std::getenv("LITEROUTER_NO_PLUGIN_AUTO_UPDATE") != nullptr) return;
+        if (envCompat("GALE_NO_PLUGIN_AUTO_UPDATE", "LITEROUTER_NO_PLUGIN_AUTO_UPDATE") != nullptr) return;
         plugin_update_stop.store(false, std::memory_order_relaxed);
         plugin_update_worker = std::thread([this] {
             std::unique_lock lock{plugin_update_mutex};
@@ -1841,7 +1842,7 @@ struct ProxyServer::Impl {
         const json root = json::parse(text, nullptr, false);
         if (!root.is_object() || !root.contains("version") ||
             !root.at("version").is_number_integer() || root.at("version") != 1) {
-            recordSystem(std::format("ignoring {}: not a readable literouter telemetry file",
+            recordSystem(std::format("ignoring {}: not a readable gale telemetry file",
                                      pathToUtf8(state_path)),
                          "warning");
             return;
@@ -2230,61 +2231,61 @@ struct ProxyServer::Impl {
         const std::string now_nano = nano(nowUnix());
 
         json metrics = json::array();
-        metrics.push_back(otlpMetric("literouter.requests", "1",
+        metrics.push_back(otlpMetric("gale.requests", "1",
                                      static_cast<double>(requests), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.successes", "1",
+        metrics.push_back(otlpMetric("gale.successes", "1",
                                      static_cast<double>(successes), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.failures", "1",
+        metrics.push_back(otlpMetric("gale.failures", "1",
                                      static_cast<double>(failures), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.bytes_out", "By",
+        metrics.push_back(otlpMetric("gale.bytes_out", "By",
                                      static_cast<double>(bytes), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.tokens", "1",
+        metrics.push_back(otlpMetric("gale.tokens", "1",
                                      static_cast<double>(prompt_tokens + completion_tokens),
                                      start_nano, now_nano, false, json::array()));
-        metrics.push_back(otlpMetric("literouter.cost_usd", "USD", cost, start_nano, now_nano,
+        metrics.push_back(otlpMetric("gale.cost_usd", "USD", cost, start_nano, now_nano,
                                      false, json::array()));
-        metrics.push_back(otlpMetric("literouter.active_requests", "1",
+        metrics.push_back(otlpMetric("gale.active_requests", "1",
                                      static_cast<double>(active), start_nano, now_nano, true,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.breakers_open", "1",
+        metrics.push_back(otlpMetric("gale.breakers_open", "1",
                                      static_cast<double>(router.openBreakerCount(nowUnix())),
                                      start_nano, now_nano, true, json::array()));
-        metrics.push_back(otlpMetric("literouter.cache_enabled", "1",
+        metrics.push_back(otlpMetric("gale.cache_enabled", "1",
                                      static_cast<double>(cache_enabled), start_nano, now_nano, true,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.cache_hits", "1",
+        metrics.push_back(otlpMetric("gale.cache_hits", "1",
                                      static_cast<double>(cache_hits), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.cache_misses", "1",
+        metrics.push_back(otlpMetric("gale.cache_misses", "1",
                                      static_cast<double>(cache_misses), start_nano, now_nano, false,
                                      json::array()));
-        metrics.push_back(otlpMetric("literouter.cache_entries", "1",
+        metrics.push_back(otlpMetric("gale.cache_entries", "1",
                                      static_cast<double>(cache_entries), start_nano, now_nano, true,
                                      json::array()));
         for (const auto &stat : providers) {
             const auto attributes = otlpAttribute("relay", stat.provider);
-            metrics.push_back(otlpMetric("literouter.relay.requests", "1",
+            metrics.push_back(otlpMetric("gale.relay.requests", "1",
                                          static_cast<double>(stat.requests), start_nano, now_nano,
                                          false, attributes));
-            metrics.push_back(otlpMetric("literouter.relay.failures", "1",
+            metrics.push_back(otlpMetric("gale.relay.failures", "1",
                                          static_cast<double>(stat.failures), start_nano, now_nano,
                                          false, attributes));
-            metrics.push_back(otlpMetric("literouter.relay.cost_usd", "USD", stat.cost_usd,
+            metrics.push_back(otlpMetric("gale.relay.cost_usd", "USD", stat.cost_usd,
                                          start_nano, now_nano, false, attributes));
-            metrics.push_back(otlpMetric("literouter.relay.latency_ms_p95", "ms",
+            metrics.push_back(otlpMetric("gale.relay.latency_ms_p95", "ms",
                                          stat.latency_ms_p95, start_nano, now_nano, true,
                                          attributes));
         }
 
         json payload = json::object();
         payload["resourceMetrics"] = json::array({json{
-            {"resource", json{{"attributes", otlpAttribute("service.name", "literouter")}}},
+            {"resource", json{{"attributes", otlpAttribute("service.name", "gale")}}},
             {"scopeMetrics", json::array({json{
-                {"scope", json{{"name", "literouter"}, {"version", std::string{kVersion}}}},
+                {"scope", json{{"name", "gale"}, {"version", std::string{kVersion}}}},
                 {"metrics", std::move(metrics)}}})}
         }});
         return dumpJson(payload);
@@ -3014,7 +3015,7 @@ struct ProxyServer::Impl {
         if (cacheable) {
             if (auto hit = response_cache.lookup(cache_key, nowUnix()); hit) {
                 res.status = hit->status;
-                res.set_header("X-Literouter-Cache", "hit");
+                res.set_header("X-Gale-Cache", "hit");
                 res.set_content(hit->body, hit->content_type);
                 // Counted as a request, and counted against nobody: no relay was
                 // asked, so no relay stat moves and no tokens are charged. That
@@ -3484,7 +3485,7 @@ struct ProxyServer::Impl {
                 // disabled cache that still answered "miss" would be claiming a
                 // decision it did not make, and an operator debugging a stale
                 // answer would look in the wrong place.
-                res.set_header("X-Literouter-Cache", "miss");
+                res.set_header("X-Gale-Cache", "miss");
             }
 
             finish(ctx, {.provider = provider->id,
@@ -4475,7 +4476,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
                 detail = ex.what();
             } catch (...) {
             }
-            sendError(res, 500, std::format("literouter internal error: {}", detail),
+            sendError(res, 500, std::format("gale internal error: {}", detail),
                       "internal_error", "internal_error");
         });
 
@@ -4597,7 +4598,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             item["name"] = "models/" + name;
             item["version"] = "001";
             item["displayName"] = name;
-            item["description"] = "Literouter model " + name;
+            item["description"] = "Gale model " + name;
             item["supportedGenerationMethods"] = json::array({"generateContent", "streamGenerateContent", "countTokens"});
             models.push_back(std::move(item));
         }
@@ -4612,7 +4613,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
             json item = json::object();
             item["id"] = name;
             item["object"] = "model";
-            item["owned_by"] = "literouter";
+            item["owned_by"] = "gale";
             if (const RouteConfig *route = cfg.route(name); route != nullptr) {
                 json hops = json::array();
                 for (const auto &target : route->targets) {
@@ -4630,7 +4631,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
                 if (!route->policy.empty()) {
                     meta["policy"] = route->policy;
                 }
-                item["literouter"] = std::move(meta);
+                item["gale"] = std::move(meta);
             }
             data.push_back(std::move(item));
         }
@@ -4652,7 +4653,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         }
         res.status = 200;
         res.set_content(
-            dumpJson(json{{"id", name}, {"object", "model"}, {"owned_by", "literouter"}}),
+            dumpJson(json{{"id", name}, {"object", "model"}, {"owned_by", "gale"}}),
             "application/json");
     };
     server.Get(R"(/v1/models/(.+))", modelDetailHandler);
@@ -5264,7 +5265,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
     } else {
         if (!server.bind_to_port(host, config.server.port)) {
             return std::unexpected(std::format(
-                "cannot bind {}:{} — {} (is another literouter already listening?)", host,
+                "cannot bind {}:{} — {} (is another gale already listening?)", host,
                 config.server.port, std::strerror(errno)));
         }
         bound = config.server.port;
@@ -5548,7 +5549,7 @@ void ProxyServer::accumulateUsage(std::string_view body, ProviderStat &stat) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Admin client — what `literouter status` and `literouter log` use.
+// Admin client — what `gale status` and `gale log` use.
 // ─────────────────────────────────────────────────────────────────────────────
 
 AdminStatus fetchStatus(std::string_view base_url, std::string_view api_key) {
@@ -5676,7 +5677,7 @@ AdminStatus fetchStatus(std::string_view base_url, std::string_view api_key) {
 
 namespace {
 
-// A client aimed at one running literouter, with the auth header applied once.
+// A client aimed at one running gale, with the auth header applied once.
 // `prefix` receives the base URL's own path component, so `--config` pointing at
 // a reverse-proxied instance still works.
 std::optional<h::Client> makeAdminClient(std::string_view base_url, std::string_view api_key,
@@ -5732,7 +5733,7 @@ std::expected<std::string, std::string> runningServerBaseUrl(
         const auto &entry = *entries;
         std::error_code entryError;
         const auto name = pathToUtf8(entry.path().filename());
-        if (!startsWith(name, "literouter-") || !endsWith(name, ".pid") ||
+        if (!startsWith(name, "gale-") || !endsWith(name, ".pid") ||
             !entry.is_regular_file(entryError) || entryError ||
             entry.file_size(entryError) > 16384 || entryError) continue;
         try {
@@ -5857,4 +5858,4 @@ AdminReply adminGet(std::string_view base_url, std::string_view path, std::strin
     return out;
 }
 
-} // namespace literouter
+} // namespace gale

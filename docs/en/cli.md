@@ -1,6 +1,6 @@
 # Command-Line Interface (CLI) Manual
 
-The `literouter` command-line executable provides complete service lifecycle management, real-time health monitoring, log streaming, relay/route administration, and diagnostic checks.
+The `gale` command-line executable provides complete service lifecycle management, real-time health monitoring, log streaming, relay/route administration, and diagnostic checks.
 
 ---
 
@@ -24,12 +24,12 @@ The `literouter` command-line executable provides complete service lifecycle man
 Global options may be placed either before or after subcommands:
 
 ```bash
-literouter [OPTIONS] <SUBCOMMAND>
+gale [OPTIONS] <SUBCOMMAND>
 ```
 
 | Option | Short | Description |
 |---|:---:|---|
-| `--config <path>` | | Path to configuration file (defaults to `$LITEROUTER_CONFIG` or OS default) |
+| `--config <path>` | | Path to configuration file (defaults to `$GALE_CONFIG` or OS default) |
 | `--lang <auto\|zh\|en>` | `-l` | Language for terminal output (defaults to system locale) |
 | `--json` | | Emit machine-readable JSON (ideal for scripts and CI/CD pipelines) |
 | `--no-color` | | Suppress ANSI color escape sequences |
@@ -61,7 +61,7 @@ literouter [OPTIONS] <SUBCOMMAND>
 Starts the HTTP proxy service:
 
 ```bash
-literouter serve [OPTIONS]
+gale serve [OPTIONS]
 ```
 
 ### Options
@@ -78,13 +78,13 @@ literouter serve [OPTIONS]
 **Examples**:
 ```bash
 # Start on default port 8787
-literouter serve
+gale serve
 
 # Start on custom port and host
-literouter serve --port 8080 --host 0.0.0.0
+gale serve --port 8080 --host 0.0.0.0
 
 # One-off run that leaves no telemetry behind
-literouter serve --no-persist
+gale serve --no-persist
 ```
 
 ---
@@ -94,11 +94,11 @@ literouter serve --no-persist
 Queries the running instance's administrative endpoint and renders a health dashboard:
 
 ```bash
-literouter status [OPTIONS]
+gale status [OPTIONS]
 ```
 
 ### Options
-- `--json`: Output the complete snapshot plus `reachable` / `url` management fields. Use the desktop console (`literouter-desktop`) for a live dashboard; CLI has no `--live` / `--interval` flags.
+- `--json`: Output the complete snapshot plus `reachable` / `url` management fields. Use the desktop console (`gale-desktop`) for a live dashboard; CLI has no `--live` / `--interval` flags.
 
 **Information displayed**:
 - Uptime, Active Requests, Success Rate, Average Latency;
@@ -112,7 +112,7 @@ literouter status [OPTIONS]
 Fetches recent request records from the in-memory ring buffer:
 
 ```bash
-literouter logs [OPTIONS]
+gale logs [OPTIONS]
 ```
 
 ### Options
@@ -124,7 +124,7 @@ literouter logs [OPTIONS]
 **Example**:
 ```bash
 # Follow warning and error logs in real-time
-literouter logs --follow --level warn
+gale logs --follow --level warn
 ```
 
 ---
@@ -134,7 +134,7 @@ literouter logs --follow --level warn
 Runs comprehensive diagnostics on your setup and prints an actionable report:
 
 ```bash
-literouter doctor
+gale doctor
 ```
 
 **Checks performed**:
@@ -148,10 +148,10 @@ literouter doctor
 
 ## Model Discovery (`models`)
 
-Lists all logical models aggregated by `literouter`:
+Lists all logical models aggregated by `gale`:
 
 ```bash
-literouter models [OPTIONS]
+gale models [OPTIONS]
 ```
 
 ### Options
@@ -162,8 +162,8 @@ literouter models [OPTIONS]
 Inspect the running instance's candidate order and reasons for a model without sending an upstream request:
 
 ```bash
-literouter explain <model>
-literouter --json explain <model>
+gale explain <model>
+gale --json explain <model>
 ```
 
 The result includes candidate relays, upstream model names, weights, breaker state and the active routing policy. The preview does not advance weighted round-robin state; without a conversation identifier, session affinity is not applied.
@@ -176,17 +176,17 @@ Manage upstream providers defined in the configuration file:
 
 ### 1. List Providers
 ```bash
-literouter providers list
+gale providers list
 ```
 
 ### 2. Test Provider Connectivity
 ```bash
-literouter providers test <provider-id>
+gale providers test <provider-id>
 ```
 
 ### 3. Add a New Provider
 ```bash
-literouter providers add <id> \
+gale providers add <id> \
   --base-url https://api.deepseek.com/v1 \
   --name "DeepSeek Official" \
   --key-env DEEPSEEK_API_KEY \
@@ -203,7 +203,7 @@ literouter providers add <id> \
 - `--region <r>`: Bedrock's AWS region (**required**), or Vertex's location;
 - `--project <p>` / `--credentials-file <path>`: Vertex's project id and service-account JSON path (**both required**);
 - `--aws-access-key <k>` / `--aws-secret-key <k>` / `--aws-session-token <t>`: Bedrock's SigV4 credentials (the first two are **required**). `${VAR}` references work and are resolved only at signing time;
-- `--max-concurrent <n>` / `--rpm <n>`: **relay-side** protection, bounding what literouter itself sends to this relay (0 is unlimited). A full relay is skipped for this request and the next candidate tried, rather than being judged as failing;
+- `--max-concurrent <n>` / `--rpm <n>`: **relay-side** protection, bounding what gale itself sends to this relay (0 is unlimited). A full relay is skipped for this request and the next candidate tried, rather than being judged as failing;
 - `--price-in <n>` / `--price-out <n>`: Default input and output price in USD per million tokens (0 = unpriced / excluded);
 - `--model-price <model=in:out|model=price>`: Per-model price override (repeatable), e.g. `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`. Unspecified models fall back to default prices;
 - `--group <name>`: Logical group tag(s) for group-based routing and failover (repeatable).
@@ -212,20 +212,20 @@ literouter providers add <id> \
 
 ### 4. Manage Provider Groups
 ```bash
-literouter providers groups <provider-id> --add primary --add fast
-literouter providers groups <provider-id> --remove fast
-literouter providers groups <provider-id> --clear
+gale providers groups <provider-id> --add primary --add fast
+gale providers groups <provider-id> --remove fast
+gale providers groups <provider-id> --clear
 ```
 
 ### 5. Enable / Disable a Provider
 ```bash
-literouter providers enable <provider-id>
-literouter providers disable <provider-id>
+gale providers enable <provider-id>
+gale providers disable <provider-id>
 ```
 
 ### 6. Remove a Provider
 ```bash
-literouter providers remove <provider-id>
+gale providers remove <provider-id>
 ```
 
 ---
@@ -236,18 +236,18 @@ Manage explicit model-to-provider mappings:
 
 ### 1. List Routes
 ```bash
-literouter routes list
+gale routes list
 ```
 
 ### 2. Add or Update a Route
 ```bash
 # Route gpt-4o to openai-official, falling back to backup-relay
-literouter routes add gpt-4o \
+gale routes add gpt-4o \
   --target openai-official:gpt-4o-2024-08-06 \
   --target backup-relay
 
 # Wildcard model pattern, group target (@group), route forwarding (route:<name>), and policy overrides
-literouter routes add "claude-*" \
+gale routes add "claude-*" \
   --policy round_robin \
   --target "@anthropic-pool:claude-*|fastest" \
   --target "azure-ai:claude-*-azure" \
@@ -256,13 +256,13 @@ literouter routes add "claude-*" \
 
 ### 3. Enable / Disable a Route
 ```bash
-literouter routes enable gpt-4o
-literouter routes disable gpt-4o
+gale routes enable gpt-4o
+gale routes disable gpt-4o
 ```
 
 ### 4. Remove a Route
 ```bash
-literouter routes remove gpt-4o
+gale routes remove gpt-4o
 ```
 
 ---
@@ -273,33 +273,33 @@ Inspect and validate the configuration file:
 
 ```bash
 # Print resolved path to configuration file
-literouter config path
+gale config path
 
 # Print raw configuration file contents
-literouter config show
+gale config show
 
 # Generate seed template configuration
-literouter config init
+gale config init
 # Overwrite existing file:
-literouter config init --force
+gale config init --force
 
 # Validate configuration and print all errors/warnings
-literouter config validate
+gale config validate
 
 # Rewrite an older config onto this build's schema. Loading already migrates in
 # memory; this is what writes the migrated form back to disk.
-literouter config migrate
+gale config migrate
 
 # Export the whole config (secrets stay as the references they are, never
 # expanded). Omit the file, or use `-`, to write to standard output.
-literouter config export backup.json
-literouter config export - > backup.json
+gale config export backup.json
+gale config export - > backup.json
 
 # Load a whole config, or merge only the relays and routes it names
-literouter config load backup.json
-literouter config load new-relays.json --merge
+gale config load backup.json
+gale config load new-relays.json --merge
 # Validate and report without writing anything
-literouter config load backup.json --dry-run
+gale config load backup.json --dry-run
 ```
 
 **On schema migration**: the `schema` field records the config structure version.
@@ -308,7 +308,7 @@ migrated form back to disk, reporting every change it made: schema 1 -> 2 folds
 `openai_compatible` / `openai_chat` into `openai`, and schema 2 -> 3 drops the
 distribution-era fields (`clients`, `server.language`, `server.ui_scale`,
 `providers[].groups`) with a note naming each one. In the other direction, a
-config from a **newer** literouter is refused rather than loaded minus the fields
+config from a **newer** gale is refused rather than loaded minus the fields
 this build has never heard of — losing them on the next save is the real silent
 damage.
 
@@ -320,8 +320,8 @@ Asks every relay that can serve a model the *same* question, which is how "which
 one is faster, and which one is dearer" gets an answer:
 
 ```bash
-literouter bench --model gpt-4o
-literouter bench --model gpt-4o --runs 3 --json
+gale bench --model gpt-4o
+gale bench --model gpt-4o --runs 3 --json
 ```
 
 | Option | Meaning |
@@ -346,10 +346,10 @@ name.
 
 ```bash
 # See who the policy would pick, and what happens
-literouter replay --file request.json
+gale replay --file request.json
 
 # A specific relay, printing the answer
-literouter replay --file request.json --provider openai-official --show
+gale replay --file request.json --provider openai-official --show
 ```
 
 Reading the body from a file is deliberate: a logged body has been truncated and

@@ -1,6 +1,6 @@
 #pragma once
 // Must be included after lr_tls.h and the module's standard-library import.
-namespace literouter::detail {
+namespace gale::detail {
 inline void applyCaBundle(httplib::Client &client, const std::filesystem::path &path) {
     const auto pem = tlsFile(path);
     auto *store = static_cast<X509_STORE *>(httplib::tls::create_ca_store(pem.data(), pem.size()));

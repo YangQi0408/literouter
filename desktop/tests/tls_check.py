@@ -12,7 +12,7 @@ talks HTTPS. Two things have to be true and neither is visible in a screenshot:
 The certificate here is generated for this run and signed by nobody, so the
 only correct outcome is a refusal. Nothing leaves 127.0.0.1.
 
-    python3 tests/tls_check.py /path/to/literouter-desktop --shots /tmp/lr-tls-shots
+    python3 tests/tls_check.py /path/to/gale-desktop --shots /tmp/lr-tls-shots
 """
 
 import argparse

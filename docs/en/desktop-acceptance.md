@@ -18,7 +18,7 @@ see the end of this document.
 | Item | Value |
 |---|---|
 | Toolchain | mcpp 2026.11.27.1, clang llvm@22.1.8, libc++, C++23 |
-| Clean source copy | `~/.cache/literouter-clean`, HuxerUI pinned at rev `f52ce2e0…`, no `/tmp` dependency |
+| Clean source copy | `~/.cache/gale-clean`, HuxerUI pinned at rev `f52ce2e0…`, no `/tmp` dependency |
 | UI driver | private `Xwayland` + `ctypes` calls into `libX11`/`libXtst` (no `xdotool` on this machine) |
 | Tray test | private `dbus-daemon` + fake `StatusNotifierWatcher`, the operator's desktop is untouched |
 | File picker | private `org.freedesktop.portal.FileChooser` (`fake_file_portal.py`) |
@@ -49,7 +49,7 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 | **Add** a relay | full form, enabled by default | `ui_crud.py` step 1: one PUT, `providers` becomes `primary/extra` |
 | **Edit** every field | protocol, path, timeouts, concurrency, rate limit, price, groups, headers | `ui_crud.py` step 2: `base_url` → `/v2`, `priority` → 7, id unchanged |
 | **Remove** a relay | confirm step plus an impact count | `ui_crud.py` step 5: `providers == ["primary"]` |
-| Probe a relay | same; the row's Probe click shows reachability, HTTP status, latency and model count | `ui_crud.py` step 2: window click at `(810,262)`, `POST /__literouter/probe` body `{"provider":"extra"}`, no write request after the probe, screenshot `04b-probe-result.png` |
+| Probe a relay | same; the row's Probe click shows reachability, HTTP status, latency and model count | `ui_crud.py` step 2: window click at `(810,262)`, `POST /__gale/probe` body `{"provider":"extra"}`, no write request after the probe, screenshot `04b-probe-result.png` |
 | Redacted secrets, `${VAR}` kept verbatim | empty `api_key` means "keep the stored one"; `api_key_clear` is never sent | `ui_e2e.py` rename asserts `api_key == ""`; `test_console.cpp`, "renaming a provider preserves the stored secret" |
 
 ### 1.3 Routes
@@ -81,7 +81,7 @@ Every write is asserted on the wire (the PUT/POST body), not on pixels.
 | Remove | same | `ui_e2e.py` |
 | Log in (OAuth) and **cancel** | the native dialog takes a callback URL and completes sign-in; cancel carries the session id | `ui_e2e.py`: `13-login-dialog.png`, `13b-login-callback.png`, `13c-login-complete.png`; asserts `login/start` → `login/cancel` → a second `login/start` → `login/complete`, with `id == "s1"` and the callback URL in the body |
 | Plugin options (JSON) | same, malformed JSON stays local and is not sent | `ui_crud.py` step 8: POST body `{"id":"claude-code","options":{"model":"opus"}}` |
-| **Local install** | directory picker through the portal; the desktop app reads `.js`/`.mjs`/`.json` files and uploads them | `ui_config.py`: the private portal returns `plugin-src`; asserts `POST /__literouter/plugins/install` body carries `literouter.json` and `index.mjs` verbatim under `files` and has no `folder` path; screenshots `07-install-chosen.png`, `08-installed.png` |
+| **Local install** | directory picker through the portal; the desktop app reads `.js`/`.mjs`/`.json` files and uploads them | `ui_config.py`: the private portal returns `plugin-src`; asserts `POST /__gale/plugins/install` body carries `gale.json` and `index.mjs` verbatim under `files` and has no `folder` path; screenshots `07-install-chosen.png`, `08-installed.png` |
 | **Plugin presets** | Providers → Add from plugin seeds the existing editor; the relay is still saved explicitly | `ui_plugins.py` clicks Demo relay, then saves; the PUT asserts `demo` with its `base_url`, `protocol` and `models`; screenshots `02-preset-dialog.png`, `03-preset-saved.png` |
 | **Plugin actions and panels** | action buttons on plugin rows and `providers`/`routes`/`settings` panel shortcuts | `ui_plugins.py` clicks Check health and asserts `POST /plugins/action` body `{"id":"model-map","action":"health"}`; clicking the Routes panel re-reads `/plugins` and opens the same options dialog; screenshots `05-plugin-action-result.png`, `07-panel-options.png` |
 | **model-map preview** | local preview of exact, regex, capture and chained mappings inside the options dialog | `ui_plugins.py` types `gpt-4o` in the draft opened from the panel, clicks Preview, and asserts that preview wrote nothing; screenshot `08-model-map-preview.png`; rules are also unit-tested in `test_console.cpp` |
@@ -136,7 +136,7 @@ entry names the entry point that reproduces this launch").
 
 ## 4. Test results
 
-Run on the clean copy `~/.cache/literouter-clean`:
+Run on the clean copy `~/.cache/gale-clean`:
 
 | Command | Result |
 |---|---|

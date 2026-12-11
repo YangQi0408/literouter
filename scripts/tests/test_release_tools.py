@@ -58,18 +58,18 @@ class ReleaseTools(unittest.TestCase):
         # menu. Downloading just the CLI binary is the bug this asserts against.
         script = (ROOT / 'scripts/install.sh').read_text()
         self.assertIn('--cli-only', script)
-        self.assertIn('literouter.desktop.in', script)
-        self.assertIn('"$MENU_DIR/literouter.desktop"', script)
-        self.assertIn('APP_DIR="${PREFIX}/lib/literouter"', script)
+        self.assertIn('gale.desktop.in', script)
+        self.assertIn('"$MENU_DIR/gale.desktop"', script)
+        self.assertIn('APP_DIR="${PREFIX}/lib/gale"', script)
         # The desktop path must fetch the archive, not the bare binary.
-        self.assertIn('literouter-${PLATFORM}.tar.gz', script)
+        self.assertIn('gale-${PLATFORM}.tar.gz', script)
         # --service is a server install and must not drag the GUI along.
         self.assertIn('--service) INSTALL_SERVICE=1; INSTALL_DESKTOP=0', script)
 
     def test_staged_linux_package_carries_a_menu_entry_template(self):
         helper = module('stage_linux_release')
         source = (ROOT / 'scripts/stage_linux_release.py').read_text()
-        self.assertIn('literouter.desktop.in', source)
+        self.assertIn('gale.desktop.in', source)
         # Paths cannot be baked into the archive: it is extracted anywhere.
         self.assertIn('@EXEC@', source)
         self.assertIn('@ICON@', source)
@@ -122,20 +122,20 @@ class ReleaseTools(unittest.TestCase):
     def test_program_selection_does_not_pick_the_gui_or_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for relative in ['platform/hash/bin/cli/literouter',
-                             'platform/hash/bin/desktop/literouter-desktop',
-                             'platform/hash/bin/test_literouter']:
+            for relative in ['platform/hash/bin/cli/gale',
+                             'platform/hash/bin/desktop/gale-desktop',
+                             'platform/hash/bin/test_gale']:
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture')
-            selected = module('find_program').find_program(root, 'cli', 'literouter')
-            self.assertEqual(selected, root / 'platform/hash/bin/cli/literouter')
+            selected = module('find_program').find_program(root, 'cli', 'gale')
+            self.assertEqual(selected, root / 'platform/hash/bin/cli/gale')
 
     def test_icon_is_deterministic(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'icon.ico'
-            module('make_tray_icon').make_icon(ROOT / 'desktop/assets/literouter.png', output)
-            self.assertEqual(output.read_bytes(), (ROOT / 'desktop/assets/literouter.ico').read_bytes())
+            module('make_tray_icon').make_icon(ROOT / 'desktop/assets/gale.png', output)
+            self.assertEqual(output.read_bytes(), (ROOT / 'desktop/assets/gale.ico').read_bytes())
             self.assertEqual(struct.unpack_from('<HHH', output.read_bytes()), (0, 1, 1))
 
     def test_macos_bundle_has_numeric_version_resources_and_notices(self):
@@ -150,13 +150,13 @@ class ReleaseTools(unittest.TestCase):
                 '--version', 'v0.5.0', '--output', (root / 'output').as_posix(), '--no-sign'], capture_output=True,
                 env=os.environ | {'MACOSX_DEPLOYMENT_TARGET': '14.0'})
             self.assertEqual(reply.returncode, 0, reply.stderr.decode('utf-8', errors='replace'))
-            app = root / 'output/literouter.app/Contents'
+            app = root / 'output/gale.app/Contents'
             info = plistlib.loads((app / 'Info.plist').read_bytes())
             self.assertEqual(info['CFBundleShortVersionString'], '0.5.0')
             self.assertEqual(info['CFBundleVersion'], '0.5.0')
             self.assertEqual(info['LSMinimumSystemVersion'], '14.0')
             self.assertTrue(info['LSUIElement'])
-            self.assertTrue((app / 'MacOS/assets/literouter.png').is_file())
+            self.assertTrue((app / 'MacOS/assets/gale.png').is_file())
             for name in ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md']:
                 self.assertTrue((app / 'Resources' / name).is_file())
 
@@ -165,9 +165,9 @@ class ReleaseTools(unittest.TestCase):
         self.assertIn('HKEY_CURRENT_USER', source)
         self.assertIn('EnvironmentRoot', source)
         self.assertNotIn("'/F /IM", source)
-        self.assertNotIn('http://127.0.0.1:8787/__literouter/shutdown', source)
+        self.assertNotIn('http://127.0.0.1:8787/__gale/shutdown', source)
         self.assertIn('assets\\*', source)
-        self.assertIn("FileExists(ExpandConstant('{app}\\.literouter-path-added'))", source)
+        self.assertIn("FileExists(ExpandConstant('{app}\\.gale-path-added'))", source)
         self.assertNotIn('Type: filesandordirs; Name: "{app}"', source)
 
     def test_release_requires_tests_and_passes_app_to_installer(self):
@@ -177,7 +177,7 @@ class ReleaseTools(unittest.TestCase):
         self.assertIn('--app "$app"', source)
         self.assertIn('stage_linux_release.py', source)
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        self.assertNotIn("-name 'literouter*'", ci)
+        self.assertNotIn("-name 'gale*'", ci)
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@
 // file is the only one in the CLI that includes it, so nothing else has to
 // defend itself against them. It also must not be included next to a module
 // import, which is the other reason this is a `.cpp` of its own rather than a
-// block inside cli_ui.cpp: that file imports literouter.core.
+// block inside cli_ui.cpp: that file imports gale.core.
 //
 // On every other platform the two entry points are no-ops, so the callers need
 // no #if of their own.

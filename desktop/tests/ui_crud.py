@@ -10,7 +10,7 @@ Every assertion is made on the wire, not on the pixels: the mock records the
 body of each PUT, so "the new relay reached the gateway with the fields that
 were typed" is checked against the document the gateway would have persisted.
 
-    python3 tests/ui_crud.py /path/to/literouter-desktop --shots /tmp/lr-crud
+    python3 tests/ui_crud.py /path/to/gale-desktop --shots /tmp/lr-crud
 """
 
 import argparse
@@ -28,7 +28,7 @@ from ui_e2e import (X11, frame_value, navigate, settle, screenshot,  # noqa: E40
                     start_display, wait_frame_change, window_env)
 
 CONFIG = {
-    "path": "/tmp/literouter-crud/config.json",
+    "path": "/tmp/gale-crud/config.json",
     "exists": True,
     "config": {
         "server": {"host": "127.0.0.1", "port": 8787, "api_key": "", "api_key_source": "literal",
@@ -55,7 +55,7 @@ PLUGINS = {"supported": True, "plugins": [
     {"id": "claude-code", "enabled": True, "login": "oauth2_pkce",
      "login_status": "connected", "options": {"model": "sonnet"}}]}
 MARKET = {"entries": [
-    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "literouter",
+    {"id": "claude-code", "kind": "provider", "version": "0.5.1", "source": "gale",
      "url": "https://example.invalid/claude-code"}]}
 
 
@@ -78,10 +78,10 @@ class Mock:
                 "auth": handler.headers.get("Authorization", ""),
                 "body": body.decode("utf-8", "replace"),
             })
-        if handler.path.startswith("/__literouter/") and \
+        if handler.path.startswith("/__gale/") and \
                 handler.headers.get("Authorization", "") != f"Bearer {self.key}":
             return self.reply(handler, 401, {"error": "unauthorized"})
-        if handler.command == "PUT" and handler.path == "/__literouter/config":
+        if handler.command == "PUT" and handler.path == "/__gale/config":
             saved = json.loads(body)
             with self.lock:
                 # The gateway persists the document, so the next read has to
@@ -89,7 +89,7 @@ class Mock:
                 # fail for a reason that has nothing to do with the window.
                 CONFIG["config"] = saved["config"]
             return self.reply(handler, 200, {"ok": True, "saved": True})
-        if handler.command == "POST" and handler.path == "/__literouter/probe":
+        if handler.command == "POST" and handler.path == "/__gale/probe":
             probe = json.loads(body)
             self.probes.append(probe)
             # A probe the window shows has to be distinguishable from a
@@ -98,23 +98,23 @@ class Mock:
             return self.reply(handler, 200, {"reachable": True, "status": 200,
                                              "latency_ms": 42.0,
                                              "models": ["gpt-4o", "gpt-4o-mini"]})
-        if handler.path == "/__literouter/cache/clear":
+        if handler.path == "/__gale/cache/clear":
             return self.reply(handler, 200, {"ok": True, "cleared": 7})
-        if handler.path == "/__literouter/plugins/reload":
+        if handler.path == "/__gale/plugins/reload":
             return self.reply(handler, 200, PLUGINS)
-        if handler.command == "POST" and handler.path == "/__literouter/plugins/install":
+        if handler.command == "POST" and handler.path == "/__gale/plugins/install":
             # A local install uploads file contents; the mock does not need a
             # real plugin directory, only a successful answer to assert the wire.
             return self.reply(handler, 200, PLUGINS)
-        if handler.command == "POST" and handler.path == "/__literouter/plugins":
+        if handler.command == "POST" and handler.path == "/__gale/plugins":
             return self.reply(handler, 200, PLUGINS)
-        if handler.path.startswith("/__literouter/logs"):
+        if handler.path.startswith("/__gale/logs"):
             # The page polls by cursor (`?since=<last seq>`), so the mock answers
             # any cursor with the same window rather than only `since=0`.
             return self.reply(handler, 200, LOGS)
-        page = {"/__literouter/status": STATUS, "/__literouter/config": CONFIG,
-                "/__literouter/plugins": PLUGINS,
-                "/__literouter/plugins/market": MARKET}
+        page = {"/__gale/status": STATUS, "/__gale/config": CONFIG,
+                "/__gale/plugins": PLUGINS,
+                "/__gale/plugins/market": MARKET}
         if handler.path in page:
             return self.reply(handler, 200, page[handler.path])
         return self.reply(handler, 404, {"error": "not found"})
@@ -205,14 +205,14 @@ def main():
         of the row it was aimed at, and the failure looks like a broken button.
         """
         request = mock.wait_for(lambda r: r["method"] == "PUT", what=what, after=mark)
-        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__literouter/config",
+        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__gale/config",
                       what=what + " refresh", after=mark)
         settle(display)
         time.sleep(0.5)
         return request, mock.config_document(request)
 
     try:
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status", what="status")
+        mock.wait_for(lambda r: r["path"] == "/__gale/status", what="status")
         time.sleep(1.5)
         x11 = X11(display)
         x11.click(568, 219)                 # the key field
@@ -225,7 +225,7 @@ def main():
         settle(display)
 
         # ── 1. add a relay, with the fields a fresh install needs ───────────
-        navigate(x11, display, mock, 249, "/__literouter/config")
+        navigate(x11, display, mock, 249, "/__gale/config")
         settle(display)
         open_dialog(862, 112, "add relay")  # Add relay
         x11.click(400, 224)                 # id
@@ -293,7 +293,7 @@ def main():
         #        nothing; the answer stays on the row ─────────────────────────
         mark = len(mock.requests)
         x11.click(612, 456)                 # Probe on the second card
-        probed = mock.wait_for(lambda r: r["path"] == "/__literouter/probe",
+        probed = mock.wait_for(lambda r: r["path"] == "/__gale/probe",
                                what="relay probe", after=mark)
         assert probed["method"] == "POST", probed["method"]
         assert json.loads(probed["body"]) == {"provider": "extra"}, probed["body"]
@@ -303,7 +303,7 @@ def main():
         # if the reply was parsed and composed.
         deadline = time.time() + 10
         while time.time() < deadline:
-            if any(r["method"] == "POST" and r["path"] == "/__literouter/probe"
+            if any(r["method"] == "POST" and r["path"] == "/__gale/probe"
                    for r in mock.requests[mark:]):
                 break
             time.sleep(0.1)
@@ -312,11 +312,11 @@ def main():
         assert mock.probes and mock.probes[-1] == {"provider": "extra"}, mock.probes
         # A probe must not write: no PUT, no POST /plugins, nothing persisted.
         after_probe = [r for r in mock.requests[mark:]
-                       if r["method"] != "GET" and r["path"] != "/__literouter/probe"]
+                       if r["method"] != "GET" and r["path"] != "/__gale/probe"]
         assert not after_probe, f"a probe wrote something: {after_probe}"
 
         # ── 3. a route, added then edited then removed ──────────────────────
-        navigate(x11, display, mock, 294, "/__literouter/config")
+        navigate(x11, display, mock, 294, "/__gale/config")
         settle(display)
         open_dialog(869, 112, "add route")  # Add route
         x11.click(400, 179)                 # model
@@ -351,7 +351,7 @@ def main():
             "removing a route must not touch the relays"
 
         # ── 5. deleting a relay takes its route targets with it ─────────────
-        navigate(x11, display, mock, 249, "/__literouter/config")
+        navigate(x11, display, mock, 249, "/__gale/config")
         settle(display)
         mark = len(mock.requests)
         open_dialog(856, 456, "remove relay")  # Remove on the second card
@@ -363,8 +363,8 @@ def main():
 
         # ── 6. the cache is cleared by an action, not a config write ────────
         mark = len(mock.requests)
-        navigate(x11, display, mock, 424, "/__literouter/config")
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+        navigate(x11, display, mock, 424, "/__gale/config")
+        mock.wait_for(lambda r: r["path"] == "/__gale/status",
                       after=mark, what="settings status read")
         time.sleep(3)
         settle(display)
@@ -384,7 +384,7 @@ def main():
         _, cached = put_after(mark, "cache TTL save")
         assert cached["server"]["response_cache_ttl_sec"] == 60, cached["server"]
         assert cached["server"]["response_cache_max_entries"] == 256, cached["server"]
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status",
+        mock.wait_for(lambda r: r["path"] == "/__gale/status",
                       after=mark, what="cache settings refresh")
         time.sleep(1.5)
         settle(display)
@@ -394,7 +394,7 @@ def main():
         settle(display)
         shot("08-cache-confirm.png")
         x11.click(648, 532)                 # Confirm
-        cleared = mock.wait_for(lambda r: r["path"] == "/__literouter/cache/clear",
+        cleared = mock.wait_for(lambda r: r["path"] == "/__gale/cache/clear",
                                 what="cache clear", after=mark)
         assert cleared["method"] == "POST", cleared["method"]
         settle(display)
@@ -402,19 +402,19 @@ def main():
 
         # ── 7. reloading the plugin directory is one POST, no body needed ───
         mark = len(mock.requests)
-        navigate(x11, display, mock, 380, "/__literouter/plugins")
-        mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/market",
+        navigate(x11, display, mock, 380, "/__gale/plugins")
+        mock.wait_for(lambda r: r["path"] == "/__gale/plugins/market",
                       after=mark, what="plugins market read")
         settle(display)
         mark = len(mock.requests)
         x11.click(872, 112)                 # Reload
-        reloaded = mock.wait_for(lambda r: r["path"] == "/__literouter/plugins/reload",
+        reloaded = mock.wait_for(lambda r: r["path"] == "/__gale/plugins/reload",
                                  what="plugin reload", after=mark)
         assert reloaded["method"] == "POST", reloaded["method"]
         # Reload replaces every row with a fresh read of the plugin directory.
         # Clicking while that read is in flight lands on an empty list, so the
         # next click has to wait for the list to be back.
-        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__literouter/plugins",
+        mock.wait_for(lambda r: r["method"] == "GET" and r["path"] == "/__gale/plugins",
                       what="plugin reload refresh", after=mark)
         settle(display)
         time.sleep(0.8)
@@ -441,7 +441,7 @@ def main():
         mark = len(mock.requests)
         x11.click(852, 486)                 # Save
         options = mock.wait_for(lambda r: r["method"] == "POST"
-                                and r["path"] == "/__literouter/plugins",
+                                and r["path"] == "/__gale/plugins",
                                 what="plugin options save", after=mark)
         body = json.loads(options["body"])
         assert body["id"] == "claude-code", body

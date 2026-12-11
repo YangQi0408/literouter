@@ -3,7 +3,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -19,8 +19,8 @@ void running(Context &ctx, std::string_view path, std::optional<json> body = {})
     const auto address = adminBaseUrlOf(*store);
     if (address.empty()) { ctx.exitCode = kExitUnreachable; return; }
     const auto &key = store->config().server.api_key;
-    const auto reply = body ? literouter::adminPost(address, path, dumpJson(*body), key)
-                            : literouter::adminGet(address, path, key);
+    const auto reply = body ? gale::adminPost(address, path, dumpJson(*body), key)
+                            : gale::adminGet(address, path, key);
     auto data = json::parse(reply.body, nullptr, false);
     if (!reply.reachable) { printError(reply.error); ctx.exitCode = kExitUnreachable; return; }
     if (reply.status < 200 || reply.status >= 300) {
@@ -72,7 +72,7 @@ void register_plugins(CLI::App &root, Context &ctx) {
     add->add_option("path", args->source, tr("Local JavaScript file or package directory"))->required();
     add->add_option("--id", args->id, tr("Plugin id"));
     add->callback([&, args] {
-        auto result = literouter::installLocalPlugin(configPathFor(ctx), literouter::pathFromUtf8(args->source), args->id);
+        auto result = gale::installLocalPlugin(configPathFor(ctx), gale::pathFromUtf8(args->source), args->id);
         if (!result) { printError(tr(result.error())); ctx.exitCode = kExitFail; }
         else printNote(tr("Plugin installed disabled; reload plugins and enable it after reviewing its code"), ctx.quiet);
     });

@@ -1,9 +1,9 @@
 -- Engine only: quickjs-libc would add host I/O to the plugin runtime.
 package = {
     spec = "1",
-    namespace = "literouter-js",
+    namespace = "gale-js",
     name = "quickjs-ng",
-    description = "QuickJS-ng for literouter (engine only)",
+    description = "QuickJS-ng for gale (engine only)",
     licenses = {"MIT", "Unicode-3.0"},
     repo = "https://github.com/quickjs-ng/quickjs",
     type = "package",

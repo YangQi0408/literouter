@@ -54,20 +54,20 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq patchelf
-          package="literouter-${VERSION}-linux-x86_64"
+          package="gale-${VERSION}-linux-x86_64"
           python3 scripts/stage_linux_release.py \
             --cli "$(python3 scripts/find_program.py)" \
-            --desktop "$(python3 scripts/find_program.py --member desktop --name literouter-desktop)" \
+            --desktop "$(python3 scripts/find_program.py --member desktop --name gale-desktop)" \
             --output "staging/$package"
-          python3 scripts/check_cli_smoke.py --binary "staging/$package/literouter"
+          python3 scripts/check_cli_smoke.py --binary "staging/$package/gale"
           mkdir -p dist-release
-          python3 scripts/stage_runtime_sources.py --output "dist-release/literouter-${VERSION}-linux-runtime-sources.tar.xz"
+          python3 scripts/stage_runtime_sources.py --output "dist-release/gale-${VERSION}-linux-runtime-sources.tar.xz"
           python3 scripts/stage_licenses.py --output "staging/$package/licenses" \
-            --runtime-sources "dist-release/literouter-${VERSION}-linux-runtime-sources.tar.xz"
+            --runtime-sources "dist-release/gale-${VERSION}-linux-runtime-sources.tar.xz"
           cp README.md README_en.md LICENSE NOTICE THIRD_PARTY_NOTICES.md "staging/$package/"
           cp scripts/install.sh scripts/install-macos.sh scripts/install-windows.ps1 "staging/$package/"
-          cp "staging/$package/literouter" "dist-release/literouter-${VERSION}-linux-x86_64"
-          cp "staging/$package/literouter" dist-release/literouter-linux-x86_64
+          cp "staging/$package/gale" "dist-release/gale-${VERSION}-linux-x86_64"
+          cp "staging/$package/gale" dist-release/gale-linux-x86_64
           (cd staging && tar -czf "../dist-release/$package.tar.gz" "$package")
           (cd dist-release && for file in *; do sha256sum "$file" > "$file.sha256"; done)
       - name: Upload repaired Linux assets only

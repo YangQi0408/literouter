@@ -1,4 +1,4 @@
-# Unified CI Workflow — builds, tests, and validates literouter across Linux,
+# Unified CI Workflow — builds, tests, and validates gale across Linux,
 # macOS, and Windows with pinned toolchains, unit tests, and smoke tests.
 name: ci
 
@@ -145,13 +145,13 @@ jobs:
         run: |
           bin="$(python3 scripts/find_program.py)"
           tmp="$(mktemp -d)"
-          LITEROUTER_CONFIG="$tmp/seed.json" "$bin" config init --force
+          GALE_CONFIG="$tmp/seed.json" "$bin" config init --force
           printf '{"providers":[{}],"routes":[{"targets":[{"provider":"p"}]}]}' > "$tmp/minimal.json"
-          LITEROUTER_CONFIG="$tmp/minimal.json" "$bin" serve --print-config --force > "$tmp/defaults.json"
+          GALE_CONFIG="$tmp/minimal.json" "$bin" serve --print-config --force > "$tmp/defaults.json"
           # A real status reply, from a short-lived instance on a port nothing
           # else on a runner is likely to hold, so the documented sample is
           # compared against what the binary actually sends.
-          LITEROUTER_CONFIG="$tmp/live.json" "$bin" config init --force
+          GALE_CONFIG="$tmp/live.json" "$bin" config init --force
           python3 - "$tmp/live.json" <<'PY'
           import json, sys
           path = sys.argv[1]
@@ -159,15 +159,15 @@ jobs:
           doc["server"]["port"] = 18787
           json.dump(doc, open(path, "w"))
           PY
-          LITEROUTER_CONFIG="$tmp/live.json" LITEROUTER_STATE_DIR="$tmp/state" \
+          GALE_CONFIG="$tmp/live.json" GALE_STATE_DIR="$tmp/state" \
             "$bin" serve --quiet > "$tmp/serve.log" 2>&1 &
           live_pid=$!
           for _ in $(seq 1 100); do
             curl -sf -m 1 http://127.0.0.1:18787/health > /dev/null && break
             sleep 0.1
           done
-          curl -sf -m 5 http://127.0.0.1:18787/__literouter/status > "$tmp/status.json" || \
-            { echo "the instance never answered /__literouter/status"; cat "$tmp/serve.log"; exit 1; }
+          curl -sf -m 5 http://127.0.0.1:18787/__gale/status > "$tmp/status.json" || \
+            { echo "the instance never answered /__gale/status"; cat "$tmp/serve.log"; exit 1; }
           kill "$live_pid" 2>/dev/null || true
           wait "$live_pid" 2>/dev/null || true
           # A config that omits the fields the tables mark as required, so
@@ -175,11 +175,11 @@ jobs:
           # merely recognising them. `config validate` exits non-zero when it
           # finds errors, which is the point here, so the failure is swallowed.
           printf '{"providers":[{}],"routes":[{"targets":[{"provider":""}]}]}' > "$tmp/invalid.json"
-          LITEROUTER_CONFIG="$tmp/invalid.json" "$bin" config validate --json > "$tmp/validate.json" || true
+          GALE_CONFIG="$tmp/invalid.json" "$bin" config validate --json > "$tmp/validate.json" || true
           python3 scripts/check_config_docs.py --seed "$tmp/seed.json" --defaults "$tmp/defaults.json" \
             --status "$tmp/status.json" --validate-report "$tmp/validate.json"
 
-      # The engine's own suite pins the contract of POST /__literouter/shutdown,
+      # The engine's own suite pins the contract of POST /__gale/shutdown,
       # but the thing that was broken was the CLI's `serve` loop: it watched only
       # its SIGINT flag, so the endpoint closed the port and left the process
       # alive. Nothing below the CLI can see that, so the check has to drive the
@@ -192,7 +192,7 @@ jobs:
           tmp="$(mktemp -d)"
           port=18793
 
-          LITEROUTER_CONFIG="$tmp/config.json" "$bin" config init --force > /dev/null
+          GALE_CONFIG="$tmp/config.json" "$bin" config init --force > /dev/null
           python3 - "$tmp/config.json" "$port" <<'PY'
           import json, sys
           path, port = sys.argv[1], int(sys.argv[2])
@@ -201,7 +201,7 @@ jobs:
           json.dump(doc, open(path, "w"))
           PY
 
-          LITEROUTER_CONFIG="$tmp/config.json" LITEROUTER_STATE_DIR="$tmp/state" \
+          GALE_CONFIG="$tmp/config.json" GALE_STATE_DIR="$tmp/state" \
             "$bin" serve --quiet > "$tmp/serve.log" 2>&1 &
           serve_pid=$!
           for _ in $(seq 1 100); do
@@ -220,7 +220,7 @@ jobs:
           # The console's own button. The reply is what the browser sees; the
           # process going away is what an operator sees, and it is the half that
           # regressed.
-          curl -sf -m 5 -X POST "http://127.0.0.1:$port/__literouter/shutdown" > /dev/null
+          curl -sf -m 5 -X POST "http://127.0.0.1:$port/__gale/shutdown" > /dev/null
           if ! wait_for_exit "$serve_pid"; then
             echo "the shutdown endpoint answered but the process stayed alive"
             cat "$tmp/serve.log"
@@ -231,7 +231,7 @@ jobs:
 
           # And the ordinary stop, so the fix above did not trade one path for
           # the other.
-          LITEROUTER_CONFIG="$tmp/config.json" LITEROUTER_STATE_DIR="$tmp/state" \
+          GALE_CONFIG="$tmp/config.json" GALE_STATE_DIR="$tmp/state" \
             "$bin" serve --quiet > "$tmp/serve2.log" 2>&1 &
           serve_pid=$!
           for _ in $(seq 1 100); do
@@ -268,15 +268,15 @@ jobs:
           # Every command below is pinned to $tmp. An unpinned `config init
           # --force` would overwrite the real config of anyone running this
           # script by hand, which is exactly what it used to do.
-          LITEROUTER_CONFIG="$tmp/seed.json" mcpp run -p cli -- config init --force
-          LITEROUTER_CONFIG="$tmp/seed.json" mcpp run -p cli -- config validate
+          GALE_CONFIG="$tmp/seed.json" mcpp run -p cli -- config init --force
+          GALE_CONFIG="$tmp/seed.json" mcpp run -p cli -- config validate
 
           # `config load -` reads standard input. It used to open /dev/stdin,
           # which does not exist on Windows, so the command failed there while
           # passing on the other two runners.
-          LITEROUTER_CONFIG="$tmp/load.json" "$bin" config init --force > /dev/null
+          GALE_CONFIG="$tmp/load.json" "$bin" config init --force > /dev/null
           printf '{"schema":3,"providers":[],"routes":[]}' \
-            | LITEROUTER_CONFIG="$tmp/load.json" "$bin" config load - --dry-run --json \
+            | GALE_CONFIG="$tmp/load.json" "$bin" config load - --dry-run --json \
             > "$tmp/load-out.json"
           grep -q '"ok": true' "$tmp/load-out.json" || {
             echo "config load - did not read standard input"
@@ -287,9 +287,9 @@ jobs:
           # A key piped in with a CRLF line ending must not keep the CR: it
           # would be written to the config file and shown by `config show`.
           # `printf` is what makes this the same on all three runners.
-          LITEROUTER_CONFIG="$tmp/key.json" "$bin" config init --force > /dev/null
+          GALE_CONFIG="$tmp/key.json" "$bin" config init --force > /dev/null
           printf 'sk-secret\r\n' \
-            | LITEROUTER_CONFIG="$tmp/key.json" "$bin" providers add crlf-check \
+            | GALE_CONFIG="$tmp/key.json" "$bin" providers add crlf-check \
                 --base-url http://127.0.0.1:9 --key-stdin > /dev/null
           python3 - "$tmp/key.json" <<'PY'
           import json, sys
@@ -312,7 +312,7 @@ jobs:
       - name: CLI smoke test (Chinese)
         timeout-minutes: 5
         env:
-          LITEROUTER_LANG: zh
+          GALE_LANG: zh
         run: |
           mcpp run -p cli -- --version
 
@@ -321,8 +321,8 @@ jobs:
 
           # Pinned to $tmp for the same reason as the English step: this must
           # not touch the default config path.
-          LITEROUTER_CONFIG="$tmp/seed.json" "$bin" config init --force > /dev/null
-          LITEROUTER_CONFIG="$tmp/seed.json" mcpp run -p cli -- config validate
+          GALE_CONFIG="$tmp/seed.json" "$bin" config init --force > /dev/null
+          GALE_CONFIG="$tmp/seed.json" mcpp run -p cli -- config validate
           # `serve` and `providers add` carry most of the option descriptions;
           # `--help` is where a missing entry shows up.
           for cmd in serve providers bench replay config logs; do
@@ -354,7 +354,7 @@ jobs:
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
-          name: literouter-${{ matrix.platform }}
+          name: gale-${{ matrix.platform }}
           if-no-files-found: warn
           path: |
-            target/**/bin/**/literouter*
+            target/**/bin/**/gale*

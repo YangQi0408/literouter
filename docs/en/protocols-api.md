@@ -1,6 +1,6 @@
 # Protocols and API Reference
 
-Every endpoint also supports HTTPS on the same listener: configure `server.tls_cert_file` and `server.tls_key_file`, restart, and use `https://` in the URLs below. Management clients verify the chain and hostname; private CAs use `LITEROUTER_CA_BUNDLE`. See [configuration](configuration.md#https-listener).
+Every endpoint also supports HTTPS on the same listener: configure `server.tls_cert_file` and `server.tls_key_file`, restart, and use `https://` in the URLs below. Management clients verify the chain and hostname; private CAs use `GALE_CA_BUNDLE`. See [configuration](configuration.md#https-listener).
 
 This document covers client endpoints, upstream protocols, conversion and matching-wire passthrough, and management APIs. Routing/validation still parses JSON and streaming uses bounded queues; this is not a zero-overhead promise.
 
@@ -23,13 +23,13 @@ This document covers client endpoints, upstream protocols, conversion and matchi
 - [Cross-Protocol Adapters & Wire Passthrough](#cross-protocol-adapters--wire-passthrough)
   - [Same-Protocol Fast Path](#same-protocol-fast-path)
   - [Cross-Protocol Bidirectional Translation](#cross-protocol-bidirectional-translation)
-- [Admin API (`/__literouter`)](#admin-api-__literouter)
+- [Admin API (`/__gale`)](#admin-api-__gale)
 
 ---
 
 ## Overview
 
-`literouter` acts as a multi-protocol aggregation gateway. Whether your client uses the OpenAI Python SDK, Claude Code / Cline, or Google GenAI SDK, you can point them directly to `http://127.0.0.1:8787`. `literouter` handles authentication, protocol bridging, model mapping, and failover seamlessly.
+`gale` acts as a multi-protocol aggregation gateway. Whether your client uses the OpenAI Python SDK, Claude Code / Cline, or Google GenAI SDK, you can point them directly to `http://127.0.0.1:8787`. `gale` handles authentication, protocol bridging, model mapping, and failover seamlessly.
 
 ---
 
@@ -119,16 +119,16 @@ Usage reflects token counts actually reported in JSON/SSE. Audio duration charge
 
 ```bash
 curl http://127.0.0.1:8787/v1/audio/transcriptions \
-  -H "Authorization: Bearer $LITEROUTER_KEY" \
+  -H "Authorization: Bearer $GALE_KEY" \
   -F model=whisper-1 -F file=@recording.wav
 
 curl http://127.0.0.1:8787/v1/audio/speech \
-  -H "Authorization: Bearer $LITEROUTER_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GALE_KEY" -H "Content-Type: application/json" \
   -d '{"model":"tts-1","input":"Hello","voice":"alloy","response_format":"mp3"}' \
   --output speech.mp3
 
 curl http://127.0.0.1:8787/v1/images/generations \
-  -H "Authorization: Bearer $LITEROUTER_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GALE_KEY" -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"A watercolor hill","size":"1024x1024"}'
 ```
 
@@ -136,7 +136,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/v1/models`, `/models`, `/v1beta/models` | Lists all logical models aggregated by literouter, with routing topology metadata |
+| `GET` | `/v1/models`, `/models`, `/v1beta/models` | Lists all logical models aggregated by gale, with routing topology metadata |
 | `GET` | `/v1/models/{id}`, `/models/{id}` | Inspect a single model's candidate providers and health status |
 | `GET` | `/health`, `/health/live` | Unauthenticated **liveness** probe, returns `{"status":"ok"}`. It answers "is this process alive", so it only looks at the listener. |
 | `GET` | `/health/ready` | Unauthenticated **readiness** probe. It answers "should traffic be sent here", so a config with no enabled relay returns `503` with `{"status":"not_ready","reason":"..."}` — an instance that can accept a connection and still cannot answer a single request is not ready for a load balancer. |
@@ -176,7 +176,7 @@ Configure `providers[].protocol` to specify how to talk to each upstream service
    - **Its own body**, not OpenAI's: `system` is a separate top-level list rather than a message, content is a list of typed blocks (`text` / `image` / `toolUse` / `toolResult`), and the sampling knobs live under `inferenceConfig`.
    - Path: `/model/{model}/converse` (streaming: `/model/{model}/converse-stream`).
    - Authentication is **SigV4**, covering the method, the path, the signed header set and the SHA-256 of the body. Required: `region`, `aws_access_key`, `aws_secret_key`; temporary credentials also need `aws_session_token`. All three accept `${VAR}` references, resolved only at signing time.
-   - Its stream is not SSE: Bedrock frames a binary event stream (length prefix plus CRC32s at both ends). literouter verifies the checksums and converts to standard OpenAI SSE; a frame that fails its checksum is refused rather than resynchronised on whatever bytes look like a length.
+   - Its stream is not SSE: Bedrock frames a binary event stream (length prefix plus CRC32s at both ends). gale verifies the checksums and converts to standard OpenAI SSE; a frame that fails its checksum is refused rather than resynchronised on whatever bytes look like a length.
    - The model catalogue lives on a different host behind a different signing service (the `bedrock` control plane, not `bedrock-runtime`), so a probe can report reachability but cannot list models.
 8. **`ollama`** (Ollama's native `/api/chat`):
    - Its own body: sampling knobs sit under `options` with different names (`num_predict`, not `max_tokens`), there is no `developer` role, and images are bare base64 strings rather than data URLs.
@@ -185,7 +185,7 @@ Configure `providers[].protocol` to specify how to talk to each upstream service
 
 ### Automatic Path Deduction
 
-When `chat_path` is left empty in provider configuration, `literouter` resolves it based on `protocol`:
+When `chat_path` is left empty in provider configuration, `gale` resolves it based on `protocol`:
 
 | Protocol (`protocol`) | Inferred Chat Path (`chat_path`) |
 |---|---|
@@ -238,10 +238,10 @@ Large prompts are sent immediately without automatically enabling `Expect: 100-c
 
 ### Cross-Protocol Bidirectional Translation
 
-When the incoming protocol differs from the upstream target, `literouter`'s translation layer (`core/src/lr_protocol.cpp`) adapts requests and streams on the fly:
+When the incoming protocol differs from the upstream target, `gale`'s translation layer (`core/src/lr_protocol.cpp`) adapts requests and streams on the fly:
 
 ```text
-Client (e.g. OpenAI SDK)             literouter                Upstream (e.g. Anthropic)
+Client (e.g. OpenAI SDK)             gale                Upstream (e.g. Anthropic)
     /v1/chat/completions                 │                           /v1/messages
              │                           │                                │
              │─── OpenAI Request JSON ──▶│                                │
@@ -263,19 +263,19 @@ Key features supported across transformations:
 >
 > **Two deliberate asymmetries**, neither of them an oversight:
 > 1. **The request direction does not synthesize a `thinking` block.** Anthropic only accepts a thinking block back with the signature the provider issued for it, and Gemini only accepts a thinking part back with its `thoughtSignature`; a fabricated one turns a request that would have succeeded into a 400 — so a client's `reasoning_content` is dropped on those two paths. Going the other way (Anthropic / Gemini / Responses → Chat) the client's reasoning is carried over as `reasoning_content`.
-> 2. **The reverse stream (OpenAI → Anthropic) does synthesize a `thinking` block**, in the response direction: an upstream reasoning delta opens a `content_block_start` (`type: thinking`, index 0), and when the text starts that block is closed and a text block opens at index 1. Blocks are opened **lazily** — reasoning first means a thinking block first, text with no reasoning means a single text block — and neither leaves a block unclosed. When a stream is cut short without a `finish_reason`, `finish()` closes the index it actually opened rather than a hard-coded 0. Synthesizing is acceptable here and not in the request direction because these blocks are literouter's own: there is no upstream signature to reproduce.
+> 2. **The reverse stream (OpenAI → Anthropic) does synthesize a `thinking` block**, in the response direction: an upstream reasoning delta opens a `content_block_start` (`type: thinking`, index 0), and when the text starts that block is closed and a text block opens at index 1. Blocks are opened **lazily** — reasoning first means a thinking block first, text with no reasoning means a single text block — and neither leaves a block unclosed. When a stream is cut short without a `finish_reason`, `finish()` closes the index it actually opened rather than a hard-coded 0. Synthesizing is acceptable here and not in the request direction because these blocks are gale's own: there is no upstream signature to reproduce.
 
 ---
 
-## Admin API (`/__literouter`)
+## Admin API (`/__gale`)
 
-Administrative endpoints are prefixed with `/__literouter`. If `server.api_key` is set, Bearer authorization is required.
+Administrative endpoints are prefixed with `/__gale`. If `server.api_key` is set, Bearer authorization is required.
 
 Neither the admin API nor the desktop console sends CORS headers; only the client-facing endpoints keep `Access-Control-Allow-Origin: *`. The request log can hold prompts, and letting any page read it cross-origin would hand those prompts out. Every admin response carries `Cache-Control: no-store`. Management writes reject foreign/null Origins and `Sec-Fetch-Site: cross-site` with 403 even without an API key; same-origin console requests and CLI clients without an Origin continue to work. A configured administrator key that resolves to empty fails validation and never admits unauthenticated requests, even with `serve --force`.
 
 ### 1. Snapshot Status
 
-- **Request**: `GET /__literouter/status`
+- **Request**: `GET /__gale/status`
 - **Response**:
   ```json
 {
@@ -287,7 +287,7 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
   "cache_entries": 0,
   "cache_hits": 0,
   "cache_misses": 0,
-  "config_path": "/home/you/.config/literouter/config.json",
+  "config_path": "/home/you/.config/gale/config.json",
   "config_writable": false,
   "cost_usd": 0.075,
   "health": [
@@ -367,13 +367,13 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
   `hourly` holds the last 24 **hour buckets** (`hour_unix` is the start of the hour, on the UTC hour), oldest first: it is what the console's trend chart draws, and it is restored from the telemetry file on restart so the shape of the day does not vanish with the process. The array is empty until there has been traffic.
 
-  `providers` holds cumulative stats (since the last `POST /__literouter/reset-stats` or the restored telemetry file) — `latency_ms_p95` being the nearest-rank p95 over the last 64 attempts, always a sample the relay really served, and 0 when the window is empty — and `health` the breaker state, whose `state` is one of `unknown` / `healthy` / `degraded` / `open`. `uptime_sec` is computed per request, which is what lets the desktop console tick the uptime once a second; it is formatted as `1h 2m 5s` and always keeps the seconds (`humanUptime`), while plain durations — a breaker's remaining cooldown, for instance — still use the minute-rounding `humanDuration`.
+  `providers` holds cumulative stats (since the last `POST /__gale/reset-stats` or the restored telemetry file) — `latency_ms_p95` being the nearest-rank p95 over the last 64 attempts, always a sample the relay really served, and 0 when the window is empty — and `health` the breaker state, whose `state` is one of `unknown` / `healthy` / `degraded` / `open`. `uptime_sec` is computed per request, which is what lets the desktop console tick the uptime once a second; it is formatted as `1h 2m 5s` and always keeps the seconds (`humanUptime`), while plain durations — a breaker's remaining cooldown, for instance — still use the minute-rounding `humanDuration`.
 
-  `model_stats` groups usage by the logical model requested by the client and retains up to the 512 most recently used models. Request and outcome counts increment once per client request; tokens and estimated cost include every upstream attempt, including usage incurred during failover. Cost uses the relay prices configured at the time of each attempt. These stats are persisted with telemetry and cleared by `POST /__literouter/reset-stats`.
+  `model_stats` groups usage by the logical model requested by the client and retains up to the 512 most recently used models. Request and outcome counts increment once per client request; tokens and estimated cost include every upstream attempt, including usage incurred during failover. Cost uses the relay prices configured at the time of each attempt. These stats are persisted with telemetry and cleared by `POST /__gale/reset-stats`.
 
 ### 2. Incremental Request Logs
 
-- **Request**: `GET /__literouter/logs?since=<id>&limit=<n>`
+- **Request**: `GET /__gale/logs?since=<id>&limit=<n>`
 - **Parameters**:
   - `since`: Retrieve logs strictly newer than sequence ID `id`;
   - `limit`: Maximum number of entries (default 500, capped at 2000).
@@ -392,29 +392,29 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
 ### Route Explanation Preview
 
-- **Request**: `GET /__literouter/explain?model=<logical-model-name>`
+- **Request**: `GET /__gale/explain?model=<logical-model-name>`
 - **Response**: The matched rule (`matched_route`, literal or wildcard), the candidate chain after active per-route/per-tier policies, source group (`group`), forwarding source (`via_route`), upstream model names, weights, breaker state and ordering reasons.
 - **Notes**: Uses the running instance's config and health state. It sends no upstream request and does not advance weighted round-robin state. The preview does not include session affinity or plugin ordering. When a plugin strategy is loaded, `plugin_order_applied` is `false`.
 
 ### 3. Hot Reload Configuration
 
-- **Request**: `POST /__literouter/reload`
+- **Request**: `POST /__gale/reload`
 - **Response**: `{"ok": true, "summary": "no issues", "issues": []}`. Validation errors return 422 with the report and leave the active configuration intact.
 
 ### 4. Reset Telemetry & Circuit Breakers
 
-- **Request**: `POST /__literouter/reset-stats`
+- **Request**: `POST /__gale/reset-stats`
 - **Action**: Clears request counters, resets latencies, and forces all circuit breakers back to `Healthy`.
 
 ### 5. Clear the Response Cache
 
-- **Request**: `POST /__literouter/cache/clear`
+- **Request**: `POST /__gale/cache/clear`
 - **Response**: `{"ok": true, "cleared": 3}`, where `cleared` is the number of entries removed by this operation.
 - **Action**: Removes all cached responses and resets hit/miss counters; the cache setting itself is unchanged. This endpoint is protected by the same `server.api_key` check as every other admin endpoint.
 
 ### 6. Probe Provider & Scan Models
 
-- **Request**: `POST /__literouter/probe`
+- **Request**: `POST /__gale/probe`
 - **Body** (either form):
   - `{"provider": "<id>"}` — uses the complete saved config; the stored key is not returned to the management client, but is sent to the selected upstream in its protocol's auth header;
   - a provider object (`base_url`, `api_key`, `protocol`, `headers`, `timeout_sec`) — probes an unsaved entry, which is what a form wants.
@@ -422,35 +422,35 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
 ### 7. Prometheus Metrics
 
-- **Request**: `GET /__literouter/metrics`
-- **Response**: Prometheus text format (`text/plain; version=0.0.4`), carrying the *same* numbers as `/__literouter/status` — the console is for a person, this is for a graph, and both read one snapshot.
-- **Metrics**: `literouter_build_info`, `literouter_running`, `literouter_uptime_seconds`, `literouter_requests_total` / `successes_total` / `failures_total`, `literouter_active_requests`, `literouter_breakers_open`, `literouter_log_entries_total`, `literouter_bytes_out_total`, `literouter_tokens_*_total`, `literouter_latency_ms_avg`, `literouter_cost_usd_total`;
-- **Per relay**: `literouter_relay_*{relay="<id>"}` (requests / successes / failures / client-aborted / absorbed retries / bytes in and out / tokens / `latency_ms_last|avg|p95` / `last_used_unixtime` / `healthy` / `cooldown_seconds` / `cost_usd_total`);
-- **Response cache**: `literouter_cache_enabled`, `literouter_cache_hits_total`, `literouter_cache_misses_total`, `literouter_cache_entries`. "Enabled with no hits" and "disabled" look identical in the config; these four are how they are told apart.
+- **Request**: `GET /__gale/metrics`
+- **Response**: Prometheus text format (`text/plain; version=0.0.4`), carrying the *same* numbers as `/__gale/status` — the console is for a person, this is for a graph, and both read one snapshot.
+- **Metrics**: `gale_build_info`, `gale_running`, `gale_uptime_seconds`, `gale_requests_total` / `successes_total` / `failures_total`, `gale_active_requests`, `gale_breakers_open`, `gale_log_entries_total`, `gale_bytes_out_total`, `gale_tokens_*_total`, `gale_latency_ms_avg`, `gale_cost_usd_total`;
+- **Per relay**: `gale_relay_*{relay="<id>"}` (requests / successes / failures / client-aborted / absorbed retries / bytes in and out / tokens / `latency_ms_last|avg|p95` / `last_used_unixtime` / `healthy` / `cooldown_seconds` / `cost_usd_total`);
+- **Response cache**: `gale_cache_enabled`, `gale_cache_hits_total`, `gale_cache_misses_total`, `gale_cache_entries`. "Enabled with no hits" and "disabled" look identical in the config; these four are how they are told apart.
 - **Auth**: the same `server.api_key` gate as every other management endpoint, which a scraper satisfies with `bearer_token` / `authorization`.
 - **Example** (`prometheus.yml`):
   ```yaml
   scrape_configs:
-    - job_name: literouter
+    - job_name: gale
       authorization:
-        credentials_file: /etc/literouter/key
+        credentials_file: /etc/gale/key
       static_configs:
         - targets: ["127.0.0.1:8787"]
-      metrics_path: /__literouter/metrics
+      metrics_path: /__gale/metrics
   ```
 
 ### 8. Graceful Shutdown
 
-- **Request**: `POST /__literouter/shutdown`
+- **Request**: `POST /__gale/shutdown`
 - **Action**: Gracefully drains connections and terminates the proxy process.
 
 ### 9. Read the running config (redacted)
 
-- **Request**: `GET /__literouter/config`
+- **Request**: `GET /__gale/config`
 - **Response**:
   ```json
   {
-    "path": "/home/me/.config/literouter/config.json",
+    "path": "/home/me/.config/gale/config.json",
     "exists": true,
     "config": { "server": { "...": "..." }, "providers": [ "..." ], "routes": [ "..." ] },
     "plugin_protocols": ["plugin:js-example-provider"],
@@ -462,7 +462,7 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
 ### 10. Update & Persist Running Config
 
-- **Request**: `PUT /__literouter/config`
+- **Request**: `PUT /__gale/config`
 - **Request Body**: `{ "config": <AppConfig> }` or bare `<AppConfig>` object
 - **Validation & Atomicity**: Deserializes JSON, then runs semantic validation (`validate()`). If any errors occur, returns **422 Unprocessable Entity** and touches neither memory nor disk config.
 - **Secret Preservation Rules**:
@@ -478,19 +478,19 @@ Neither the admin API nor the desktop console sends CORS headers; only the clien
 
 Login-capable plugins may include `login_status`: `signed_out`, `pending`, `connected`, `refresh_due`, `reauthorize`, or `busy`. This describes local credential state only. Reading it does not refresh tokens or verify that the upstream accepts them.
 
-- `GET /__literouter/plugins` returns `{ "supported": true, "plugins": [...] }`; each entry includes `id`, `enabled`, `provider`, `error`, `failures`, `options`, `strategies`, the loaded `providers` presets, and optional `ui`. `GET /__literouter/config` exposes enabled plugin panels under `plugin_panels` as `{ "id": "…", "slot": "routes", "title": "…" }`; this metadata is not persisted to gateway config.
-- `POST /__literouter/plugins` updates an installed plugin by `id` with `enabled` or `options`. Options that do not match declared field types return 422. Disabling a protocol plugin still used by an enabled provider returns 409. Plugin options are visible to the admin UI and must not contain secrets.
-- `POST /__literouter/plugins/install` accepts JSON `{ "id": "optional", "folder": "optional-folder-name", "files": [{ "path": "index.mjs", "source": "…" }] }`, with paths relative to the package. Success returns 201, the plugin list, and the `installed` ID. New plugins are disabled; duplicate IDs return 409. Without an API key, installation requires a loopback listener and a local Host. Remote addresses are not accepted.
-- `POST /__literouter/plugins/reload` rescans installed local plugins. See [Plugins](plugins.md).
-- `POST /__literouter/plugins/remove` uninstalls `{ "id": "plugin-id" }` under the same authentication and loopback rules as installation. Success returns the updated plugin list. Unknown IDs return 404; plugins used by enabled relays return 409. Relays and routes are left unchanged. `cleanup_pending: true` means the plugin was uninstalled, but some files could not be cleaned up.
-- `GET /__literouter/plugins/market` returns the plugin market `{ "entries": [...], "offline": false }`. Each entry includes `id`, `name`, `kind`, `version`, `source`, `official`, a source `url`, a bilingual `summary`, and `files` (`path`, `url`, `sha256`). The data comes from the `dist` branch's `index.json` (`version: 1`) plus an optional `tagged.json`, cached in memory for ten minutes; `?refresh=1` forces a refetch. When the index is unreachable the answer carries `offline: true` and falls back to the built-in `#embed` snapshot and the pinned Magpie entries. With `server.china_mirror` on, jsDelivr is tried first. Downloads are limited to `raw.githubusercontent.com`, `cdn.jsdelivr.net`, and loopback addresses.
-- `POST /__literouter/plugins/market/install` accepts `{ "id": "model-map" }`. Only catalog IDs are accepted, with the same authentication and loopback rules as local uploads. Every file's `dist_path` must be exactly `files/<plugin-id>/<file>` (only `A-Za-z0-9._-`), and every `sha256` is verified. Success returns 201, `installed`, and the plugin list, and writes `.literouter-meta.json` (`source`, `official`, `version`, `auto_update`, `pinned`). Unknown IDs return 404, duplicates return 409, and download or checksum errors return 502. New plugins are disabled.
-- `POST /__literouter/plugins/check-updates` takes an optional `{ "apply_auto": true }` (the default). It compares every installed plugin with the market and returns `{ "checked": [{ "id", "version", "latest_version", "update_available" }], "updated": ["id", …], "errors": [{ "id", "error" }], "plugins": [...] }`, writing `latest_version` / `update_available` back into each plugin's `.literouter-meta.json`. With `apply_auto` it also updates the plugins whose policy allows it.
-- `POST /__literouter/plugins/update` takes `{ "id": "plugin-id" }`. It downloads and verifies the market version, then replaces the files in place, keeping `options`, `enabled`, and `auto_update`, and returns the updated plugin list. Unknown plugins return 404; no downloadable version or a checksum failure returns 502.
-- `POST /__literouter/plugins` additionally accepts `auto_update`: `""` (follow the default policy), `"on"`, or `"off"`, stored in that plugin's `.literouter-meta.json`; any other value returns 422. The plugin list therefore gains `version`, `source`, `official`, `auto_update`, `auto_update_effective`, `pinned`, `latest_version`, and `update_available`. The default policy updates a plugin only when it is `official` or `source == "literouter"`, not `pinned`, and enabled; an explicit `on`/`off` overrides the default and `pinned` always wins.
-- **Auto-update thread**: once started, the gateway runs the equivalent of `check-updates` with `apply_auto: true` every hour and stops cleanly with `stop()`. Set `LITEROUTER_NO_PLUGIN_AUTO_UPDATE` to disable the thread entirely.
-- `POST /__literouter/plugins/login/start` accepts `{ "provider": "plugin-id" }` for an enabled OAuth plugin, or `"codex"` for `codex-subscription`. It returns `status: "pending"`, the local session `id`, an authorization `url`, and the expected `redirect_uri`. The plugin list's `login` and `login_endpoints` fields describe the available flow and endpoints, not credentials.
-- `POST /__literouter/plugins/login/complete` accepts `{ "id": "…", "callback": "full callback URL" }` and returns `connected`, `failed`, or `expired` in `status`. `POST /__literouter/plugins/login/cancel` accepts `{ "id": "…" }`. Only one login session can be active, for up to five minutes. These routes follow the same authentication and loopback rules as local uploads and do not return subscription credentials or account identifiers.
-- `POST /__literouter/plugins/action` accepts `{ "id": "plugin-id", "action": "action-id" }` to invoke a declared management action for an enabled OAuth plugin. Success returns `{ "values": {…} }` with only declared numeric or boolean fields. Unknown actions return 404, unavailable credentials return 409, and upstream failures return 502. It follows the same authentication and loopback rules as login and does not accept a destination, method, or body override.
+- `GET /__gale/plugins` returns `{ "supported": true, "plugins": [...] }`; each entry includes `id`, `enabled`, `provider`, `error`, `failures`, `options`, `strategies`, the loaded `providers` presets, and optional `ui`. `GET /__gale/config` exposes enabled plugin panels under `plugin_panels` as `{ "id": "…", "slot": "routes", "title": "…" }`; this metadata is not persisted to gateway config.
+- `POST /__gale/plugins` updates an installed plugin by `id` with `enabled` or `options`. Options that do not match declared field types return 422. Disabling a protocol plugin still used by an enabled provider returns 409. Plugin options are visible to the admin UI and must not contain secrets.
+- `POST /__gale/plugins/install` accepts JSON `{ "id": "optional", "folder": "optional-folder-name", "files": [{ "path": "index.mjs", "source": "…" }] }`, with paths relative to the package. Success returns 201, the plugin list, and the `installed` ID. New plugins are disabled; duplicate IDs return 409. Without an API key, installation requires a loopback listener and a local Host. Remote addresses are not accepted.
+- `POST /__gale/plugins/reload` rescans installed local plugins. See [Plugins](plugins.md).
+- `POST /__gale/plugins/remove` uninstalls `{ "id": "plugin-id" }` under the same authentication and loopback rules as installation. Success returns the updated plugin list. Unknown IDs return 404; plugins used by enabled relays return 409. Relays and routes are left unchanged. `cleanup_pending: true` means the plugin was uninstalled, but some files could not be cleaned up.
+- `GET /__gale/plugins/market` returns the plugin market `{ "entries": [...], "offline": false }`. Each entry includes `id`, `name`, `kind`, `version`, `source`, `official`, a source `url`, a bilingual `summary`, and `files` (`path`, `url`, `sha256`). The data comes from the `dist` branch's `index.json` (`version: 1`) plus an optional `tagged.json`, cached in memory for ten minutes; `?refresh=1` forces a refetch. When the index is unreachable the answer carries `offline: true` and falls back to the built-in `#embed` snapshot and the pinned Magpie entries. With `server.china_mirror` on, jsDelivr is tried first. Downloads are limited to `raw.githubusercontent.com`, `cdn.jsdelivr.net`, and loopback addresses.
+- `POST /__gale/plugins/market/install` accepts `{ "id": "model-map" }`. Only catalog IDs are accepted, with the same authentication and loopback rules as local uploads. Every file's `dist_path` must be exactly `files/<plugin-id>/<file>` (only `A-Za-z0-9._-`), and every `sha256` is verified. Success returns 201, `installed`, and the plugin list, and writes `.gale-meta.json` (`source`, `official`, `version`, `auto_update`, `pinned`). Unknown IDs return 404, duplicates return 409, and download or checksum errors return 502. New plugins are disabled.
+- `POST /__gale/plugins/check-updates` takes an optional `{ "apply_auto": true }` (the default). It compares every installed plugin with the market and returns `{ "checked": [{ "id", "version", "latest_version", "update_available" }], "updated": ["id", …], "errors": [{ "id", "error" }], "plugins": [...] }`, writing `latest_version` / `update_available` back into each plugin's `.gale-meta.json`. With `apply_auto` it also updates the plugins whose policy allows it.
+- `POST /__gale/plugins/update` takes `{ "id": "plugin-id" }`. It downloads and verifies the market version, then replaces the files in place, keeping `options`, `enabled`, and `auto_update`, and returns the updated plugin list. Unknown plugins return 404; no downloadable version or a checksum failure returns 502.
+- `POST /__gale/plugins` additionally accepts `auto_update`: `""` (follow the default policy), `"on"`, or `"off"`, stored in that plugin's `.gale-meta.json`; any other value returns 422. The plugin list therefore gains `version`, `source`, `official`, `auto_update`, `auto_update_effective`, `pinned`, `latest_version`, and `update_available`. The default policy updates a plugin only when it is `official` or `source == "gale"`, not `pinned`, and enabled; an explicit `on`/`off` overrides the default and `pinned` always wins.
+- **Auto-update thread**: once started, the gateway runs the equivalent of `check-updates` with `apply_auto: true` every hour and stops cleanly with `stop()`. Set `GALE_NO_PLUGIN_AUTO_UPDATE` to disable the thread entirely.
+- `POST /__gale/plugins/login/start` accepts `{ "provider": "plugin-id" }` for an enabled OAuth plugin, or `"codex"` for `codex-subscription`. It returns `status: "pending"`, the local session `id`, an authorization `url`, and the expected `redirect_uri`. The plugin list's `login` and `login_endpoints` fields describe the available flow and endpoints, not credentials.
+- `POST /__gale/plugins/login/complete` accepts `{ "id": "…", "callback": "full callback URL" }` and returns `connected`, `failed`, or `expired` in `status`. `POST /__gale/plugins/login/cancel` accepts `{ "id": "…" }`. Only one login session can be active, for up to five minutes. These routes follow the same authentication and loopback rules as local uploads and do not return subscription credentials or account identifiers.
+- `POST /__gale/plugins/action` accepts `{ "id": "plugin-id", "action": "action-id" }` to invoke a declared management action for an enabled OAuth plugin. Success returns `{ "values": {…} }` with only declared numeric or boolean fields. Unknown actions return 404, unavailable credentials return 409, and upstream failures return 502. It follows the same authentication and loopback rules as login and does not accept a destination, method, or body override.
 
 ---

@@ -1,6 +1,6 @@
 # 命令行工具 (CLI) 手册
 
-`literouter` 命令行工具提供服务前台运行、实时健康状态查看、日志跟踪跟踪、上游中转站与路由规则管理，以及环境体检等完整功能。
+`gale` 命令行工具提供服务前台运行、实时健康状态查看、日志跟踪跟踪、上游中转站与路由规则管理，以及环境体检等完整功能。
 
 ---
 
@@ -24,12 +24,12 @@
 全局选项位于子命令之前或之后均可解析：
 
 ```bash
-literouter [OPTIONS] <SUBCOMMAND>
+gale [OPTIONS] <SUBCOMMAND>
 ```
 
 | 选项 | 简写 | 说明 |
 |---|:---:|---|
-| `--config <path>` | | 指定配置文件路径（默认读取 `$LITEROUTER_CONFIG` 或系统默认配置路径） |
+| `--config <path>` | | 指定配置文件路径（默认读取 `$GALE_CONFIG` 或系统默认配置路径） |
 | `--lang <auto\|zh\|en>` | `-l` | 指定输出语言（默认跟随系统） |
 | `--json` | | 以标准机器可读的 JSON 格式输出结果（适合自动化脚本与监控采集） |
 | `--no-color` | | 强制禁用控制台 ANSI 彩色输出 |
@@ -44,7 +44,7 @@ literouter [OPTIONS] <SUBCOMMAND>
 | 子命令 | 说明 |
 |---|---|
 | [`serve`](#服务运行-serve) | 在前台启动代理服务 |
-| [`status`](#状态监控-status) | 查看当前正在运行的 literouter 实例状态看板 |
+| [`status`](#状态监控-status) | 查看当前正在运行的 gale 实例状态看板 |
 | [`logs`](#日志跟踪-logs) | 跟踪查看代理请求历史与实时日志流 |
 | [`doctor`](#环境体检-doctor) | 对配置文件、环境变量和上游连通性进行全面体检 |
 | [`models`](#模型列表-models) | 查看当前支持的逻辑模型及各自的候选上游链路 |
@@ -61,7 +61,7 @@ literouter [OPTIONS] <SUBCOMMAND>
 在前台启动 HTTP 代理服务：
 
 ```bash
-literouter serve [OPTIONS]
+gale serve [OPTIONS]
 ```
 
 ### 选项
@@ -78,13 +78,13 @@ literouter serve [OPTIONS]
 **示例**：
 ```bash
 # 启动在默认 8787 端口
-literouter serve
+gale serve
 
 # 启动并绑定指定端口
-literouter serve --port 8080 --host 0.0.0.0
+gale serve --port 8080 --host 0.0.0.0
 
 # 一次性运行，不在磁盘留下任何遥测
-literouter serve --no-persist
+gale serve --no-persist
 ```
 
 ---
@@ -94,11 +94,11 @@ literouter serve --no-persist
 查询并展示当前正在运行的代理实例的运行快照：
 
 ```bash
-literouter status [OPTIONS]
+gale status [OPTIONS]
 ```
 
 ### 选项
-- `--json`：输出完整状态快照，并附 `reachable` / `url` 管理字段。动态看板请使用桌面控制台 `literouter-desktop`；CLI 没有 `--live` / `--interval`。
+- `--json`：输出完整状态快照，并附 `reachable` / `url` 管理字段。动态看板请使用桌面控制台 `gale-desktop`；CLI 没有 `--live` / `--interval`。
 
 **控制台展示信息**：
 - 运行时间 (Uptime)、活动请求数 (Active Requests)；
@@ -113,7 +113,7 @@ literouter status [OPTIONS]
 从运行中的服务内存环形缓冲区拉取最近的请求日志：
 
 ```bash
-literouter logs [OPTIONS]
+gale logs [OPTIONS]
 ```
 
 ### 选项
@@ -125,7 +125,7 @@ literouter logs [OPTIONS]
 **示例**：
 ```bash
 # 实时跟踪警告和错误日志
-literouter logs --follow --level warn
+gale logs --follow --level warn
 ```
 
 ---
@@ -135,7 +135,7 @@ literouter logs --follow --level warn
 对整个系统的运行环境与配置进行深度体检，输出诊断报告：
 
 ```bash
-literouter doctor
+gale doctor
 ```
 
 **体检项包括**：
@@ -152,7 +152,7 @@ literouter doctor
 列出当前聚合器对外提供的所有逻辑模型：
 
 ```bash
-literouter models [OPTIONS]
+gale models [OPTIONS]
 ```
 
 ### 选项
@@ -168,8 +168,8 @@ literouter models [OPTIONS]
 查看运行中实例对指定模型采用的候选顺序和排序依据，不会发送上游请求：
 
 ```bash
-literouter explain <model>
-literouter --json explain <model>
+gale explain <model>
+gale --json explain <model>
 ```
 
 结果包含候选中转站、上游模型名、权重、熔断状态和当前路由策略。预览不会推进加权轮询状态；未提供具体会话，因此不包含会话亲和调整。
@@ -182,17 +182,17 @@ literouter --json explain <model>
 
 ### 1. 列出所有中转站
 ```bash
-literouter providers list
+gale providers list
 ```
 
 ### 2. 测试中转站连通性
 ```bash
-literouter providers test <provider-id>
+gale providers test <provider-id>
 ```
 
 ### 3. 添加新中转站
 ```bash
-literouter providers add <id> \
+gale providers add <id> \
   --base-url https://api.deepseek.com/v1 \
   --name "DeepSeek 官方" \
   --key-env DEEPSEEK_API_KEY \
@@ -209,7 +209,7 @@ literouter providers add <id> \
 - `--region <r>`：Bedrock 的 AWS 区域（**必填**），或 Vertex 的位置；
 - `--project <p>` / `--credentials-file <path>`：Vertex 的项目 ID 与 service-account JSON 路径（都**必填**）；
 - `--aws-access-key <k>` / `--aws-secret-key <k>` / `--aws-session-token <t>`：Bedrock 的 SigV4 凭据（前两项**必填**），支持 `${VAR}` 引用且只在签名瞬间解析；
-- `--max-concurrent <n>` / `--rpm <n>`：**中转站侧**保护上限，约束的是 literouter 自己往这个站发多少（0 表示不限）。满站会被跳过并尝试下一个候选，而不是判定为故障；
+- `--max-concurrent <n>` / `--rpm <n>`：**中转站侧**保护上限，约束的是 gale 自己往这个站发多少（0 表示不限）。满站会被跳过并尝试下一个候选，而不是判定为故障；
 - `--price-in <n>` / `--price-out <n>`：该中转站默认的输入 / 输出每百万 token 单价（美元，0 表示不填/不计入）；
 - `--model-price <model=in:out|model=price>`：为特定模型单独设置差异化单价（可重复指定），例如 `--model-price gpt-4o=2.5:10.0 --model-price gpt-4o-mini=0.15:0.60`。未单独配置的模型回退到默认单价；
 - `--group <name>`：为中转站打上逻辑分组标签（可重复指定，多对多标签），供路由规则中的 `@group` 按组选站与故障转移。
@@ -218,20 +218,20 @@ literouter providers add <id> \
 
 ### 4. 管理中转站分组
 ```bash
-literouter providers groups <provider-id> --add primary --add fast
-literouter providers groups <provider-id> --remove fast
-literouter providers groups <provider-id> --clear
+gale providers groups <provider-id> --add primary --add fast
+gale providers groups <provider-id> --remove fast
+gale providers groups <provider-id> --clear
 ```
 
 ### 5. 启用 / 禁用中转站
 ```bash
-literouter providers enable <provider-id>
-literouter providers disable <provider-id>
+gale providers enable <provider-id>
+gale providers disable <provider-id>
 ```
 
 ### 6. 删除中转站
 ```bash
-literouter providers remove <provider-id>
+gale providers remove <provider-id>
 ```
 
 ---
@@ -242,18 +242,18 @@ literouter providers remove <provider-id>
 
 ### 1. 列出所有路由
 ```bash
-literouter routes list
+gale routes list
 ```
 
 ### 2. 添加或更新路由
 ```bash
 # 将 gpt-4o 路由到 openai-official，并以 backup-relay 兜底
-literouter routes add gpt-4o \
+gale routes add gpt-4o \
   --target openai-official:gpt-4o-2024-08-06 \
   --target backup-relay
 
 # 支持通配符、* 模型捕获映射、按分组（@group）、转发到另一条路由（route:<name>）及局部策略覆盖
-literouter routes add "claude-*" \
+gale routes add "claude-*" \
   --policy round_robin \
   --target "@anthropic-pool:claude-*|fastest" \
   --target "azure-ai:claude-*-azure" \
@@ -262,13 +262,13 @@ literouter routes add "claude-*" \
 
 ### 3. 启用 / 禁用路由
 ```bash
-literouter routes enable gpt-4o
-literouter routes disable gpt-4o
+gale routes enable gpt-4o
+gale routes disable gpt-4o
 ```
 
 ### 4. 删除路由
 ```bash
-literouter routes remove gpt-4o
+gale routes remove gpt-4o
 ```
 
 ---
@@ -279,34 +279,34 @@ literouter routes remove gpt-4o
 
 ```bash
 # 输出当前解析出的配置文件绝对路径
-literouter config path
+gale config path
 
 # 在控制台打印当前磁盘上的配置文件原始内容
-literouter config show
+gale config show
 
 # 在默认路径生成包含示例的初始配置文件
-literouter config init
+gale config init
 # 若文件已存在，使用 --force 强制覆盖：
-literouter config init --force
+gale config init --force
 
 # 校验当前配置文件合法性并输出诊断清单
-literouter config validate
+gale config validate
 
 # 把旧版 schema 的配置改写到当前 schema（加载时已在内存中迁移，这条命令是把它写回磁盘）
-literouter config migrate
+gale config migrate
 
 # 导出整份配置（含引用形式的密钥，绝不解引用），省略文件或写 `-` 输出到标准输出
-literouter config export backup.json
-literouter config export - > backup.json
+gale config export backup.json
+gale config export - > backup.json
 
 # 加载整份配置，或只把文件里点名的中转站/路由合并进当前配置
-literouter config load backup.json
-literouter config load new-relays.json --merge
+gale config load backup.json
+gale config load new-relays.json --merge
 # 只校验并报告，不写入
-literouter config load backup.json --dry-run
+gale config load backup.json --dry-run
 ```
 
-**关于 schema 迁移**：`schema` 字段记录配置结构版本。加载时会把旧版文档迁移到当前版本，并在 `config migrate` 里逐条报告改了什么：schema 1→2 把 `openai_compatible` / `openai_chat` 归一为 `openai`；schema 2→3 移除分发时代的字段（`clients`、`server.language`、`server.ui_scale`、`providers[].groups`），并逐条说明丢弃了什么。反过来，**来自更新版本 literouter 的配置会被拒绝加载**，而不是"读进来、丢掉不认识的字段、下次保存时写没"——后者才是真正的静默损坏。
+**关于 schema 迁移**：`schema` 字段记录配置结构版本。加载时会把旧版文档迁移到当前版本，并在 `config migrate` 里逐条报告改了什么：schema 1→2 把 `openai_compatible` / `openai_chat` 归一为 `openai`；schema 2→3 移除分发时代的字段（`clients`、`server.language`、`server.ui_scale`、`providers[].groups`），并逐条说明丢弃了什么。反过来，**来自更新版本 gale 的配置会被拒绝加载**，而不是"读进来、丢掉不认识的字段、下次保存时写没"——后者才是真正的静默损坏。
 
 **关于 `--merge`**：按 id 合并。文件里点名的中转站和路由会替换同名的既有条目，其余保持不动。这正是"把我手上这份配置里再加三个中转站"这种操作，整文件替换表达不了。
 
@@ -317,8 +317,8 @@ literouter config load backup.json --dry-run
 把**同一个问题**发给所有可服务该模型的中转站，用来回答"哪家更快、哪家更贵"：
 
 ```bash
-literouter bench --model gpt-4o
-literouter bench --model gpt-4o --runs 3 --json
+gale bench --model gpt-4o
+gale bench --model gpt-4o --runs 3 --json
 ```
 
 | 选项 | 说明 |
@@ -338,10 +338,10 @@ literouter bench --model gpt-4o --runs 3 --json
 
 ```bash
 # 看策略会把它发给谁、结果如何
-literouter replay --file request.json
+gale replay --file request.json
 
 # 指定中转站，并打印回答正文
-literouter replay --file request.json --provider openai-official --show
+gale replay --file request.json --provider openai-official --show
 ```
 
 请求体从文件读取是刻意的：日志里的报文已被截断并脱敏，拿它重放会发出**与原请求不同**的请求，比不重放更糟。

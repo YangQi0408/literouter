@@ -6,7 +6,7 @@ operator== makes a 24-byte type trivially equality comparable, so
 std::ranges::find over a vector of it goes through MSVC's _Find_vectorized,
 whose static_assert admits only 1/2/4/8-byte elements. HuxerUI 0.5.5 declares
 exactly that shape on detail::NodeExtensionHandle, so its own sources fail to
-compile before literouter's code is reached.
+compile before gale's code is reached.
 
 Spelling the comparison out keeps the semantics and drops the type out of the
 vectorized path. That is the whole of the upstream pull request; this script

@@ -3,7 +3,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -31,7 +31,7 @@ struct ModelRow {
     std::vector<Hop> hops;
 };
 
-bool hasEnabledGroupMember(const literouter::AppConfig &config, std::string_view group) {
+bool hasEnabledGroupMember(const gale::AppConfig &config, std::string_view group) {
     for (const auto &provider : config.providers) {
         if (provider.enabled &&
             std::ranges::find(provider.groups, group) != provider.groups.end()) {
@@ -41,9 +41,9 @@ bool hasEnabledGroupMember(const literouter::AppConfig &config, std::string_view
     return false;
 }
 
-std::vector<Hop> passThroughProviders(const literouter::AppConfig &config,
+std::vector<Hop> passThroughProviders(const gale::AppConfig &config,
                                       const std::string &model) {
-    std::vector<const literouter::ProviderConfig *> candidates;
+    std::vector<const gale::ProviderConfig *> candidates;
     for (const auto &provider : config.providers) {
         if (!provider.enabled) {
             continue;
@@ -61,12 +61,12 @@ std::vector<Hop> passThroughProviders(const literouter::AppConfig &config,
     return hops;
 }
 
-std::vector<ModelRow> buildRows(const literouter::AppConfig &config, bool showAll = false) {
+std::vector<ModelRow> buildRows(const gale::AppConfig &config, bool showAll = false) {
     std::vector<ModelRow> rows;
     for (const auto &model : showAll ? config.allModels() : config.logicalModels()) {
         ModelRow row;
         row.model = model;
-        if (const literouter::RouteConfig *route = config.route(model); route != nullptr) {
+        if (const gale::RouteConfig *route = config.route(model); route != nullptr) {
             row.source = route->enabled ? "route" : "route (disabled)";
             row.policy = route->policy;
             row.enabled = route->enabled;
@@ -75,11 +75,11 @@ std::vector<ModelRow> buildRows(const literouter::AppConfig &config, bool showAl
                 if (!target.group.empty()) {
                     hop_enabled = hasEnabledGroupMember(config, target.group);
                 } else if (!target.route.empty()) {
-                    const literouter::RouteConfig *ref = config.route(target.route);
+                    const gale::RouteConfig *ref = config.route(target.route);
                     if (ref == nullptr) ref = config.matchRoute(target.route);
                     hop_enabled = ref != nullptr && ref->enabled;
                 } else {
-                    const literouter::ProviderConfig *provider = config.provider(target.provider);
+                    const gale::ProviderConfig *provider = config.provider(target.provider);
                     hop_enabled = provider != nullptr && provider->enabled;
                 }
                 row.hops.push_back(Hop{.provider = target.provider,
@@ -132,7 +132,7 @@ void runModels(Context &ctx, bool showAll = false) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = storeOpt->config();
+    const gale::AppConfig &config = storeOpt->config();
     const std::vector<ModelRow> rows = buildRows(config, showAll);
 
     if (ctx.json) {
@@ -164,8 +164,8 @@ void runModels(Context &ctx, bool showAll = false) {
     }
 
     if (rows.empty()) {
-        printInfo("no logical models: add a relay with `literouter providers add`, or a route "
-                  "with `literouter routes add`");
+        printInfo("no logical models: add a relay with `gale providers add`, or a route "
+                  "with `gale routes add`");
         return;
     }
 
@@ -188,7 +188,7 @@ struct ModelsOptions {
 void register_models(CLI::App &root, Context &ctx) {
     auto opts = std::make_shared<ModelsOptions>();
     CLI::App *sub = root.add_subcommand(
-        "models", std::string(literouter::i18n::tr("List every logical model and the ordered relays that can serve it")));
+        "models", std::string(gale::i18n::tr("List every logical model and the ordered relays that can serve it")));
     sub->add_flag("-a,--all", opts->all,
                   lrcli::tr("Include unrouted provider models in pass-through mode"));
     sub->fallthrough();

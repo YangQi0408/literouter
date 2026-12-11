@@ -39,8 +39,8 @@ def exercise(binary, status, body):
                     # The overview reads `/v1/models` beside `/status` so it can
                     # name the models a client may ask for. Anything else here
                     # would be a page fetching what it does not draw.
-                    assert paths[0] == "/__literouter/status", paths
-                    assert set(paths[1:]) <= {"/__literouter/v1/models"}, paths
+                    assert paths[0] == "/__gale/status", paths
+                    assert set(paths[1:]) <= {"/__gale/v1/models"}, paths
                 finally:
                     window.terminate()
         finally:

@@ -15,7 +15,7 @@
 | 项目 | 值 |
 |---|---|
 | 构建工具链 | mcpp 2026.11.27.1，clang llvm@22.1.8，libc++，C++23 |
-| 干净源码副本 | `~/.cache/literouter-clean`，HuxerUI 固定 rev `f52ce2e0…`，无 `/tmp` 依赖 |
+| 干净源码副本 | `~/.cache/gale-clean`，HuxerUI 固定 rev `f52ce2e0…`，无 `/tmp` 依赖 |
 | 界面驱动 | 私有 `Xwayland` + `ctypes` 直调 `libX11`/`libXtst`（本机无 `xdotool`） |
 | 托盘测试 | 私有 `dbus-daemon` + 假 `StatusNotifierWatcher`，不碰操作员桌面 |
 | 文件选择器 | 私有 `org.freedesktop.portal.FileChooser`（`fake_file_portal.py`） |
@@ -46,7 +46,7 @@
 | **新增**中转站 | 完整表单，默认启用 | `ui_crud.py` 步骤 1：1 次 PUT，`providers` 变为 `primary/extra` |
 | **编辑**全部字段 | 表单含协议、路径、超时、并发、限速、价格、分组、请求头 | `ui_crud.py` 步骤 2：`base_url` 改为 `/v2`、`priority` 改为 7，id 不变 |
 | **删除**中转站 | 二次确认 + 影响面计数 | `ui_crud.py` 步骤 5：`providers == ["primary"]` |
-| 探测中转站 | 同左，点击行内 Probe 后展示可达性、状态码、延迟和模型数 | `ui_crud.py` 步骤 2：窗口点击 `(810,262)`，`POST /__literouter/probe` body 为 `{"provider":"extra"}`，断言探测后无写请求；截图 `04b-probe-result.png` |
+| 探测中转站 | 同左，点击行内 Probe 后展示可达性、状态码、延迟和模型数 | `ui_crud.py` 步骤 2：窗口点击 `(810,262)`，`POST /__gale/probe` body 为 `{"provider":"extra"}`，断言探测后无写请求；截图 `04b-probe-result.png` |
 | 密钥脱敏、`${VAR}` 原样保留 | 空 `api_key` 表示「保留原值」，从不发 `api_key_clear` | `ui_e2e.py` 重命名断言 `api_key==""`；`test_console.cpp`「renaming a provider preserves the stored secret」 |
 
 ### 1.3 路由
@@ -78,7 +78,7 @@
 | 卸载 | 同左 | `ui_e2e.py` |
 | 登录（OAuth）与**取消** | 同左，真实窗口里填回调地址并完成；取消携带会话 id | `ui_e2e.py`：`13-login-dialog.png`、`13b-login-callback.png`、`13c-login-complete.png`；断言 `login/start` → `login/cancel` → 再次 `login/start` → `login/complete`，body 含 `id == "s1"` 与回调 URL |
 | 插件选项（JSON） | 同左，格式非法时留在本地不发送 | `ui_crud.py` 步骤 8：POST body `{"id":"claude-code","options":{"model":"opus"}}` |
-| **本地安装** | 目录选择器（portal）选解包目录，桌面端读取 `.js`/`.mjs`/`.json` 后上传 | `ui_config.py`：私有 portal 返回 `plugin-src`，断言 `POST /__literouter/plugins/install` body 的 `files` 含 `literouter.json` 与 `index.mjs` 原文，且不含 `folder` 路径；截图 `07-install-chosen.png`、`08-installed.png` |
+| **本地安装** | 目录选择器（portal）选解包目录，桌面端读取 `.js`/`.mjs`/`.json` 后上传 | `ui_config.py`：私有 portal 返回 `plugin-src`，断言 `POST /__gale/plugins/install` body 的 `files` 含 `gale.json` 与 `index.mjs` 原文，且不含 `folder` 路径；截图 `07-install-chosen.png`、`08-installed.png` |
 | **插件预设** | 中转站页「从插件添加」，预设只填入编辑器，仍需显式保存 | `ui_plugins.py` 窗口点击 Demo relay 后保存，断言 PUT 中 `demo` 的 `base_url`/`protocol`/`models`，截图 `02-preset-dialog.png`、`03-preset-saved.png` |
 | **插件动作与面板** | 插件行动作按钮与 `providers`/`routes`/`settings` 面板入口 | `ui_plugins.py` 点击「检查健康」，断言 `POST /plugins/action` body 为 `{"id":"model-map","action":"health"}`；点击路由页面板后重新读取 `/plugins` 并打开同一选项对话框，截图 `05-plugin-action-result.png`、`07-panel-options.png` |
 | **model-map 预览** | 选项对话框内本地预览精确/正则/捕获/链式映射 | `ui_plugins.py` 在面板打开的选项草稿里输入 `gpt-4o` 并点预览，断言预览不产生任何写请求，截图 `08-model-map-preview.png`；`test_console.cpp` 规则单测 |
@@ -133,7 +133,7 @@ entry point that reproduces this launch」）。
 
 ## 4. 测试结果
 
-在干净源码副本 `~/.cache/literouter-clean` 上运行：
+在干净源码副本 `~/.cache/gale-clean` 上运行：
 
 | 命令 | 结果 |
 |---|---|

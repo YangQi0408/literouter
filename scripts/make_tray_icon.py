@@ -18,4 +18,4 @@ def make_icon(source: Path, output: Path):
 
 if __name__ == '__main__':
     root = Path(__file__).resolve().parents[1]
-    make_icon(root / 'desktop/assets/literouter.png', root / 'desktop/assets/literouter.ico')
+    make_icon(root / 'desktop/assets/gale.png', root / 'desktop/assets/gale.ico')

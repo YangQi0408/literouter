@@ -5,13 +5,13 @@ module;
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 
-module literouter.core;
+module gale.core;
 import std;
 import nlohmann.json;
 
 #include "lr_plugin_login.h"
 
-namespace literouter::detail {
+namespace gale::detail {
 namespace {
 using json = nlohmann::json;
 using namespace std::chrono_literals;
@@ -170,7 +170,7 @@ std::expected<json, std::string> PluginLogins::begin(std::string_view plugin, co
     if (plugin.empty()) {
         params.emplace("id_token_add_organizations", "true");
         params.emplace("codex_cli_simplified_flow", "true");
-        params.emplace("originator", "literouter");
+        params.emplace("originator", "gale");
     }
     session_ = Session{id, std::move(state), std::move(verifier), now + 5min, std::string{plugin}, oauth};
     return json{{"status", "pending"}, {"id", std::move(id)}, {"url", oauth.authorize_url + '?' + form(params)}, {"redirect_uri", oauth.redirect_uri}};
@@ -257,7 +257,7 @@ std::expected<ProviderConfig, std::string> PluginLogins::transport(const Provide
     out.protocol = "openai_responses";
     out.api_key = credential_->access;
     out.headers = {{"chatgpt-account-id", credential_->account}, {"openai-beta", "responses=experimental"},
-                   {"originator", "literouter"}};
+                   {"originator", "gale"}};
     return out;
 }
 
@@ -345,4 +345,4 @@ bool CodexEvents::feed(std::string_view bytes) {
 }
 
 const json &CodexEvents::response() const { return response_; }
-} // namespace literouter::detail
+} // namespace gale::detail

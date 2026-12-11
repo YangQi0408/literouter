@@ -4,7 +4,7 @@
 #include "gtk_transform_fix.hpp"
 
 import huxerui;
-import literouter.desktop;
+import gale.desktop;
 
 #if defined(_WIN32) && defined(_MSC_VER)
 #pragma comment(linker, "/subsystem:windows")

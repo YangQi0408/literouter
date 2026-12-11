@@ -1,4 +1,4 @@
-// `literouter bench` — one prompt, every relay that could serve it, side by
+// `gale bench` — one prompt, every relay that could serve it, side by
 // side. The numbers an operator otherwise guesses at: how long each relay takes
 // to answer the same question, and what it charges for the tokens it reports.
 //
@@ -15,7 +15,7 @@
 #include <algorithm>
 #include <numeric>
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -58,7 +58,7 @@ std::string benchBody(const std::string &model, const std::string &prompt, int m
     return dumpJson(body);
 }
 
-BenchRow runBench(const literouter::ProviderConfig &provider, const literouter::Candidate &candidate,
+BenchRow runBench(const gale::ProviderConfig &provider, const gale::Candidate &candidate,
                   const BenchOptions &opts) {
     BenchRow row;
     row.provider = provider.id;
@@ -68,15 +68,15 @@ BenchRow runBench(const literouter::ProviderConfig &provider, const literouter::
     // A relay that speaks another protocol needs the request translated first;
     // for OpenAI-compatible relays adaptChatRequest() hands the body back as it
     // is, so this is one path rather than two.
-    const std::string payload = literouter::adaptChatRequest(provider, row.upstreamModel, chat_body,
+    const std::string payload = gale::adaptChatRequest(provider, row.upstreamModel, chat_body,
                                                              /*stream=*/false);
-    const std::string path = literouter::resolveChatPath(provider, row.upstreamModel,
+    const std::string path = gale::resolveChatPath(provider, row.upstreamModel,
                                                          /*stream=*/false);
 
     double total_latency = 0.0;
     for (int run = 0; run < opts.runs; ++run) {
-        const literouter::UpstreamResult result =
-            literouter::upstreamPost(provider, path, payload, opts.timeout);
+        const gale::UpstreamResult result =
+            gale::upstreamPost(provider, path, payload, opts.timeout);
         ++row.runs;
         if (!result.ok) {
             ++row.failures;
@@ -88,8 +88,8 @@ BenchRow runBench(const literouter::ProviderConfig &provider, const literouter::
         if (row.latencyMin == 0.0 || result.latency_ms < row.latencyMin) {
             row.latencyMin = result.latency_ms;
         }
-        literouter::ProviderStat usage;
-        literouter::ProxyServer::accumulateUsage(result.body, usage);
+        gale::ProviderStat usage;
+        gale::ProxyServer::accumulateUsage(result.body, usage);
         row.promptTokens += usage.tokens_prompt;
         row.completionTokens += usage.tokens_completion;
         if (result.status < 200 || result.status >= 300) {
@@ -100,7 +100,7 @@ BenchRow runBench(const literouter::ProviderConfig &provider, const literouter::
         row.latencyAvg = total_latency / static_cast<double>(row.runs);
     }
     const auto [p_in, p_out] = provider.pricesFor(opts.model);
-    row.cost = literouter::estimateCost(p_in, p_out, row.promptTokens,
+    row.cost = gale::estimateCost(p_in, p_out, row.promptTokens,
                                         row.completionTokens);
     return row;
 }
@@ -112,16 +112,16 @@ void runBench(Context &ctx, const BenchOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = store->config();
+    const gale::AppConfig &config = store->config();
 
     if (opts.model.empty()) {
         printError("bench needs the model to ask every relay for");
-        printHint("`literouter models list` shows what the configured relays advertise");
+        printHint("`gale models list` shows what the configured relays advertise");
         ctx.exitCode = kExitConfig;
         return;
     }
 
-    const std::vector<literouter::Candidate> chain = routingOrder(config, opts.model);
+    const std::vector<gale::Candidate> chain = routingOrder(config, opts.model);
     if (chain.empty()) {
         printError(std::format("no relay can serve `{}`", opts.model));
         printHint("add it to a route, or list it in a relay's `models` array");
@@ -132,7 +132,7 @@ void runBench(Context &ctx, const BenchOptions &opts) {
     if (ctx.json) {
         json rows = json::array();
         for (const auto &candidate : chain) {
-            const literouter::ProviderConfig *provider = config.provider(candidate.provider);
+            const gale::ProviderConfig *provider = config.provider(candidate.provider);
             if (provider == nullptr) {
                 continue;
             }
@@ -162,16 +162,16 @@ void runBench(Context &ctx, const BenchOptions &opts) {
                           opts.runs, opts.model));
     std::cout.flush();
     Table table;
-    table.column(literouter::i18n::tr("RELAY"));
-    table.column(literouter::i18n::tr("STATUS"));
-    table.column(literouter::i18n::tr("LATENCY"), Align::Right);
-    table.column(literouter::i18n::tr("BEST"), Align::Right);
-    table.column(literouter::i18n::tr("TOKENS"), Align::Right);
-    table.column(literouter::i18n::tr("COST"), Align::Right);
+    table.column(gale::i18n::tr("RELAY"));
+    table.column(gale::i18n::tr("STATUS"));
+    table.column(gale::i18n::tr("LATENCY"), Align::Right);
+    table.column(gale::i18n::tr("BEST"), Align::Right);
+    table.column(gale::i18n::tr("TOKENS"), Align::Right);
+    table.column(gale::i18n::tr("COST"), Align::Right);
 
     std::vector<BenchRow> rows;
     for (const auto &candidate : chain) {
-        const literouter::ProviderConfig *provider = config.provider(candidate.provider);
+        const gale::ProviderConfig *provider = config.provider(candidate.provider);
         if (provider == nullptr) {
             continue;
         }
@@ -184,9 +184,9 @@ void runBench(Context &ctx, const BenchOptions &opts) {
                       : colorStatus(row.lastStatus,
                                     row.error.empty() ? std::format("{} failed", row.failures)
                                                       : row.error),
-                   ok ? literouter::humanMillis(row.latencyAvg) : "—",
-                   ok ? literouter::humanMillis(row.latencyMin) : "—",
-                   ok ? literouter::humanTokens(row.promptTokens + row.completionTokens) : "—",
+                   ok ? gale::humanMillis(row.latencyAvg) : "—",
+                   ok ? gale::humanMillis(row.latencyMin) : "—",
+                   ok ? gale::humanTokens(row.promptTokens + row.completionTokens) : "—",
                    row.cost > 0.0 ? std::format("${:.4f}", row.cost) : "—"});
         rows.push_back(std::move(row));
     }
@@ -205,7 +205,7 @@ void runBench(Context &ctx, const BenchOptions &opts) {
     });
     if (fastest != rows.end() && fastest->failures == 0) {
         printInfo(std::format("fastest: {} ({})", fastest->provider,
-                              literouter::humanMillis(fastest->latencyAvg)));
+                              gale::humanMillis(fastest->latencyAvg)));
     }
     if (cheapest != rows.end() && cheapest->cost > 0.0) {
         printInfo(std::format("cheapest here: {} (${:.4f})", cheapest->provider, cheapest->cost));
@@ -228,7 +228,7 @@ void runBench(Context &ctx, const BenchOptions &opts) {
 void register_bench(CLI::App &root, Context &ctx) {
     auto opts = std::make_shared<BenchOptions>();
     CLI::App *sub = root.add_subcommand(
-        "bench", std::string(literouter::i18n::tr("Ask every relay that serves a model the same "
+        "bench", std::string(gale::i18n::tr("Ask every relay that serves a model the same "
                                                   "question")));
     sub->add_option("--model", opts->model, lrcli::tr("Model to benchmark (required)"));
     sub->add_option("--prompt", opts->prompt,

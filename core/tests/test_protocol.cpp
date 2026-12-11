@@ -3,24 +3,24 @@
 #include "lr_test_check.h"
 
 import nlohmann.json;
-import literouter.core;
+import gale.core;
 
 namespace {
 
 using json = nlohmann::json;
 
-using literouter::ProviderConfig;
-using literouter::resolveChatPath;
-using literouter::resolveModelsPath;
-using literouter::adaptChatRequest;
-using literouter::adaptChatResponse;
-using literouter::adaptResponsesToChat;
-using literouter::adaptChatToResponses;
-using literouter::adaptAnthropicToChat;
-using literouter::adaptGeminiToChat;
-using literouter::adaptChatToAnthropic;
-using literouter::adaptChatToGemini;
-using literouter::StreamProtocolAdapter;
+using gale::ProviderConfig;
+using gale::resolveChatPath;
+using gale::resolveModelsPath;
+using gale::adaptChatRequest;
+using gale::adaptChatResponse;
+using gale::adaptResponsesToChat;
+using gale::adaptChatToResponses;
+using gale::adaptAnthropicToChat;
+using gale::adaptGeminiToChat;
+using gale::adaptChatToAnthropic;
+using gale::adaptChatToGemini;
+using gale::StreamProtocolAdapter;
 
 void testResolvePaths() {
     LR_GROUP("resolveChatPath and resolveModelsPath");
@@ -341,7 +341,7 @@ void testResponsesWireContract() {
 
 void testResponsesStateStrip() {
     LR_GROUP("stripResponsesState removes the state an Azure resource binds to itself");
-    using literouter::stripResponsesState;
+    using gale::stripResponsesState;
 
     // The shape a real Codex turn sends: items carry server ids, the reasoning
     // item carries the encrypted chain, and the request names the previous
@@ -1022,8 +1022,8 @@ void testReasoningMapping() {
 
 void testStreamUsageObserver() {
     LR_GROUP("StreamUsageObserver reads the counts each protocol hides in its tail");
-    using literouter::StreamUsageObserver;
-    using literouter::TokenUsage;
+    using gale::StreamUsageObserver;
+    using gale::TokenUsage;
     // A predicate rather than a pair the assertions compare: a comma (or a
     // braced initializer) inside a macro argument is a second argument, and both
     // would have to be parenthesized at every call site.
@@ -1370,9 +1370,9 @@ void testNewOutboundPaths() {
     LR_GROUP("azure, vertex, ollama and bedrock resolve their own paths");
     // A named predicate because the assertion helpers overload on string and
     // integer only, and an enum would silently pick the integer one.
-    const auto shapeIs = [](std::string_view protocol, literouter::WireShape expected,
+    const auto shapeIs = [](std::string_view protocol, gale::WireShape expected,
                             std::string_view what) {
-        LR_CHECK_MSG(literouter::wireShapeOf(protocol) == expected, std::string{what});
+        LR_CHECK_MSG(gale::wireShapeOf(protocol) == expected, std::string{what});
     };
 
     {
@@ -1390,7 +1390,7 @@ void testNewOutboundPaths() {
         azure.chat_path = "/custom";
         LR_CHECK_EQ(resolveChatPath(azure, "gpt-4o", false), "/custom");
         // Azure speaks OpenAI's JSON, so a body needs no conversion.
-        shapeIs("azure", literouter::WireShape::OpenAi, "azure shape");
+        shapeIs("azure", gale::WireShape::OpenAi, "azure shape");
     }
     {
         ProviderConfig vertex;
@@ -1408,7 +1408,7 @@ void testNewOutboundPaths() {
         LR_CHECK_EQ(resolveModelsPath(vertex),
                     "/v1beta/projects/demo/locations/europe-west4/publishers/google/models");
         // Vertex is Gemini's JSON behind a different path and a bearer token.
-        shapeIs("vertex", literouter::WireShape::Gemini, "vertex shape");
+        shapeIs("vertex", gale::WireShape::Gemini, "vertex shape");
         const json out = json::parse(
             adaptChatRequest(vertex, "gemini-2.0-flash",
                              R"({"messages":[{"role":"user","content":"hi"}],"temperature":0.5})",
@@ -1423,7 +1423,7 @@ void testNewOutboundPaths() {
         ollama.protocol = "ollama";
         LR_CHECK_EQ(resolveChatPath(ollama, "llama3", false), "/api/chat");
         LR_CHECK_EQ(resolveModelsPath(ollama), "/api/tags");
-        shapeIs("ollama", literouter::WireShape::Ollama, "ollama shape");
+        shapeIs("ollama", gale::WireShape::Ollama, "ollama shape");
     }
     {
         ProviderConfig bedrock;
@@ -1433,15 +1433,15 @@ void testNewOutboundPaths() {
         LR_CHECK_EQ(resolveChatPath(bedrock, "anthropic.claude-3-5-sonnet-20241022-v2:0", false),
                     "/model/anthropic.claude-3-5-sonnet-20241022-v2:0/converse");
         LR_CHECK_EQ(resolveChatPath(bedrock, "m", true), "/model/m/converse-stream");
-        shapeIs("bedrock", literouter::WireShape::Bedrock, "bedrock shape");
+        shapeIs("bedrock", gale::WireShape::Bedrock, "bedrock shape");
     }
     // Every protocol name maps to a shape, and the aliases still mean OpenAI.
-    shapeIs("openai_compatible", literouter::WireShape::OpenAi, "openai_compatible shape");
-    shapeIs("openai_chat", literouter::WireShape::OpenAi, "openai_chat shape");
-    shapeIs("openai", literouter::WireShape::OpenAi, "openai shape");
-    shapeIs("", literouter::WireShape::OpenAi, " shape");
-    shapeIs("ANTHROPIC", literouter::WireShape::Anthropic, "ANTHROPIC shape");
-    shapeIs("openai_responses", literouter::WireShape::Responses, "openai_responses shape");
+    shapeIs("openai_compatible", gale::WireShape::OpenAi, "openai_compatible shape");
+    shapeIs("openai_chat", gale::WireShape::OpenAi, "openai_chat shape");
+    shapeIs("openai", gale::WireShape::OpenAi, "openai shape");
+    shapeIs("", gale::WireShape::OpenAi, " shape");
+    shapeIs("ANTHROPIC", gale::WireShape::Anthropic, "ANTHROPIC shape");
+    shapeIs("openai_responses", gale::WireShape::Responses, "openai_responses shape");
 }
 
 void testOllamaAdaptation() {
@@ -1503,7 +1503,7 @@ void testOllamaAdaptation() {
         LR_CHECK_EQ(out["usage"]["completion_tokens"], 3);
         LR_CHECK_EQ(out["usage"]["total_tokens"], 10);
         // The counts are what makes a streamed answer billable rather than free.
-        LR_CHECK(literouter::tokenUsageReported(out.dump()));
+        LR_CHECK(gale::tokenUsageReported(out.dump()));
     }
     {
         ProviderConfig ollama;

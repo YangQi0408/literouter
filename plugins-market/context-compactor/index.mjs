@@ -59,7 +59,7 @@ function clip(text, limit) {
 function header(dropped, turns) {
   const messages = dropped === 1 ? 'message' : 'messages';
   const counted = turns === 1 ? 'model turn' : 'model turns';
-  return '[literouter compacted ' + dropped + ' earlier ' + messages + ' (' + turns + ' ' + counted +
+  return '[gale compacted ' + dropped + ' earlier ' + messages + ' (' + turns + ' ' + counted +
     ' in total) to stay under the session turn limit. Excerpts of the dropped part follow; ' +
     'ask for any detail that is missing.]';
 }

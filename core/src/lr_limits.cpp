@@ -10,11 +10,11 @@
 // breaker on a relay that is serving perfectly and just happens to be busy.
 module;
 
-module literouter.core;
+module gale.core;
 
 import std;
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -183,4 +183,4 @@ void UpstreamLimiter::reset() {
     }
 }
 
-} // namespace literouter
+} // namespace gale

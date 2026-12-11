@@ -18,11 +18,11 @@
 module;
 #include <openssl/sha.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 
-namespace literouter {
+namespace gale {
 
 struct ResponseCache::Impl {
     struct Entry {
@@ -72,7 +72,7 @@ std::string ResponseCache::keyFor(std::string_view protocol, std::string_view mo
     // appears in a body (and `\n` certainly does, in any prompt) would make two
     // different requests hash to the same key. The version prefix is what makes
     // a change to this scheme invalidate old entries instead of misreading them.
-    std::string material{"literouter-cache-v1"};
+    std::string material{"gale-cache-v1"};
     const auto append = [&material](std::string_view field) {
         material += std::format("\n{}:", field.size());
         material.append(field);
@@ -172,4 +172,4 @@ std::size_t ResponseCache::clear() {
     return cleared;
 }
 
-} // namespace literouter
+} // namespace gale

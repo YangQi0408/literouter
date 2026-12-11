@@ -6,14 +6,14 @@ module;
 
 #include "lr_http.h"
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
 
 #include "lr_dump.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -3215,4 +3215,4 @@ std::string applyCompactionSummary(std::string_view planned_body,
     return dumpJson(edited);
 }
 
-} // namespace literouter
+} // namespace gale

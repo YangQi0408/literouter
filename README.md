@@ -1,4 +1,4 @@
-# literouter
+# gale
 
 <p align="center">
   <strong>基于 C++23 与 mcpp 构建的本地高性能 AI 中转站聚合器与多协议网关</strong><br>
@@ -11,15 +11,15 @@
 
 ---
 
-## 什么是 literouter？
+## 什么是 gale？
 
-`literouter` 是一个面向个人开发者的本地 AI 网关。它对外提供统一的本地端点（默认 `http://127.0.0.1:8787`），对内根据你配置的策略将请求分发至各个上游模型中转站与官方 API。它是单用户工具：同一把 `server.api_key` 保护模型与管理接口，不提供账户、权限组或配额分发。
+`gale` 是一个面向个人开发者的本地 AI 网关。它对外提供统一的本地端点（默认 `http://127.0.0.1:8787`），对内根据你配置的策略将请求分发至各个上游模型中转站与官方 API。它是单用户工具：同一把 `server.api_key` 保护模型与管理接口，不提供账户、权限组或配额分发。
 
-将支持自定义 API 地址、且协议匹配的 AI 客户端、编程扩展或 Python/Node.js SDK 指向 `literouter`，即可集中配置模型别名、候选上游、限流与故障转移策略。具体客户端和厂商扩展仍需按场景验证；价格来自你填写的价目表，不会自动获取官方账单。
+将支持自定义 API 地址、且协议匹配的 AI 客户端、编程扩展或 Python/Node.js SDK 指向 `gale`，即可集中配置模型别名、候选上游、限流与故障转移策略。具体客户端和厂商扩展仍需按场景验证；价格来自你填写的价目表，不会自动获取官方账单。
 
 ```text
 ┌──────────────┐        ┌──────────────────────────────────────────────┐        ┌─────────────────────┐
-│ 客户端        │  ───▶  │  literouter :8787                            │  ───▶  │ 中转站 A (优先/官方) │
+│ 客户端        │  ───▶  │  gale :8787                            │  ───▶  │ 中转站 A (优先/官方) │
 │ (Cursor/     │  ◀───  │                                              │  ◀───  │                     │
 │  Claude/     │        │  多协议适配 · 响应头闸门 · 熔断自愈保护        │        ├─────────────────────┤
 │  OpenAI SDK) │        │  流式转发 · 模型价目表 · 请求遥测           │  ───▶  │ 中转站 B (低价/备用) │
@@ -30,30 +30,30 @@
 
 ## 🚀 安装
 
-`literouter` 有两种形态，先选一种再装：
+`gale` 有两种形态，先选一种再装：
 
 | 形态 | 适合谁 | 长什么样 |
 |---|---|---|
 | **桌面应用** | 日常自己用 | 双击图标 → 自动起网关 + 打开原生控制台窗口 → 驻留系统托盘 |
-| **命令行网关** | 服务器 / 脚本 / 容器 | `literouter serve` 前台运行，供 systemd、Docker 或其他程序调用 |
+| **命令行网关** | 服务器 / 脚本 / 容器 | `gale serve` 前台运行，供 systemd、Docker 或其他程序调用 |
 
 两者共用同一份配置和同一套核心，装哪个都不影响另一个。
 
 ### 方式 1：桌面应用（推荐给个人用户）
 
-去 [GitHub Releases](https://github.com/YangQi0408/literouter/releases) 下载对应平台的文件：
+去 [GitHub Releases](https://github.com/YangQi0408/gale/releases) 下载对应平台的文件：
 
 | 平台 | 下载 | 怎么用 |
 |---|---|---|
-| **macOS** (Apple Silicon，14+) | `literouter-<版本>-macos-arm64-app.zip` | 解压，把 `literouter.app` 拖进「应用程序」，双击；未公证版本需按系统提示允许打开 |
-| **Windows** (x86_64) | `literouter-<版本>-windows-x86_64-setup.exe` | 运行安装程序，从开始菜单启动 |
-| **Linux** (x86_64) | `literouter-<版本>-linux-x86_64.tar.gz` | 解压后运行其中的 `literouter-desktop` |
+| **macOS** (Apple Silicon，14+) | `gale-<版本>-macos-arm64-app.zip` | 解压，把 `gale.app` 拖进「应用程序」，双击；未公证版本需按系统提示允许打开 |
+| **Windows** (x86_64) | `gale-<版本>-windows-x86_64-setup.exe` | 运行安装程序，从开始菜单启动 |
+| **Linux** (x86_64) | `gale-<版本>-linux-x86_64.tar.gz` | 解压后运行其中的 `gale-desktop` |
 
 启动后，网关在**同一进程内**起跑，控制台就是应用自己的原生窗口，图标同时进入系统托盘。默认监听 `http://127.0.0.1:8787`；端口 `0` 与 HTTPS 使用实际端口及协议。**不需要浏览器**，也不再有网页界面。
 
 **关掉窗口不等于关掉网关**：窗口只是隐藏，网关继续服务（客户端不会断）。要真正停止，用托盘菜单的 **退出**。
 
-Linux 发布包的 `literouter-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
+Linux 发布包的 `gale-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
 `v0.7.0` 基于 Material Design 3 全面重构原生桌面控制台，新增浅色/深色主题与 EN/中文运行期实时切换、开关与分段选项即时保存、Canvas 流量趋势图、结构化路由与自动映射建议，以及六分区设置与 Linux GSettings 启动修复。升级说明见 [v0.7.0](docs/release-notes/v0.7.0.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
@@ -64,16 +64,16 @@ Linux 发布包的 `literouter-desktop` 是启动器，使用 `lib/desktop/` 下
 
 > **首次运行**会在默认路径生成配置模板，无需手动创建。
 >
-> **如果网关已经在跑**（比如你自己开了一个 `literouter serve`），用 `--port` 指向它即可连上，桌面应用只做客户端、退出时**不会**停掉那个不是它启动的网关。
+> **如果网关已经在跑**（比如你自己开了一个 `gale serve`），用 `--port` 指向它即可连上，桌面应用只做客户端、退出时**不会**停掉那个不是它启动的网关。
 
 #### 设为开机自启（可选，默认关闭）
 
 桌面应用**不会**自己注册启动项。需要时显式执行：
 
 ```bash
-literouter-desktop --autostart         # 添加登录自启，然后继续运行
-literouter-desktop --no-autostart      # 移除
-literouter-desktop --autostart-status  # 只查询
+gale-desktop --autostart         # 添加登录自启，然后继续运行
+gale-desktop --no-autostart      # 移除
+gale-desktop --autostart-status  # 只查询
 ```
 
 登录自启会加上 `--quiet`，只启动网关与托盘、不弹窗口；需要界面时点托盘 **显示窗口**。
@@ -84,28 +84,28 @@ literouter-desktop --autostart-status  # 只查询
 
 | 平台 | 位置 |
 |---|---|
-| Linux | `~/.config/autostart/literouter.desktop` |
-| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.literouter.plist` |
-| Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\literouter.lnk` |
+| Linux | `~/.config/autostart/gale.desktop` |
+| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.gale.plist` |
+| Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk` |
 
 **不写系统服务、不改 PATH、不开防火墙、不动注册表 Run 键。**
 
 ### 方式 2：命令行安装脚本（Linux / macOS）
 
-适合服务器或习惯命令行的用户。脚本安装的是 `literouter` CLI：
+适合服务器或习惯命令行的用户。脚本安装的是 `gale` CLI：
 
 ```bash
 # 装到 /usr/local/bin（需要 sudo）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
 
 # 装到当前用户目录，不需要 root
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # 同时注册为 systemd 系统服务（Linux）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 
 # 卸载（保留配置与遥测数据）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 **支持平台**：Linux x86_64、macOS Apple Silicon。Intel Mac 会被明确拒绝（提示用 Rosetta 或自行编译）。
@@ -115,11 +115,11 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/
 ### 方式 3：Windows 命令行安装（PowerShell）
 
 ```powershell
-# 装到 %LOCALAPPDATA%\literouter
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-windows.ps1)))
+# 装到 %LOCALAPPDATA%\gale
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1)))
 
 # 同时注册为计划任务（登录自启）
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 如果你已经装了桌面应用，`--service` 这条路径仍然独立可用——它适合「不要托盘、开机就跑」的场景。
@@ -128,7 +128,7 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/
 
 ```bash
 # 官方镜像，发布时由 CI 打包，秒级完成
-docker pull ghcr.io/yangqi0408/literouter:latest
+docker pull ghcr.io/yangqi0408/gale:latest
 
 # 一行命令拉起（端口绑回环，配置与状态持久化）
 docker compose up -d
@@ -151,8 +151,8 @@ mcpp build -p core -p cli --release
 构建产物位置：
 
 ```text
-target/<平台三元组>/<构建哈希>/bin/cli/literouter                # 命令行
-target/<平台三元组>/<构建哈希>/bin/desktop/literouter-desktop  # 桌面应用
+target/<平台三元组>/<构建哈希>/bin/cli/gale                # 命令行
+target/<平台三元组>/<构建哈希>/bin/desktop/gale-desktop  # 桌面应用
 ```
 
 ---
@@ -165,9 +165,9 @@ target/<平台三元组>/<构建哈希>/bin/desktop/literouter-desktop  # 桌面
 
 **装的命令行版本**：
 ```bash
-literouter serve
+gale serve
 ```
-> 服务将在 `http://127.0.0.1:8787` 启动监听。如果是首次运行，它会自动在默认路径创建配置模板（Linux/macOS 为 `~/.config/literouter/config.json`，Windows 为 `%APPDATA%\literouter\config.json`）。
+> 服务将在 `http://127.0.0.1:8787` 启动监听。如果是首次运行，它会自动在默认路径创建配置模板（Linux/macOS 为 `~/.config/gale/config.json`，Windows 为 `%APPDATA%\gale\config.json`）。
 
 ### 第 2 步：在桌面控制台里配置中转站
 
@@ -179,7 +179,7 @@ literouter serve
 - 🔄 **管理路由与映射**：指定请求模型（如 `gpt-4o`）优先使用哪个站，并在失败时自动切到备用站；
 - 🩺 **一键连通性探测**：即时测试各个上游中转站的连通性与可用模型。
 
-> 💡 *偏好命令行的用户也可以完全通过 CLI 完成配置：`literouter providers add <id> --base-url <url> --key-env <VAR>`。*
+> 💡 *偏好命令行的用户也可以完全通过 CLI 完成配置：`gale providers add <id> --base-url <url> --key-env <VAR>`。*
 
 Token 数以 `K/M/B/T` 简写（`B` 为十亿）。在总览、模型表、中转站指标或日志中，悬停或键盘聚焦带点状下划线的数字即可查看总计、输入与输出的千分位完整值；点击可固定展开，手机上点按查看。每行的复制按钮提供不带逗号的整数。按 Esc、关闭按钮或点击外部收起浮层；键盘可用 Tab 或下方向键进入浮层操作。
 
@@ -246,7 +246,7 @@ models:
 
 在大模型调用中，不同中转站、同一中转站下的不同模型（如 `gpt-4o` 与 `gpt-4o-mini`，或 `claude-3-5-sonnet` 与 `claude-3-5-haiku`）价格往往差异极大。
 
-`literouter` 提供了细粒度的**全局兜底定价**与**特定模型独立定价**机制：
+`gale` 提供了细粒度的**全局兜底定价**与**特定模型独立定价**机制：
 - **全局默认单价**：在中转站上配置 `price_in_per_million` 与 `price_out_per_million`，作为该中转站所有模型的基准单价；
 - **按模型单独定价 (`model_prices`)**：可为该站下的特定模型单独设置输入/输出单价；未单独配置的模型自动回退到全局默认单价；
 - **最便宜路由策略 (`routing_policy: "cheapest"`)**：根据当前模型在各候选中转站的已配置单价排序，不自动获取账单；会话亲和优先。
@@ -271,39 +271,39 @@ models:
 ## 🛠️ 常用 CLI 命令速查
 
 ```bash
-literouter serve                 # 启动前台网关代理服务（默认端口 8787）
-literouter status                # 查看当前网关状态与健康看板
-literouter logs -f               # 实时跟踪请求日志（类似 tail -f）
-literouter doctor                # 运行环境、网络连通性与配置深度体检
-literouter models                # 查看聚合后对外提供的所有模型与路由拓扑
-literouter providers list        # 列出所有已配置的上游中转站
-literouter providers add <id>    # 添加新中转站（支持 --model-price 等参数）
-literouter routes add <model>    # 配置显式模型路由与候选链路
-literouter bench --model gpt-4o  # 对比各中转站在同一模型上的真实延迟与费用
-literouter config validate       # 深度校验配置文件的正确性与安全性
+gale serve                 # 启动前台网关代理服务（默认端口 8787）
+gale status                # 查看当前网关状态与健康看板
+gale logs -f               # 实时跟踪请求日志（类似 tail -f）
+gale doctor                # 运行环境、网络连通性与配置深度体检
+gale models                # 查看聚合后对外提供的所有模型与路由拓扑
+gale providers list        # 列出所有已配置的上游中转站
+gale providers add <id>    # 添加新中转站（支持 --model-price 等参数）
+gale routes add <model>    # 配置显式模型路由与候选链路
+gale bench --model gpt-4o  # 对比各中转站在同一模型上的真实延迟与费用
+gale config validate       # 深度校验配置文件的正确性与安全性
 ```
 
 ### 桌面应用（托盘版）
 
-`desktop/` 是 **literouter 的桌面形态**：双击打开 → 网关在**同一进程内**启动 →
+`desktop/` 是 **gale 的桌面形态**：双击打开 → 网关在**同一进程内**启动 →
 原生控制台窗口出现 → 程序驻留系统托盘。界面是 C++ 直接绘制的窗口，不是网页。
 
 ```bash
 mcpp build -p desktop
-./target/*/*/bin/desktop/literouter-desktop
+./target/*/*/bin/desktop/gale-desktop
 ```
 
 托盘菜单只有 **显示窗口** 与 **退出** 两项。关窗只是隐藏，网关继续服务；
 **退出**才停止网关并结束进程——与旧版托盘的停机语义一致。
 
-**自启动是可选的，且默认不写入。** 需要时显式执行 `literouter-desktop --autostart`，
+**自启动是可选的，且默认不写入。** 需要时显式执行 `gale-desktop --autostart`，
 它只写**用户级**位置（Linux `~/.config/autostart`、macOS `~/Library/LaunchAgents`、
 Windows 启动文件夹），可手工删除、无需提权，不碰系统服务：
 
 ```bash
-literouter-desktop --autostart         # 添加登录自启，然后继续运行
-literouter-desktop --no-autostart      # 移除，然后继续运行
-literouter-desktop --autostart-status  # 只查询状态
+gale-desktop --autostart         # 添加登录自启，然后继续运行
+gale-desktop --no-autostart      # 移除，然后继续运行
+gale-desktop --autostart-status  # 只查询状态
 ```
 
 > 想要**无界面常驻**（开机即起、不依赖登录会话），那是 CLI 的显式选项：

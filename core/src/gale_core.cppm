@@ -1,25 +1,25 @@
-// literouter.core — the public surface of the routing engine.
+// gale.core — the public surface of the routing engine.
 //
 // Everything a front end needs lives here: the config model and its on-disk
 // form, the routing/failover decision layer, the HTTP proxy itself, and the
-// telemetry the console renders. `literouter.cli` imports this module and
+// telemetry the console renders. `gale.cli` imports this module and
 // nothing else from the engine.
 //
 // The module deliberately exports no third-party type. httplib and nlohmann's
 // json stay in the implementation units, so a front end can be rebuilt without
 // the proxy's dependency graph leaking into its own translation units.
-export module literouter.core;
+export module gale.core;
 
 export import std;
 
-export namespace literouter {
+export namespace gale {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Identity
 // ─────────────────────────────────────────────────────────────────────────────
 
 inline constexpr std::string_view kVersion = "0.7.0";
-inline constexpr std::string_view kUserAgent = "literouter/0.7.0";
+inline constexpr std::string_view kUserAgent = "gale/0.7.0";
 
 // The config schema this build reads and writes. Bumping it is what gives a
 // breaking rename somewhere to live: `migrateConfigJson` walks an older document
@@ -131,7 +131,7 @@ struct ProviderConfig {
     // stripResponsesState(). Ported from codex-strip-proxy by AnnaofArendelle
     // (https://github.com/AnnaofArendelle/codex-strip-proxy).
     bool strip_responses_state = false;
-    // Relay-side protection: this bounds what literouter itself sends to one
+    // Relay-side protection: this bounds what gale itself sends to one
     // relay. 0 disables each. A relay at its limit is skipped like an open breaker and
     // the next candidate is tried, so a busy relay degrades to a slower answer
     // rather than to a failure.
@@ -330,7 +330,7 @@ struct ServerConfig {
     // turn into a failed request.
     int compaction_timeout_sec = 30;
     // Automatically check GitHub Releases once on desktop startup. Manual
-    // checks (`literouter update` and the desktop Updates panel) still work
+    // checks (`gale update` and the desktop Updates panel) still work
     // when this is false.
     bool check_updates = true;
     // Prefer byte-identical mirrors in China (jsDelivr for trusted GitHub
@@ -384,7 +384,7 @@ struct AppConfig {
 //
 // Config lives with the user's other dotfiles ($XDG_CONFIG_HOME or
 // ~/.config); the pid file and any future cache live under the state dir.
-// LITEROUTER_CONFIG / LITEROUTER_STATE_DIR override both, which is what the
+// GALE_CONFIG / GALE_STATE_DIR override both, which is what the
 // test suite uses to stay off the real home directory.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -408,12 +408,12 @@ std::filesystem::path defaultPidPath(int port);
 // This is not cosmetic. mcpp builds compat:openssl from source into its own
 // prefix, so OpenSSL's COMPILED-IN default verify path points at that build
 // tree rather than at the machine's trust store — and every real relay is
-// https. Without this, `curl https://api.openai.com` answers while literouter
+// https. Without this, `curl https://api.openai.com` answers while gale
 // reports "upstream certificate rejected", which is exactly the kind of
 // difference that makes a tool feel broken.
 //
 // Resolution order, first hit wins:
-//   1. LITEROUTER_CA_BUNDLE
+//   1. GALE_CA_BUNDLE
 //   2. SSL_CERT_FILE, then CURL_CA_BUNDLE  (what the rest of the machine uses)
 //   3. the first well-known system bundle that exists
 // An empty result means "nothing found", and the TLS library keeps its own
@@ -455,7 +455,7 @@ struct UpstreamProxy {
 };
 
 // Resolution order, first hit wins:
-//   1. LITEROUTER_PROXY    — literouter's own override, wins over everything
+//   1. GALE_PROXY    — gale's own override, wins over everything
 //   2. HTTPS_PROXY, then https_proxy
 //   3. HTTP_PROXY,  then http_proxy    — what curl falls back to for https URLs
 // `NO_PROXY` / `no_proxy` is honoured separately and applies to all of them.
@@ -543,7 +543,7 @@ public:
     ConfigStore() = default;
 
     // Missing file is not an error: it yields `seedDefault()` and
-    // `existsOnDisk() == false`, so `literouter serve` on a fresh machine
+    // `existsOnDisk() == false`, so `gale serve` on a fresh machine
     // starts and says what to do next instead of refusing.
     static std::expected<ConfigStore, std::string> load(const std::filesystem::path &path);
     // Loads the default path.
@@ -604,7 +604,7 @@ private:
 // ─────────────────────────────────────────────────────────────────────────────
 // Upstream admission
 //
-// A per-relay gate on what literouter itself sends, which is a different
+// A per-relay gate on what gale itself sends, which is a different
 // question from whether a relay is healthy (Router). A relay can be perfectly
 // healthy and still be one
 // this proxy is already hammering with more concurrent streams than the operator
@@ -808,7 +808,7 @@ struct LogEntry {
     double ttfb_ms = 0.0;
     double stream_ms = 0.0;
     // Request and response sizes are different questions. `request_bytes` is
-    // what literouter sent upstream (or would have sent), while `bytes` remains
+    // what gale sent upstream (or would have sent), while `bytes` remains
     // the response size the console has always displayed.
     std::uint64_t request_bytes = 0;
     std::uint64_t bytes = 0;
@@ -1389,7 +1389,7 @@ public:
     int boundPort() const;
 
     // Path prefix for the management API the CLI attaches through.
-    static constexpr std::string_view kAdminPrefix = "/__literouter";
+    static constexpr std::string_view kAdminPrefix = "/__gale";
     static std::string adminUrl(const std::string &host, int port, std::string_view path);
     static std::string adminUrl(const ServerConfig &server, std::string_view path);
 
@@ -1405,7 +1405,7 @@ private:
 // ─────────────────────────────────────────────────────────────────────────────
 // Admin client
 //
-// What `literouter status` and `literouter log` use. Returns std::nullopt-ish
+// What `gale status` and `gale log` use. Returns std::nullopt-ish
 // results rather than throwing when nothing is listening — "no server running"
 // is the common case, not an exception.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1550,7 +1550,7 @@ void ensureLocalTimezone();
 // ─────────────────────────────────────────────────────────────────────────────
 
 enum class UpdateChannelKind {
-    Cli,     // standalone `literouter` binary
+    Cli,     // standalone `gale` binary
     Desktop, // desktop distribution (Linux tarball, macOS .app zip, Windows setup.exe)
 };
 
@@ -1594,8 +1594,8 @@ struct UpdateCheckOptions {
     std::string mirror;
     // When true, prefer jsDelivr before raw.githubusercontent.com for channel metadata.
     bool china_mirror = false;
-    // Optional overrides; empty falls back to LITEROUTER_UPDATE_API / GitHub Releases API
-    // and LITEROUTER_RELEASE_BASE.
+    // Optional overrides; empty falls back to GALE_UPDATE_API / GitHub Releases API
+    // and GALE_RELEASE_BASE.
     std::string api_base;
     std::string release_base;
     // Optional override for channel JSON base URL and attestation API base URL (mostly for tests).
@@ -1627,7 +1627,7 @@ struct UpdateApplyResult {
 // Returns the jsDelivr URL for trusted GitHub raw files, or empty if no byte-identical mirror applies.
 std::string chinaFirstUrl(std::string_view url);
 // Returns ordered candidate URLs to fetch: China mirror first when enabled, then official URL,
-// then optional fallback mirror when LITEROUTER_MIRRORS=on.
+// then optional fallback mirror when GALE_MIRRORS=on.
 std::vector<std::string> resolveSourceUrls(std::string_view url, bool china_mirror = false);
 // Validates a custom GitHub download mirror prefix (must be http:// or https:// with host, or empty/"off"/"direct").
 std::expected<void, std::string> validateUpdateMirror(std::string_view prefix);
@@ -1647,7 +1647,7 @@ std::expected<std::string, std::string> lookupSha256Sums(std::string_view sums_t
 std::expected<void, std::string> verifyBuildAttestationBundle(
     std::string_view bundle_json,
     std::string_view expected_sha256_hex,
-    std::string_view expected_repo = "YangQi0408/literouter",
+    std::string_view expected_repo = "YangQi0408/gale",
     std::string_view trusted_root_json = {});
 
 // SemVer X.Y.Z comparison (leading 'v' ignored). Returns -1, 0, or +1.
@@ -1717,4 +1717,4 @@ const char* tr(const char* text, Lang lang);
 
 } // namespace i18n
 
-} // namespace literouter
+} // namespace gale

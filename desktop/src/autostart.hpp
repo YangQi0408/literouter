@@ -1,4 +1,4 @@
-// Start literouter when the user signs in, as a user-scoped entry — never a
+// Start gale when the user signs in, as a user-scoped entry — never a
 // system service.
 //
 // The distinction is the whole point of this file. A system service installs
@@ -7,9 +7,9 @@
 // that draws a tray icon, because the icon has to attach to a session. Every
 // location below is one the user can delete by hand without sudo:
 //
-//   Linux    $XDG_CONFIG_HOME/autostart/literouter.desktop   (freedesktop)
-//   macOS    ~/Library/LaunchAgents/io.github.yangqi0408.literouter.plist
-//   Windows  %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\literouter.lnk
+//   Linux    $XDG_CONFIG_HOME/autostart/gale.desktop   (freedesktop)
+//   macOS    ~/Library/LaunchAgents/io.github.yangqi0408.gale.plist
+//   Windows  %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk
 //
 // Nothing here is called unless the user asks for it. The app never registers
 // itself on first launch: silently adding a login item is exactly the kind of
@@ -106,7 +106,7 @@ std::filesystem::path executablePath() {
     return std::filesystem::path{std::wstring{buffer, length}};
 #elif defined(__APPLE__)
     // NSGetExecutablePath gives the path the process was launched with, which
-    // inside a .app is Contents/MacOS/literouter. The autostart entry should
+    // inside a .app is Contents/MacOS/gale. The autostart entry should
     // name the bundle, not the inner binary, so the caller strips it — see
     // bundlePathFromExecutable below.
     uint32_t size = 0;
@@ -124,7 +124,7 @@ std::filesystem::path executablePath() {
 }
 
 #if defined(__APPLE__)
-// ~/Applications/literouter.app/Contents/MacOS/literouter -> ~/Applications/literouter.app
+// ~/Applications/gale.app/Contents/MacOS/gale -> ~/Applications/gale.app
 // LaunchServices wants the bundle: `open -a` on the inner binary would start a
 // second copy outside the bundle's identity, which is the problem the bundle
 // exists to avoid.
@@ -253,7 +253,7 @@ inline std::string autostartPath() {
     } else {
         return {};
     }
-    return base + "/autostart/literouter.desktop";
+    return base + "/autostart/gale.desktop";
 }
 
 inline AutostartStatus queryAutostart() {
@@ -300,7 +300,7 @@ inline AutostartStatus enableAutostart(const std::vector<std::string> &arguments
     const std::string contents =
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=literouter\n"
+        "Name=gale\n"
         "Comment=Local AI relay gateway\n"
         "Exec=" + command + "\n"
         "Terminal=false\n"
@@ -332,7 +332,7 @@ namespace {
 // LaunchAgents load from this directory at login, for this user only. The
 // system-wide /Library/LaunchAgents and /Library/LaunchDaemons are the ones
 // that would need sudo, and are deliberately not used.
-std::string launchAgentLabel() { return "io.github.yangqi0408.literouter"; }
+std::string launchAgentLabel() { return "io.github.yangqi0408.gale"; }
 } // namespace
 
 inline std::string autostartPath() {
@@ -442,7 +442,7 @@ inline std::string autostartPath() {
     if (folder.empty()) {
         return {};
     }
-    return (folder / "literouter.lnk").string();
+    return (folder / "gale.lnk").string();
 }
 
 inline AutostartStatus queryAutostart() {
@@ -490,7 +490,7 @@ inline AutostartStatus enableAutostart(const std::vector<std::string> &arguments
         link->Release();
         return {AutostartState::Unsupported, path, "cannot persist the shell link"};
     }
-    link->SetDescription(L"literouter");
+    link->SetDescription(L"gale");
     link->SetWorkingDirectory(self.parent_path().c_str());
 
     IPersistFile *file = nullptr;

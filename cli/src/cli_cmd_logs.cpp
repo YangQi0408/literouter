@@ -6,7 +6,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -28,7 +28,7 @@ struct LogsOptions {
     std::string level;
 };
 
-std::string entryModelRelay(const literouter::LogEntry &entry) {
+std::string entryModelRelay(const gale::LogEntry &entry) {
     if (entry.model.empty() && entry.provider.empty()) {
         return "—";
     }
@@ -41,19 +41,19 @@ std::string entryModelRelay(const literouter::LogEntry &entry) {
     return entry.model + " → " + entry.provider;
 }
 
-std::vector<literouter::LogEntry> filterByLevel(std::vector<literouter::LogEntry> entries,
+std::vector<gale::LogEntry> filterByLevel(std::vector<gale::LogEntry> entries,
                                                 const std::string &level) {
     if (level.empty()) {
         return entries;
     }
-    std::erase_if(entries, [&](const literouter::LogEntry &entry) { return entry.level != level; });
+    std::erase_if(entries, [&](const gale::LogEntry &entry) { return entry.level != level; });
     return entries;
 }
 
-json entriesJson(const std::vector<literouter::LogEntry> &entries) {
+json entriesJson(const std::vector<gale::LogEntry> &entries) {
     json array = json::array();
     for (const auto &entry : entries) {
-        json node = json::parse(literouter::toJsonString(entry), nullptr, false);
+        json node = json::parse(gale::toJsonString(entry), nullptr, false);
         if (!node.is_discarded()) {
             array.push_back(std::move(node));
         }
@@ -61,7 +61,7 @@ json entriesJson(const std::vector<literouter::LogEntry> &entries) {
     return array;
 }
 
-void renderEntries(const std::vector<literouter::LogEntry> &entries) {
+void renderEntries(const std::vector<gale::LogEntry> &entries) {
     if (entries.empty()) {
         printNote("  no log entries", false);
         return;
@@ -83,9 +83,9 @@ void renderEntries(const std::vector<literouter::LogEntry> &entries) {
                    entry.kind.empty() ? "—" : entry.kind,
                    entryModelRelay(entry),
                    entry.status == 0 ? "—" : colorStatus(entry.status, std::to_string(entry.status)),
-                   literouter::humanMillis(entry.latency_ms),
-                   literouter::humanBytes(entry.bytes),
-                   literouter::truncateUtf8(entry.message, 60)};
+                   gale::humanMillis(entry.latency_ms),
+                   gale::humanBytes(entry.bytes),
+                   gale::truncateUtf8(entry.message, 60)};
         table.row(std::move(row));
     }
     table.print();
@@ -93,7 +93,7 @@ void renderEntries(const std::vector<literouter::LogEntry> &entries) {
 
 // Explains an unreachable server and sets the exit-4 code. Shared by the one-shot
 // and follow paths so the message cannot drift.
-void reportUnreachable(Context &ctx, const literouter::AdminLogs &page, const std::string &url,
+void reportUnreachable(Context &ctx, const gale::AdminLogs &page, const std::string &url,
                        const std::string &configPath) {
     if (ctx.json) {
         json root = json::object();
@@ -103,7 +103,7 @@ void reportUnreachable(Context &ctx, const literouter::AdminLogs &page, const st
         std::println("{}", dumpJson(root, 2));
     } else {
         printError(std::format("cannot read the log from {} ({})", url, page.error));
-        printHint(std::format("start it with `literouter serve`, or pass --config pointing at the "
+        printHint(std::format("start it with `gale serve`, or pass --config pointing at the "
                               "file it uses (currently `{}`)",
                               configPath));
     }
@@ -121,10 +121,10 @@ void runLogs(Context &ctx, const LogsOptions &opts) {
     const std::string apiKey = storeOpt->config().server.api_key;
 
     if (!opts.follow) {
-        const literouter::AdminLogs page =
-            literouter::fetchLogs(url, opts.since, opts.limit, apiKey);
+        const gale::AdminLogs page =
+            gale::fetchLogs(url, opts.since, opts.limit, apiKey);
         if (!page.reachable) {
-            reportUnreachable(ctx, page, url, literouter::pathToUtf8(storeOpt->path()));
+            reportUnreachable(ctx, page, url, gale::pathToUtf8(storeOpt->path()));
             return;
         }
         const auto entries = filterByLevel(page.entries, opts.level);
@@ -152,8 +152,8 @@ void runLogs(Context &ctx, const LogsOptions &opts) {
     std::uint64_t since = opts.since;
     bool first = true;
     while (!g_stop_requested.load()) {
-        const literouter::AdminLogs page =
-            literouter::fetchLogs(url, since, opts.limit, apiKey);
+        const gale::AdminLogs page =
+            gale::fetchLogs(url, since, opts.limit, apiKey);
         if (!page.reachable) {
             printError(std::format("log stream from {} stopped ({})", url, page.error));
             ctx.exitCode = kExitUnreachable;
@@ -163,7 +163,7 @@ void runLogs(Context &ctx, const LogsOptions &opts) {
         if (!entries.empty()) {
             if (ctx.json) {
                 for (const auto &entry : entries) {
-                    std::println("{}", literouter::toJsonString(entry));
+                    std::println("{}", gale::toJsonString(entry));
                 }
             } else {
                 if (first) {
@@ -191,7 +191,7 @@ void runLogs(Context &ctx, const LogsOptions &opts) {
 void register_logs(CLI::App &root, Context &ctx) {
     auto opts = std::make_shared<LogsOptions>();
     CLI::App *sub = root.add_subcommand(
-        "logs", std::string(literouter::i18n::tr("Read (and optionally follow) the request log")));
+        "logs", std::string(gale::i18n::tr("Read (and optionally follow) the request log")));
     sub->add_option("--limit", opts->limit, lrcli::tr("Maximum entries to fetch (default 50)"))
         ->default_val(50);
     sub->add_option("--since", opts->since,

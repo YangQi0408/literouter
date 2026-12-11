@@ -24,13 +24,13 @@ module;
 #  endif
 #endif
 
-module literouter.core;
+module gale.core;
 
 import std;
 
 #include "lr_tls.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -87,7 +87,7 @@ void restrictToOwner(const std::filesystem::path &path) {
 AppConfig ConfigStore::seedDefault() {
     AppConfig config;
 
-    // A seeded relay rather than an empty list: `literouter config init` and a
+    // A seeded relay rather than an empty list: `gale config init` and a
     // first `serve` should show a filled-in example the user edits, instead of
     // an empty array they have to guess the shape of. The key is a reference,
     // so the seed is safe to commit, screenshot or sync.
@@ -147,7 +147,7 @@ std::expected<ConfigStore, std::string> ConfigStore::load(const std::filesystem:
     // loading and the operator is told what was normalised instead of being
     // handed a config whose behaviour differs from its text. The file itself is
     // left alone: loading must not rewrite what someone is editing, and
-    // `literouter config migrate` is the explicit way to write it back.
+    // `gale config migrate` is the explicit way to write it back.
     std::string rewritten;
     auto migration = migrateConfigJson(text, rewritten);
     if (!migration) {
@@ -935,4 +935,4 @@ ValidationReport validate(const AppConfig &config) {
     return report;
 }
 
-} // namespace literouter
+} // namespace gale

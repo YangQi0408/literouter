@@ -3,16 +3,16 @@
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 namespace {
-using namespace literouter;
+using namespace gale;
 using json = nlohmann::json;
 
 struct Scratch {
     std::filesystem::path path = std::filesystem::temp_directory_path() /
-                                 ("literouter-media-" + hexId(8));
+                                 ("gale-media-" + hexId(8));
     Scratch() { std::filesystem::create_directories(path); }
     ~Scratch() { std::error_code ec; std::filesystem::remove_all(path, ec); }
 };
@@ -176,7 +176,7 @@ bool settled(ProxyServer &proxy) {
 
 int main() {
     Scratch scratch;
-    lr_test::EnvGuard state_dir{"LITEROUTER_STATE_DIR"};
+    lr_test::EnvGuard state_dir{"GALE_STATE_DIR"};
     state_dir.assign(scratch.path.string());
     // The media stubs are reached through core's own upstream client, so an
     // exported HTTPS_PROXY in the developer's shell would tunnel them.
@@ -225,7 +225,7 @@ int main() {
         for (const auto &log : logs) {
             LR_CHECK(log.request_body.find("binary-payload") == std::string::npos);
         }
-        auto admin = client.Get("/__literouter/logs");
+        auto admin = client.Get("/__gale/logs");
         LR_CHECK(admin && admin->status == 200 && !json::parse(admin->body, nullptr, false).is_discarded());
     }
 

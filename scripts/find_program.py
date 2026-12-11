@@ -15,7 +15,7 @@ def find_program(root: Path, member: str, name: str):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--member', default='cli')
-    parser.add_argument('--name', default='literouter')
+    parser.add_argument('--name', default='gale')
     parser.add_argument('--root', type=Path, default=Path('target'))
     args = parser.parse_args()
     print(find_program(args.root, args.member, args.name))

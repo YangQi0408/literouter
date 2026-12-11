@@ -1,11 +1,11 @@
-module literouter.core;
+module gale.core;
 import std;
 import nlohmann.json;
 
 #include "lr_dump.h"
 #include "lr_js_plugins.h"
 
-namespace literouter {
+namespace gale {
 namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -23,7 +23,8 @@ struct Installed {
 bool scriptPath(std::string_view path) { return path.ends_with(".js") || path.ends_with(".mjs"); }
 
 bool packageFile(std::string_view path) {
-    return scriptPath(path) || path == "package.json" || path == "literouter.json";
+    return scriptPath(path) || path == "package.json" || path == detail::kPluginManifestFile ||
+           path == detail::kLegacyPluginManifestFile;
 }
 
 bool portablePath(std::string_view path) {
@@ -57,7 +58,11 @@ std::expected<Installed, std::string> installPackage(const fs::path &directory, 
 
     json doc = json::object();
     std::string entry;
-    if (const auto local = files.find("literouter.json"); local != files.end()) {
+    // A package published before the rename still carries literouter.json; it
+    // installs unchanged and is rewritten under the current name below.
+    auto local = files.find(detail::kPluginManifestFile);
+    if (local == files.end()) local = files.find(detail::kLegacyPluginManifestFile);
+    if (local != files.end()) {
         doc = json::parse(local->second, nullptr, false);
         if (!doc.is_object()) return std::unexpected("Invalid plugin settings");
         if (auto value = doc.find("entry"); value != doc.end() && value->is_string()) entry = value->get<std::string>();
@@ -121,7 +126,8 @@ std::expected<Installed, std::string> installPackage(const fs::path &directory, 
     for (fs::directory_iterator it{directory, ec}, end; !ec && it != end; it.increment(ec)) {
         const auto name = pathToUtf8(it->path().filename());
         if (detail::isPluginProtocolName(name) && name.size() <= 45 &&
-            fs::is_directory(it->symlink_status(ec)) && fs::is_regular_file(it->path() / "literouter.json", ec)) ++count;
+            fs::is_directory(it->symlink_status(ec)) &&
+            fs::is_regular_file(detail::pluginManifestPath(it->path()), ec)) ++count;
         if (ec == std::errc::no_such_file_or_directory) ec.clear();
     }
     if (ec) return std::unexpected("Cannot read plugin directory");
@@ -137,7 +143,7 @@ std::expected<Installed, std::string> installPackage(const fs::path &directory, 
     for (const auto &[path, source] : files) {
         if (scriptPath(path) && !write(staging / pathFromUtf8(path), source)) return std::unexpected("Cannot copy plugin package");
     }
-    if (!write(staging / "literouter.json", manifest)) return std::unexpected("Cannot save plugin settings");
+    if (!write(staging / detail::kPluginManifestFile, manifest)) return std::unexpected("Cannot save plugin settings");
     fs::rename(staging, target, ec);
     if (ec) {
         if (fs::exists(fs::symlink_status(target, ec))) return std::unexpected("Plugin is already installed");
@@ -219,4 +225,4 @@ std::expected<std::string, std::string> detail::JsPlugins::install(const json &u
     }
     return std::move(installed->id);
 }
-} // namespace literouter
+} // namespace gale

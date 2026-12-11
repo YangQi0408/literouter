@@ -14,14 +14,14 @@ module;
 #endif
 #include <time.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
 
 #include "lr_dump.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -608,7 +608,7 @@ std::expected<AppConfig, std::string> appConfigFromJson(std::string_view text) {
     out.schema = readInt(root, "schema", out.schema);
     if (out.schema > kConfigSchema) {
         return std::unexpected(std::format(
-            "config schema {} is newer than this build understands ({}); upgrade literouter "
+            "config schema {} is newer than this build understands ({}); upgrade gale "
             "rather than editing the file, or the fields it added would be dropped on the "
             "next save",
             out.schema, kConfigSchema));
@@ -864,4 +864,4 @@ std::expected<ConfigMigration, std::string> migrateConfigJson(std::string_view t
     return migration;
 }
 
-} // namespace literouter
+} // namespace gale

@@ -1,5 +1,5 @@
 param(
-    [string]$Prefix = (Join-Path $env:LOCALAPPDATA 'literouter'),
+    [string]$Prefix = (Join-Path $env:LOCALAPPDATA 'gale'),
     [string]$Version = 'latest',
     [string]$From = '',
     [switch]$Service,
@@ -8,8 +8,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$TaskName = 'literouter'
-$Target = Join-Path $Prefix 'literouter.exe'
+$TaskName = 'gale'
+$Target = Join-Path $Prefix 'gale.exe'
 
 function Note([string]$Text) { Write-Host "  $Text" }
 function Fail([string]$Text) { throw $Text }
@@ -21,17 +21,17 @@ if ($Uninstall) {
     exit 0
 }
 
-$tempDir = Join-Path ([IO.Path]::GetTempPath()) ('literouter-' + [guid]::NewGuid().ToString('N'))
+$tempDir = Join-Path ([IO.Path]::GetTempPath()) ('gale-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempDir | Out-Null
 try {
     if ([string]::IsNullOrWhiteSpace($From)) {
         if ($Version -eq 'latest') {
-            $url = 'https://github.com/YangQi0408/literouter/releases/latest/download/literouter-windows-x86_64.exe'
+            $url = 'https://github.com/YangQi0408/gale/releases/latest/download/gale-windows-x86_64.exe'
         } else {
             $tag = 'v' + $Version.TrimStart('v')
-            $url = "https://github.com/YangQi0408/literouter/releases/download/$tag/literouter-$tag-windows-x86_64.exe"
+            $url = "https://github.com/YangQi0408/gale/releases/download/$tag/gale-$tag-windows-x86_64.exe"
         }
-        $source = Join-Path $tempDir 'literouter.exe'
+        $source = Join-Path $tempDir 'gale.exe'
         Write-Host "Downloading $url"
         Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $source
         try {

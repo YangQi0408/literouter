@@ -1,17 +1,17 @@
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 int main() {
     using json = nlohmann::json;
     lr_test::ProxyEnvironment environment;
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
     const auto directory = std::filesystem::temp_directory_path() /
-                           ("literouter-management-" + literouter::hexId(6));
+                           ("gale-management-" + gale::hexId(6));
     std::filesystem::create_directories(directory);
-    stateEnv.assign(literouter::pathToUtf8(directory));
+    stateEnv.assign(gale::pathToUtf8(directory));
     std::atomic<int> calls{0};
     std::string probePath, probeHeader;
     std::mutex probeMutex;
@@ -32,7 +32,7 @@ int main() {
     std::thread worker([&] { relay.listen_after_bind(); });
     relay.wait_until_ready();
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.port = 0;
         config.server.persist_telemetry = false;
         config.server.response_cache_ttl_sec = 60;
@@ -41,7 +41,7 @@ int main() {
         config.providers = {{.id = "priced", .base_url = std::format("http://127.0.0.1:{}", upstreamPort),
                              .price_in_per_million = 2, .price_out_per_million = 3}};
         config.routes = {{.model = "m", .targets = {{.provider = "priced"}}}};
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -54,7 +54,7 @@ int main() {
                 LR_CHECK_MSG(response && response->status == 200, response ? response->body : "no answer");
             }
             const auto direct = proxy.snapshot();
-            const auto remote = literouter::fetchStatus(direct.base_url);
+            const auto remote = gale::fetchStatus(direct.base_url);
             LR_CHECK_MSG(remote.reachable, remote.error);
             if (remote.reachable) {
                 LR_CHECK_MSG(remote.snapshot.cache_enabled && remote.snapshot.cache_hits == 1 &&
@@ -62,8 +62,8 @@ int main() {
                              "cache state was replaced by reader defaults");
                 // Uptime changes during the HTTP round trip; everything else
                 // must round-trip the exact serializer fields, not a subset.
-                auto actual = json::parse(literouter::toJsonString(remote.snapshot));
-                auto expected = json::parse(literouter::toJsonString(direct));
+                auto actual = json::parse(gale::toJsonString(remote.snapshot));
+                auto expected = json::parse(gale::toJsonString(direct));
                 actual.erase("uptime_sec");
                 expected.erase("uptime_sec");
                 LR_CHECK_MSG(actual == expected, "admin snapshot did not round-trip: " + actual.dump());
@@ -72,14 +72,14 @@ int main() {
             LR_GROUP("inline probes honor the requested protocol and authentication");
             const json probe{{"protocol", "gemini"}, {"api_key", "fake-gemini-key"},
                              {"base_url", config.providers.front().base_url}};
-            const auto reply = client.Post("/__literouter/probe", probe.dump(), "application/json");
+            const auto reply = client.Post("/__gale/probe", probe.dump(), "application/json");
             LR_CHECK_MSG(reply && reply->status == 200, reply ? reply->body : "probe failed");
             {
                 std::scoped_lock lock{probeMutex};
                 LR_CHECK_MSG(probePath == "/v1beta/models" && probeHeader == "fake-gemini-key",
                              "inline probe used OpenAI's path or credential");
             }
-            const auto invalid = client.Post("/__literouter/probe",
+            const auto invalid = client.Post("/__gale/probe",
                 R"({"base_url":"http://127.0.0.1:0","protocol":"gemini"})", "application/json");
             LR_CHECK_MSG(invalid && invalid->status == 422, "invalid inline probe was not rejected");
             proxy.stop();

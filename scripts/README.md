@@ -2,7 +2,7 @@
 
 These helpers create **local staged artifacts**, not a release or an installation.
 Do not run an install script against a live gateway as part of validation. Use an
-isolated checkout, temporary `LITEROUTER_CONFIG` / `LITEROUTER_STATE_DIR`, and port
+isolated checkout, temporary `GALE_CONFIG` / `GALE_STATE_DIR`, and port
 `0`; never send shutdown or reload requests to an unrelated listener.
 
 ## Validation
@@ -19,8 +19,8 @@ python3 -m unittest discover -s scripts/tests -v
 python3 scripts/check_cli_smoke.py --binary "$(python3 scripts/find_program.py)"
 ```
 
-`find_program.py` selects the newest **exact member target** (`bin/cli/literouter`
-or `literouter.exe`), never a similarly named test or GUI image. Use a fresh
+`find_program.py` selects the newest **exact member target** (`bin/cli/gale`
+or `gale.exe`), never a similarly named test or GUI image. Use a fresh
 checkout or remove stale build profiles when validating a particular profile.
 `check_cli_smoke.py` owns its temporary configuration and child processes; it
 checks first-run creation, read-only check/print, corrupt-config preservation,
@@ -44,7 +44,7 @@ close instead of orphaning a windowless process.
 ```bash
 python3 scripts/stage_linux_release.py \
   --cli "$(python3 scripts/find_program.py)" \
-  --desktop "$(python3 scripts/find_program.py --member desktop --name literouter-desktop)" \
+  --desktop "$(python3 scripts/find_program.py --member desktop --name gale-desktop)" \
   --output staging/package
 python3 scripts/stage_runtime_sources.py --output staging/linux-runtime-sources.tar.xz
 python3 scripts/stage_licenses.py --output staging/package/licenses \
@@ -85,7 +85,7 @@ fixtures or explicit later signing. Signing alone is **not notarization**.
 both executables to Inno Setup and stages icons and notices. The release
 workflow requires the desktop build rather than silently dropping it. The
 installer scopes PATH edits to the chosen per-user/system installation and
-does not terminate an arbitrary `literouter` process or guess a shutdown port.
+does not terminate an arbitrary `gale` process or guess a shutdown port.
 Uninstall removes its PATH entry only if this installation added it, and leaves
 untracked files in the application directory alone.
 Installing/upgrading while one's own gateway is running remains an explicit

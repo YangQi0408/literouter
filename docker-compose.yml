@@ -1,15 +1,15 @@
-# literouter via docker compose.
+# gale via docker compose.
 #
 #   docker compose up -d
 #   docker compose logs -f
-#   docker compose exec literouter literouter status
+#   docker compose exec gale gale status
 #
 # Two volumes, and the split matters: `config` holds the keys and is what you
 # edit and back up, while `state` holds the telemetry file. Putting that on an
 # anonymous volume would mean every `docker compose down -v` throws the request
 # history away.
 services:
-  literouter:
+  gale:
     # The published image. Releases build it from the Linux binary they publish,
     # so pulling is seconds — `docker build .` would instead compile from source
     # inside the image, which takes about twelve minutes of toolchain download
@@ -18,8 +18,8 @@ services:
     # Pin a version (`:0.5.1`) rather than tracking `:latest` if you want
     # upgrades to be a decision. To build locally anyway, use
     # `docker compose build` (see docs/*/deployment.md).
-    image: ghcr.io/yangqi0408/literouter:latest
-    container_name: literouter
+    image: ghcr.io/yangqi0408/gale:latest
+    container_name: gale
     restart: unless-stopped
     # Published to the host's loopback on purpose. The admin API can read the
     # request log, which carries prompts, so exposing it on 0.0.0.0 without
@@ -28,12 +28,12 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - literouter-config:/etc/literouter
-      - literouter-state:/var/lib/literouter
+      - gale-config:/etc/gale
+      - gale-state:/var/lib/gale
     # Environment references inside the config are resolved at request time, so
     # a key can live here instead of in the config file. Nothing is written back.
     environment:
-      LITEROUTER_LANG: ${LITEROUTER_LANG:-auto}
+      GALE_LANG: ${GALE_LANG:-auto}
       # OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY or edit the config}
       # RELAY_API_KEY: ${RELAY_API_KEY}
     # The container is not privileged, drops every capability and cannot gain
@@ -46,12 +46,12 @@ services:
     # the stop timeout has to be generous or docker will SIGKILL mid-stream.
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD", "literouter", "status", "--json", "--quiet"]
+      test: ["CMD", "gale", "status", "--json", "--quiet"]
       interval: 30s
       timeout: 5s
       start_period: 10s
       retries: 3
 
 volumes:
-  literouter-config:
-  literouter-state:
+  gale-config:
+  gale-state:

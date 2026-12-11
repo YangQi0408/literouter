@@ -3,7 +3,7 @@
 #include "lr_test_check.h"
 #include "lr_test_socket.h"
 
-import literouter.core;
+import gale.core;
 
 namespace {
 class Relay {
@@ -69,11 +69,11 @@ int main() {
         if (listener != lr_invalid_socket) lrClose(listener);
     }
     lr_test::ProxyEnvironment proxyEnv;
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
     const auto state = std::filesystem::temp_directory_path() /
-                       ("literouter-upstream-" + literouter::hexId(6));
+                       ("gale-upstream-" + gale::hexId(6));
     std::filesystem::create_directories(state);
-    stateEnv.assign(literouter::pathToUtf8(state));
+    stateEnv.assign(gale::pathToUtf8(state));
     Relay target, redirect;
     std::atomic<int> targetCalls{0};
     target.server.set_pre_routing_handler([&](const auto &, auto &res) {
@@ -93,7 +93,7 @@ int main() {
     LR_CHECK_MSG(redirect.start(), "redirect source did not bind");
     LR_GROUP("redirects never replay prompts or credentials on buffered, streamed or probe paths");
     for (const char *protocol : {"openai", "anthropic", "gemini", "azure"}) {
-        literouter::ProviderConfig provider;
+        gale::ProviderConfig provider;
         provider.id = "redirect";
         provider.protocol = protocol;
         provider.base_url = redirect.url();
@@ -102,18 +102,18 @@ int main() {
         provider.timeout_sec = 2;
         provider.connect_timeout_sec = 2;
         provider.headers = {{"X-Private-Credential", "fake-custom-secret"}};
-        const auto buffered = literouter::upstreamPost(provider, "/redirect", R"({"model":"m"})");
+        const auto buffered = gale::upstreamPost(provider, "/redirect", R"({"model":"m"})");
         LR_CHECK_MSG(!buffered.ok && buffered.error.find("redirects are disabled") != std::string::npos,
                      std::string{protocol} + ": " + buffered.error);
-        const auto probe = literouter::probeProvider(provider, 2);
+        const auto probe = gale::probeProvider(provider, 2);
         LR_CHECK_MSG(probe.status == 307 && probe.detail.find("redirects are disabled") != std::string::npos,
                      std::string{protocol} + ": " + probe.detail);
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.port = 0;
         config.server.persist_telemetry = false;
         config.providers = {provider};
         config.routes = {{.model = "m", .targets = {{.provider = provider.id}}}};
-        literouter::ProxyServer gateway;
+        gale::ProxyServer gateway;
         const auto started = gateway.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -133,12 +133,12 @@ int main() {
         std::scoped_lock lock{locationMutex};
         location = "/redirect";
     }
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.base_url = redirect.url();
-    const auto result = literouter::upstreamPost(provider, "/redirect", "{}");
+    const auto result = gale::upstreamPost(provider, "/redirect", "{}");
     LR_CHECK_MSG(!result.ok && result.error.find("redirects are disabled") != std::string::npos, result.error);
     LR_GROUP("stream credential failures do not send an unsigned request");
-    literouter::AppConfig unsignedConfig;
+    gale::AppConfig unsignedConfig;
     unsignedConfig.server.port = 0;
     unsignedConfig.server.persist_telemetry = false;
     provider.id = "unsigned";
@@ -149,7 +149,7 @@ int main() {
     provider.aws_secret_key.clear();
     unsignedConfig.providers = {provider};
     unsignedConfig.routes = {{.model = "m", .targets = {{.provider = "unsigned"}}}};
-    literouter::ProxyServer unsignedGateway;
+    gale::ProxyServer unsignedGateway;
     const auto unsignedStart = unsignedGateway.start(unsignedConfig);
     LR_CHECK_MSG(unsignedStart.has_value(), unsignedStart ? "" : unsignedStart.error());
     if (unsignedStart) {
@@ -164,48 +164,48 @@ int main() {
     LR_GROUP("invalid authorities cannot construct a null management client");
     for (const char *address : {"http://127.0.0.1:0", "http://127.0.0.1:65536", "http://:80",
                                 "http://user:pass@127.0.0.1", "http://[::1", "http://host:"}) {
-        const auto status = literouter::fetchStatus(address);
-        const auto logs = literouter::fetchLogs(address, 0);
-        const auto reply = literouter::adminPost(address, "/shutdown");
+        const auto status = gale::fetchStatus(address);
+        const auto logs = gale::fetchLogs(address, 0);
+        const auto reply = gale::adminPost(address, "/shutdown");
         LR_CHECK_MSG(!status.reachable && !logs.reachable && !reply.reachable,
                      std::string{address} + " did not fail closed");
     }
     LR_GROUP("dynamic ports are discovered only for a verified matching config");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.port = 0;
     config.server.persist_telemetry = false;
     const auto configPath = state / "config.json";
-    literouter::ProxyServer gateway;
-    gateway.setConfigPath(literouter::pathToUtf8(configPath));
+    gale::ProxyServer gateway;
+    gateway.setConfigPath(gale::pathToUtf8(configPath));
     const auto started = gateway.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (started) {
-        const auto url = literouter::runningServerBaseUrl(config.server, configPath);
+        const auto url = gale::runningServerBaseUrl(config.server, configPath);
         LR_CHECK_MSG(url && *url == gateway.snapshot().base_url, url ? *url : url.error());
-        const auto other = literouter::runningServerBaseUrl(config.server, state / "other.json");
+        const auto other = gale::runningServerBaseUrl(config.server, state / "other.json");
         LR_CHECK_MSG(!other, "discovery selected another config's listener");
         auto httpsExpected = config.server;
         httpsExpected.tls_cert_file = "https-required";
-        const auto downgrade = literouter::runningServerBaseUrl(httpsExpected, configPath);
+        const auto downgrade = gale::runningServerBaseUrl(httpsExpected, configPath);
         LR_CHECK_MSG(!downgrade, "a plaintext PID record downgraded HTTPS management");
-        literouter::ProxyServer second;
-        second.setConfigPath(literouter::pathToUtf8(configPath));
+        gale::ProxyServer second;
+        second.setConfigPath(gale::pathToUtf8(configPath));
         const auto secondStarted = second.start(config);
         LR_CHECK_MSG(secondStarted.has_value(), secondStarted ? "" : secondStarted.error());
         if (secondStarted) {
-            LR_CHECK_MSG(!literouter::runningServerBaseUrl(config.server, configPath),
+            LR_CHECK_MSG(!gale::runningServerBaseUrl(config.server, configPath),
                          "ambiguous dynamic instances silently selected one listener");
             second.stop();
         }
         gateway.stop();
-        LR_CHECK_MSG(!literouter::runningServerBaseUrl(config.server, configPath), "a stopped PID record was used");
+        LR_CHECK_MSG(!gale::runningServerBaseUrl(config.server, configPath), "a stopped PID record was used");
     }
     for (const auto &host : {std::string{"0.0.0.0"}, std::string{"::"}}) {
         auto server = config.server;
         server.host = host;
         server.port = 9876;
         server.tls_cert_file = "https";
-        const auto url = literouter::runningServerBaseUrl(server, {});
+        const auto url = gale::runningServerBaseUrl(server, {});
         LR_CHECK_MSG(url && *url == (host == "::" ? "https://[::1]:9876" : "https://127.0.0.1:9876"),
                      url ? *url : url.error());
     }

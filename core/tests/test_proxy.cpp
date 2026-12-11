@@ -20,7 +20,7 @@
 #include "lr_test_socket.h"
 
 import nlohmann.json;
-import literouter.core;
+import gale.core;
 
 namespace {
 
@@ -33,12 +33,12 @@ constexpr const char *kPassModel = "pass-model";
 
 // A scratch directory for the telemetry file these tests make a real server
 // write. Without it a run would leave the developer's own
-// ~/.local/state/literouter/telemetry-<port>.json rewritten by the fixture.
+// ~/.local/state/gale/telemetry-<port>.json rewritten by the fixture.
 class TempDir {
 public:
     TempDir() {
         path_ = std::filesystem::temp_directory_path() /
-                std::format("literouter-test-{}", literouter::hexId(6));
+                std::format("gale-test-{}", gale::hexId(6));
         std::filesystem::create_directories(path_);
     }
     ~TempDir() {
@@ -81,7 +81,7 @@ bool writeVertexCredentials(const std::filesystem::path &path, const std::string
     if (length <= 0) return false;
     const json document{{"type", "service_account"}, {"project_id", "local-test"},
                         {"private_key", std::string{data, static_cast<std::size_t>(length)}},
-                        {"client_email", "literouter@local-test.iam.gserviceaccount.com"},
+                        {"client_email", "gale@local-test.iam.gserviceaccount.com"},
                         {"token_uri", token_uri}};
     return writeFile(path, document.dump());
 }
@@ -776,12 +776,12 @@ private:
 
 // ── proxy fixture ────────────────────────────────────────────────────────────
 
-literouter::AppConfig buildProxyConfig(const std::string &alpha, const std::string &beta,
+gale::AppConfig buildProxyConfig(const std::string &alpha, const std::string &beta,
                                        const std::string &hanger) {
-    using literouter::AppConfig;
-    using literouter::ProviderConfig;
-    using literouter::RouteConfig;
-    using literouter::RouteTarget;
+    using gale::AppConfig;
+    using gale::ProviderConfig;
+    using gale::RouteConfig;
+    using gale::RouteTarget;
 
     AppConfig config;
     config.server.host = "127.0.0.1";
@@ -918,7 +918,7 @@ Hit postJson(int port, const std::string &path, const std::string &body,
     hit.content_type = result->get_header_value("Content-Type");
     hit.content_type_count = result->get_header_value_count("Content-Type");
     hit.acao = result->get_header_value("Access-Control-Allow-Origin");
-    hit.cache = result->get_header_value("X-Literouter-Cache");
+    hit.cache = result->get_header_value("X-Gale-Cache");
     hit.retry_after = result->get_header_value("Retry-After");
     return hit;
 }
@@ -943,7 +943,7 @@ Hit putJson(int port, const std::string &path, const std::string &body,
     hit.body = result->body;
     hit.content_type = result->get_header_value("Content-Type");
     hit.acao = result->get_header_value("Access-Control-Allow-Origin");
-    hit.cache = result->get_header_value("X-Literouter-Cache");
+    hit.cache = result->get_header_value("X-Gale-Cache");
     hit.retry_after = result->get_header_value("Retry-After");
     return hit;
 }
@@ -966,7 +966,7 @@ Hit getPath(int port, const std::string &path, const std::string &key = {}) {
     hit.body = result->body;
     hit.content_type = result->get_header_value("Content-Type");
     hit.acao = result->get_header_value("Access-Control-Allow-Origin");
-    hit.cache = result->get_header_value("X-Literouter-Cache");
+    hit.cache = result->get_header_value("X-Gale-Cache");
     hit.retry_after = result->get_header_value("Retry-After");
     return hit;
 }
@@ -992,7 +992,7 @@ bool waitForHealth(int port, const std::string &key = {}) {
     return false;
 }
 
-const literouter::ProviderStat *statOf(const literouter::Snapshot &snapshot,
+const gale::ProviderStat *statOf(const gale::Snapshot &snapshot,
                                        std::string_view provider) {
     for (const auto &stat : snapshot.providers) {
         if (stat.provider == provider) {
@@ -1002,7 +1002,7 @@ const literouter::ProviderStat *statOf(const literouter::Snapshot &snapshot,
     return nullptr;
 }
 
-const literouter::ProviderHealth *healthOf(const literouter::Snapshot &snapshot,
+const gale::ProviderHealth *healthOf(const gale::Snapshot &snapshot,
                                            std::string_view provider) {
     for (const auto &health : snapshot.health) {
         if (health.provider == provider) {
@@ -1046,7 +1046,7 @@ void group1PlainRequest(StubRelay &relay_a, StubRelay &relay_b, int port) {
     LR_CHECK(hit.content_type.find("application/json") != std::string::npos);
 }
 
-void group2RateLimited(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServer &proxy) {
+void group2RateLimited(StubRelay &relay_a, StubRelay &relay_b, gale::ProxyServer &proxy) {
     LR_GROUP("2. a 429 follows the authored chain without implicitly replacing the model");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1062,11 +1062,11 @@ void group2RateLimited(StubRelay &relay_a, StubRelay &relay_b, literouter::Proxy
     LR_CHECK_EQ(relay_a.chatRequests(), 1);
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
 
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     const auto *alpha = healthOf(snapshot, "alpha");
     LR_CHECK(alpha != nullptr);
     if (alpha != nullptr) {
-        LR_CHECK_MSG(alpha->state == literouter::ProviderHealth::State::Degraded,
+        LR_CHECK_MSG(alpha->state == gale::ProviderHealth::State::Degraded,
                      "one failure should leave the relay degraded, not open");
         LR_CHECK_EQ(alpha->consecutive_failures, 1);
         LR_CHECK_EQ(alpha->stateName(), "degraded");
@@ -1082,7 +1082,7 @@ void group2RateLimited(StubRelay &relay_a, StubRelay &relay_b, literouter::Proxy
     LR_CHECK(alphaStat != nullptr && alphaStat->requests == 1 && alphaStat->failures == 1);
 }
 
-void group3BadRequest(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServer &proxy) {
+void group3BadRequest(StubRelay &relay_a, StubRelay &relay_b, gale::ProxyServer &proxy) {
     LR_GROUP("3. a 400 is passed through verbatim and is not retried");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1098,7 +1098,7 @@ void group3BadRequest(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyS
     LR_CHECK_EQ(relay_a.chatRequests(), 1);
     LR_CHECK_MSG(relay_b.chatRequests() == 0, "a 400 must not be retried on the next relay");
 
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     const auto *alpha = statOf(snapshot, "alpha");
     LR_CHECK(alpha != nullptr);
     if (alpha != nullptr) {
@@ -1110,7 +1110,7 @@ void group3BadRequest(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyS
     }
     const auto *alphaHealth = healthOf(snapshot, "alpha");
     LR_CHECK(alphaHealth != nullptr &&
-             alphaHealth->state == literouter::ProviderHealth::State::Healthy);
+             alphaHealth->state == gale::ProviderHealth::State::Healthy);
     // The caller's request still counts as a failure at the top level.
     LR_CHECK_EQ(snapshot.total_failure, static_cast<std::uint64_t>(1));
     LR_CHECK_EQ(snapshot.total_success, static_cast<std::uint64_t>(0));
@@ -1122,7 +1122,7 @@ void group3BadRequest(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyS
 // four times in a row while the second relay was healthy the whole time, so
 // this group pins the body-based verdict on both transports.
 void group3bCapacityBadRequest(StubRelay &relay_a, StubRelay &relay_b,
-                               literouter::ProxyServer &proxy) {
+                               gale::ProxyServer &proxy) {
     LR_GROUP("3b. a 400 whose body names a capacity limit fails over instead of being believed");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1140,7 +1140,7 @@ void group3bCapacityBadRequest(StubRelay &relay_a, StubRelay &relay_b,
     LR_CHECK_EQ(relay_a.chatRequests(), 1);
     LR_CHECK_MSG(relay_b.chatRequests() == 1, "the second relay was never tried");
 
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     // The relay did fail: a capacity limit is the relay's problem, so unlike a
     // genuine 400 this one reaches the breaker and the failure counter.
     const auto *alpha = statOf(snapshot, "alpha");
@@ -1152,7 +1152,7 @@ void group3bCapacityBadRequest(StubRelay &relay_a, StubRelay &relay_b,
     }
     const auto *alphaHealth = healthOf(snapshot, "alpha");
     LR_CHECK_MSG(alphaHealth != nullptr &&
-                     alphaHealth->state == literouter::ProviderHealth::State::Degraded,
+                     alphaHealth->state == gale::ProviderHealth::State::Degraded,
                  "a capacity 400 must count against the relay's breaker");
     const auto *beta = statOf(snapshot, "beta");
     LR_CHECK(beta != nullptr && beta->retries_in == 1);
@@ -1185,7 +1185,7 @@ void group3bCapacityBadRequest(StubRelay &relay_a, StubRelay &relay_b,
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
 }
 
-void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServer &proxy) {
+void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, gale::ProxyServer &proxy) {
     LR_GROUP("4. a streamed answer is relayed chunk by chunk");
     const int port = proxy.boundPort();
     // The preceding streamed group's body can finish before its done callback.
@@ -1225,7 +1225,7 @@ void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxySe
         cursor = at + chunk.size();
     }
     LR_CHECK_MSG(ordered, "the SSE chunks arrived out of order or were dropped");
-    LR_CHECK(literouter::endsWith(hit.body, "data: [DONE]\n\n"));
+    LR_CHECK(gale::endsWith(hit.body, "data: [DONE]\n\n"));
     LR_CHECK_EQ(relay_a.chatRequests(), 1);
     LR_CHECK(relay_a.lastChatBody().find("\"stream\":true") != std::string::npos);
 
@@ -1234,7 +1234,7 @@ void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxySe
     // is byte-identical to the relay's own transcript, and these two numbers
     // come out of it.
     LR_CHECK_MSG(idle(), "the streamed answer did not finish accounting");
-    const literouter::Snapshot streamed = proxy.snapshot();
+    const gale::Snapshot streamed = proxy.snapshot();
     LR_CHECK_EQ(streamed.tokens_prompt, static_cast<std::uint64_t>(11));
     LR_CHECK_EQ(streamed.tokens_completion, static_cast<std::uint64_t>(7));
 
@@ -1251,12 +1251,12 @@ void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxySe
     LR_CHECK_EQ(relay_a.chatRequests(), 1);
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
     LR_CHECK_MSG(idle(), "the failover stream did not finish accounting");
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     const auto *beta = statOf(snapshot, "beta");
     LR_CHECK(beta != nullptr && beta->retries_in == 1);
     const auto *alphaHealth = healthOf(snapshot, "alpha");
     LR_CHECK(alphaHealth != nullptr &&
-             alphaHealth->state == literouter::ProviderHealth::State::Degraded);
+             alphaHealth->state == gale::ProviderHealth::State::Degraded);
 
     LR_GROUP("4c. the upstream leg is not paced by Nagle");
 
@@ -1266,7 +1266,7 @@ void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxySe
     // on the body waits for the headers to be ACKed and a relay that delays that
     // ACK adds its timer before the body has arrived. Against a relay answering
     // in 0.1 ms, that turned every request — buffered or streamed — into a
-    // 42 ms one, which read as "literouter adds 42 ms to everything".
+    // 42 ms one, which read as "gale adds 42 ms to everything".
     //
     // The relay writes its whole transcript in one burst, which is what makes
     // the write pattern the variable under test. The `Stream` mode's 5 ms pause
@@ -1324,7 +1324,7 @@ void group4Streaming(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxySe
     relay_a.setMode(StubRelay::Mode::Stream);
 }
 
-void group5ModelList(StubRelay &relay_a, literouter::ProxyServer &proxy) {
+void group5ModelList(StubRelay &relay_a, gale::ProxyServer &proxy) {
     LR_GROUP("5. GET /v1/models lists exactly logicalModels()");
     const int port = proxy.boundPort();
     const Hit hit = getPath(port, "/v1/models");
@@ -1352,16 +1352,16 @@ void group5ModelList(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     // The route's hops are exposed for the console, in author order.
     for (const auto &item : parsed.at("data")) {
         if (item.at("id").get<std::string>() == kRouteModel) {
-            LR_CHECK_EQ(item.at("literouter").at("kind").get<std::string>(), "route");
-            LR_CHECK_EQ(item.at("literouter").at("targets").at(0).get<std::string>(), "alpha");
-            LR_CHECK_EQ(item.at("literouter").at("targets").at(1).get<std::string>(), "beta");
+            LR_CHECK_EQ(item.at("gale").at("kind").get<std::string>(), "route");
+            LR_CHECK_EQ(item.at("gale").at("targets").at(0).get<std::string>(), "alpha");
+            LR_CHECK_EQ(item.at("gale").at("targets").at(1).get<std::string>(), "beta");
         }
     }
     LR_CHECK_EQ(relay_a.modelRequests(), 0); // /v1/models is answered locally
 }
 
-void group6UnknownModel(StubRelay &relay_a, literouter::ProxyServer &proxy,
-                        const literouter::AppConfig &config) {
+void group6UnknownModel(StubRelay &relay_a, gale::ProxyServer &proxy,
+                        const gale::AppConfig &config) {
     LR_GROUP("6. an unrouted model with pass_through_unknown = false is a 404");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1385,7 +1385,7 @@ void group6UnknownModel(StubRelay &relay_a, literouter::ProxyServer &proxy,
     LR_CHECK_MSG(relay_a.chatRequests() == 0, "a 404 must not have reached a relay");
 
     LR_GROUP("6b. the same request succeeds once pass-through is on");
-    literouter::AppConfig withPassThrough = config;
+    gale::AppConfig withPassThrough = config;
     withPassThrough.server.pass_through_unknown = true;
     proxy.updateConfig(withPassThrough);
     relay_a.resetCounters();
@@ -1400,11 +1400,11 @@ void group6UnknownModel(StubRelay &relay_a, literouter::ProxyServer &proxy,
     LR_CHECK_EQ(refused.status, 404);
 }
 
-void group7Auth(StubRelay &relay_a, literouter::ProxyServer &proxy,
-                const literouter::AppConfig &config) {
+void group7Auth(StubRelay &relay_a, gale::ProxyServer &proxy,
+                const gale::AppConfig &config) {
     LR_GROUP("7. server.api_key is enforced");
     const int port = proxy.boundPort();
-    literouter::AppConfig secured = config;
+    gale::AppConfig secured = config;
     secured.server.api_key = "sk-local-test";
     proxy.updateConfig(secured);
     relay_a.setMode(StubRelay::Mode::Normal);
@@ -1460,7 +1460,7 @@ void group7Auth(StubRelay &relay_a, literouter::ProxyServer &proxy,
     LR_CHECK_EQ(openAgain.status, 200);
 }
 
-void group8Breaker(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServer &proxy) {
+void group8Breaker(StubRelay &relay_a, StubRelay &relay_b, gale::ProxyServer &proxy) {
     LR_GROUP("8. the breaker opens and the relay is skipped");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1477,9 +1477,9 @@ void group8Breaker(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServ
     LR_CHECK_EQ(relay_a.chatRequests(), 3);
     LR_CHECK_EQ(relay_b.chatRequests(), 3);
 
-    const literouter::Snapshot tripped = proxy.snapshot();
+    const gale::Snapshot tripped = proxy.snapshot();
     const auto *alpha = healthOf(tripped, "alpha");
-    LR_CHECK(alpha != nullptr && alpha->state == literouter::ProviderHealth::State::Open);
+    LR_CHECK(alpha != nullptr && alpha->state == gale::ProviderHealth::State::Open);
     LR_CHECK(alpha != nullptr && alpha->consecutive_failures >= 3);
     LR_CHECK(tripped.breakers_open >= 1);
     const auto *alphaStat = statOf(tripped, "alpha");
@@ -1493,24 +1493,24 @@ void group8Breaker(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServ
     LR_CHECK_EQ(hit.status, 200);
     LR_CHECK_MSG(relay_a.chatRequests() == 0, "an open breaker must skip its relay");
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     const auto *afterStat = statOf(after, "alpha");
     LR_CHECK(afterStat != nullptr && afterStat->requests == 3);
 }
 
-void group9Counters(StubRelay &relay_a, literouter::ProxyServer &proxy) {
+void group9Counters(StubRelay &relay_a, gale::ProxyServer &proxy) {
     LR_GROUP("9. snapshot counters add up");
     const int port = proxy.boundPort();
     relay_a.setMode(StubRelay::Mode::Normal);
     relay_a.resetCounters();
 
-    const literouter::Snapshot before = proxy.snapshot();
+    const gale::Snapshot before = proxy.snapshot();
     const Hit ok = postJson(port, "/v1/chat/completions", chatRequest(kRouteModel));
     const Hit notFound = postJson(port, "/v1/chat/completions", chatRequest(kPassModel));
     LR_CHECK_EQ(ok.status, 200);
     LR_CHECK_EQ(notFound.status, 404);
 
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     const auto requests = after.total_requests - before.total_requests;
     const auto successes = after.total_success - before.total_success;
     const auto failures = after.total_failure - before.total_failure;
@@ -1522,12 +1522,12 @@ void group9Counters(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     LR_CHECK_EQ(after.active_requests, static_cast<std::uint64_t>(0));
     LR_CHECK(after.bytes_out > before.bytes_out);
     LR_CHECK_EQ(after.running, true);
-    LR_CHECK_EQ(after.version, std::string{literouter::kVersion});
+    LR_CHECK_EQ(after.version, std::string{gale::kVersion});
     LR_CHECK_EQ(after.base_url, std::format("http://127.0.0.1:{}", port));
 }
 
 void group11CommittedStreamError(StubRelay &relay_a, StubRelay &relay_b,
-                                 literouter::ProxyServer &proxy) {
+                                 gale::ProxyServer &proxy) {
     LR_GROUP("11. an error committed on a streamed request is answered, not aborted");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1610,7 +1610,7 @@ void group11CommittedStreamError(StubRelay &relay_a, StubRelay &relay_b,
 
     // (iii) Every relay's outcome counters still balance, so an attempt can
     // never be counted without an outcome.
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     for (const auto &stat : snapshot.providers) {
         LR_CHECK_MSG(stat.requests == stat.successes + stat.failures + stat.aborted,
                      std::format("relay `{}`: requests={} successes={} failures={} aborted={}",
@@ -1623,7 +1623,7 @@ void group11CommittedStreamError(StubRelay &relay_a, StubRelay &relay_b,
                      capture.text());
 }
 
-void group17LatencyPercentile(StubRelay &relay_a, literouter::ProxyServer &proxy) {
+void group17LatencyPercentile(StubRelay &relay_a, gale::ProxyServer &proxy) {
     LR_GROUP("17. the p95 latency is computed from the attempts, not left at zero");
     const int port = proxy.boundPort();
     relay_a.setMode(StubRelay::Mode::Normal);
@@ -1648,7 +1648,7 @@ void group17LatencyPercentile(StubRelay &relay_a, literouter::ProxyServer &proxy
     }
 
     LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest(kRouteModel)).status, 200);
-    const literouter::Snapshot dbg = proxy.snapshot();
+    const gale::Snapshot dbg = proxy.snapshot();
     const auto *two = statOf(dbg, "alpha");
     if (two == nullptr || two->requests != 2) {
         for (const auto &s : dbg.providers) {
@@ -1671,7 +1671,7 @@ void group17LatencyPercentile(StubRelay &relay_a, literouter::ProxyServer &proxy
     }
 }
 
-void group18RetryAfter(StubRelay &relay_a, StubRelay &relay_b, literouter::ProxyServer &proxy) {
+void group18RetryAfter(StubRelay &relay_a, StubRelay &relay_b, gale::ProxyServer &proxy) {
     LR_GROUP("18. a relay that names a Retry-After window is believed, not hammered");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -1690,9 +1690,9 @@ void group18RetryAfter(StubRelay &relay_a, StubRelay &relay_b, literouter::Proxy
 
     // One 429 was enough: the relay said "back in 600 seconds", so the breaker
     // opened for that window rather than waiting for three strikes.
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     const auto *alpha = healthOf(after, "alpha");
-    LR_CHECK(alpha != nullptr && alpha->state == literouter::ProviderHealth::State::Open);
+    LR_CHECK(alpha != nullptr && alpha->state == gale::ProviderHealth::State::Open);
     LR_CHECK(alpha != nullptr && alpha->cooldown_remaining > 30.0);
     LR_CHECK_EQ(after.breakers_open, 1);
 
@@ -1839,7 +1839,7 @@ private:
                 return false; // a request bigger than any this test sends
             }
         }
-        const std::string head = literouter::toLower(buffer.substr(0, header_end));
+        const std::string head = gale::toLower(buffer.substr(0, header_end));
         std::size_t body_length = 0;
         if (const auto at = head.find("content-length:"); at != std::string::npos) {
             try {
@@ -1907,23 +1907,23 @@ struct ReuseRun {
 
 ReuseRun measureReuse(CountingRelay &relay, bool stream, int rounds) {
     ReuseRun run;
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false; // this fixture starts servers; no state files
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "counted";
     provider.base_url = relay.baseUrl();
     provider.timeout_sec = 10;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "counted", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "counted", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     if (const auto started = proxy.start(config); !started) {
         std::printf("   counting-relay proxy did not start: %s\n", started.error().c_str());
         return run;
@@ -1952,7 +1952,7 @@ ReuseRun measureReuse(CountingRelay &relay, bool stream, int rounds) {
 // hides: nothing errors, something is just permanently empty.
 void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
     LR_GROUP("21. every field the console shows is written by the traffic that should write it");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
@@ -1961,14 +1961,14 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
     config.server.persist_telemetry = false;
     config.server.circuit_failure_threshold = 2;
 
-    literouter::ProviderConfig alpha;
+    gale::ProviderConfig alpha;
     alpha.id = "alpha";
     alpha.base_url = relay_a.baseUrl();
     alpha.timeout_sec = 10;
     alpha.connect_timeout_sec = 2;
     alpha.price_in_per_million = 1.0;
     alpha.price_out_per_million = 2.0;
-    literouter::ProviderConfig beta;
+    gale::ProviderConfig beta;
     beta.id = "beta";
     beta.base_url = relay_b.baseUrl();
     beta.timeout_sec = 10;
@@ -1978,13 +1978,13 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
     // The route renames the model, which is the case that makes
     // `upstream_model` worth showing at all: the client asks for one name and
     // the relay is asked for another.
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "alpha", .model = "alpha-real-model"},
-                     literouter::RouteTarget{.provider = "beta", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "alpha", .model = "alpha-real-model"},
+                     gale::RouteTarget{.provider = "beta", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -2027,7 +2027,7 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
     LR_CHECK_MSG(waitForRequests(4), "the four requests this group made were not all accounted for");
 
     // ── the counters ────────────────────────────────────────────────────────
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     LR_CHECK(after.total_requests >= 4);
     LR_CHECK(after.total_success >= 2);
     LR_CHECK(after.total_failure >= 1);
@@ -2040,7 +2040,7 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
     // kind of field this group exists to catch.
     LR_CHECK_MSG(!after.hourly.empty(), "Snapshot.hourly was never written");
     if (!after.hourly.empty()) {
-        const literouter::TrafficBucket &hour = after.hourly.back();
+        const gale::TrafficBucket &hour = after.hourly.back();
         LR_CHECK_MSG(hour.requests >= 4,
                      std::format("the current hour holds {} request(s), the totals say {}",
                                  hour.requests, after.total_requests));
@@ -2141,7 +2141,7 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
                          where);
         LR_CHECK_MSG(!entry.request_body.empty(),
                      "LogEntry.request_body never written, with log_bodies on" + where);
-        const std::string serialized = literouter::toJsonString(entry);
+        const std::string serialized = gale::toJsonString(entry);
         const json wire_entry = json::parse(serialized, nullptr, false);
         LR_CHECK_MSG(wire_entry.is_object() &&
                          wire_entry.value("request_body", std::string{}) == entry.request_body,
@@ -2231,7 +2231,7 @@ void group21NoFieldLies(StubRelay &relay_a, StubRelay &relay_b) {
 
     // Bodies are a choice, not a default: with the switch off the same traffic
     // must not put prompts in the log.
-    literouter::AppConfig quiet = config;
+    gale::AppConfig quiet = config;
     quiet.server.log_bodies = false;
     proxy.updateConfig(quiet);
     // Only what is logged AFTER the switch: the ring still holds the entries
@@ -2260,12 +2260,12 @@ std::int64_t thisProcessId() {
 #endif
 }
 
-void group19SingleInstance(const literouter::AppConfig &base) {
+void group19SingleInstance(const gale::AppConfig &base) {
     LR_GROUP("19. a second instance refuses to share the port");
-    literouter::AppConfig config = base;
+    gale::AppConfig config = base;
     config.server.port = 0; // the kernel picks one; the pid file will name it
 
-    literouter::ProxyServer first;
+    gale::ProxyServer first;
     const auto started = first.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -2276,7 +2276,7 @@ void group19SingleInstance(const literouter::AppConfig &base) {
 
     // While it listens, the instance has a record of itself, named by the port it
     // actually got.
-    const std::filesystem::path pid_file = literouter::defaultPidPath(port);
+    const std::filesystem::path pid_file = gale::defaultPidPath(port);
     std::string pid_text;
     {
         std::ifstream input{pid_file, std::ios::binary};
@@ -2291,9 +2291,9 @@ void group19SingleInstance(const literouter::AppConfig &base) {
 
     // httplib shares a port between instances, so a bind would have succeeded
     // here and the two would then have split the traffic between them.
-    literouter::AppConfig clash = base;
+    gale::AppConfig clash = base;
     clash.server.port = port;
-    literouter::ProxyServer second;
+    gale::ProxyServer second;
     const auto refused = second.start(clash);
     LR_CHECK_MSG(!refused.has_value(), "a second instance started on an occupied port");
     if (!refused) {
@@ -2380,34 +2380,34 @@ void group23RequestDeadline(StubRelay &relay_b) {
     }
     silent.setSilent(true);
 
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
     config.server.request_deadline_sec = 3;
 
-    literouter::ProviderConfig first;
+    gale::ProviderConfig first;
     first.id = "silent";
     first.base_url = silent.baseUrl();
     // Longer than the deadline on purpose: the deadline has to win, not the
     // relay's own timeout.
     first.timeout_sec = 30;
     first.connect_timeout_sec = 5;
-    literouter::ProviderConfig second;
+    gale::ProviderConfig second;
     second.id = "beta";
     second.base_url = relay_b.baseUrl();
     second.timeout_sec = 10;
     second.connect_timeout_sec = 2;
     config.providers = {first, second};
 
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "silent", .model = {}},
-                     literouter::RouteTarget{.provider = "beta", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "silent", .model = {}},
+                     gale::RouteTarget{.provider = "beta", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -2418,10 +2418,10 @@ void group23RequestDeadline(StubRelay &relay_b) {
     // Streamed, because that is the phase a deadline can cut: waiting for a
     // first byte is a failover, while truncating an answer that has started
     // would not be.
-    const double before = literouter::nowUnix();
+    const double before = gale::nowUnix();
     const Hit hit = postJson(proxy.boundPort(), "/v1/chat/completions",
                              chatRequest(kRouteModel, /*stream=*/true));
-    const double elapsed = literouter::nowUnix() - before;
+    const double elapsed = gale::nowUnix() - before;
 
     LR_CHECK_MSG(hit.status == 504,
                  std::format("expected deadline 504, got {} after {}s: {}", hit.status,
@@ -2443,13 +2443,13 @@ void group23RequestDeadline(StubRelay &relay_b) {
     // The same chain without a deadline waits on the relay's own timeout, which
     // is exactly what the field exists to bound.
     silent.setSilent(false);
-    literouter::AppConfig patient = config;
+    gale::AppConfig patient = config;
     patient.server.request_deadline_sec = 0;
     proxy.updateConfig(patient);
     proxy.stop();
 }
 
-void group10Restart(literouter::ProxyServer &proxy, const literouter::AppConfig &config) {
+void group10Restart(gale::ProxyServer &proxy, const gale::AppConfig &config) {
     LR_GROUP("10. stop() is clean and a second start()/stop() cycle works");
     proxy.stop();
     LR_CHECK(!proxy.running());
@@ -2477,7 +2477,7 @@ void group10Restart(literouter::ProxyServer &proxy, const literouter::AppConfig 
                  "the listener still answers after stop()");
 }
 
-// `POST /__literouter/shutdown` — the console's power button — has to leave the
+// `POST /__gale/shutdown` — the console's power button — has to leave the
 // object in the state a supervisor can notice. It always stopped the listener,
 // but the CLI's `serve` loop only ever watched its SIGINT flag, so the process
 // stayed alive with the port closed and the pid file still on disk: a hung proxy
@@ -2488,24 +2488,24 @@ void group10Restart(literouter::ProxyServer &proxy, const literouter::AppConfig 
 // after the endpoint answers, the listener is gone, `running()` is false, and
 // the pid file that marks the instance is removed — all without a signal.
 void group34ShutdownEndpoint(StubRelay &relay) {
-    LR_GROUP("34. POST /__literouter/shutdown stops the listener, not just the port");
+    LR_GROUP("34. POST /__gale/shutdown stops the listener, not just the port");
 
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0; // the pid file is then named by the port actually bound
     config.server.pass_through_unknown = false;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "solo";
     provider.base_url = relay.baseUrl();
     provider.timeout_sec = 4;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = "m";
-    route.targets = {literouter::RouteTarget{.provider = "solo", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "solo", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -2513,10 +2513,10 @@ void group34ShutdownEndpoint(StubRelay &relay) {
     }
     const int port = proxy.boundPort();
     LR_CHECK_MSG(waitForHealth(port), "the proxy never answered /health");
-    const std::filesystem::path pid_file = literouter::defaultPidPath(port);
+    const std::filesystem::path pid_file = gale::defaultPidPath(port);
     LR_CHECK_MSG(std::filesystem::exists(pid_file), "a running instance has no pid file");
 
-    const Hit asked = postJson(port, "/__literouter/shutdown", "{}");
+    const Hit asked = postJson(port, "/__gale/shutdown", "{}");
     LR_CHECK_EQ(asked.status, 200);
 
     // The handler stops off the request thread after a short delay, so wait for
@@ -2555,7 +2555,7 @@ void group34ShutdownEndpoint(StubRelay &relay) {
 void group13NeverStarted(StubRelay &relay) {
     LR_GROUP("13. a never-started server survives construction, stop() and destruction");
     {
-        literouter::ProxyServer untouched;
+        gale::ProxyServer untouched;
         LR_CHECK(!untouched.running());
         // Querying a server that was never started must be boring, not fatal.
         const auto idle = untouched.snapshot();
@@ -2569,21 +2569,21 @@ void group13NeverStarted(StubRelay &relay) {
 
     // The same sequence must still be startable afterwards: "stop before start"
     // must not latch a state that start() cannot clear.
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     proxy.stop();
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "solo";
     provider.base_url = relay.baseUrl();
     provider.timeout_sec = 4;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = "m";
-    route.targets = {literouter::RouteTarget{.provider = "solo", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "solo", .model = {}}};
     config.routes = {route};
 
     const auto started = proxy.start(config);
@@ -2599,7 +2599,7 @@ void group13NeverStarted(StubRelay &relay) {
 }
 
 void group12HangingRelay(HangingRelay &hanger, StubRelay &relay_b,
-                         literouter::ProxyServer &proxy) {
+                         gale::ProxyServer &proxy) {
     LR_GROUP("12. a relay that hangs up before headers fails over");
     const int port = proxy.boundPort();
     proxy.resetStats();
@@ -2612,7 +2612,7 @@ void group12HangingRelay(HangingRelay &hanger, StubRelay &relay_b,
     LR_CHECK_EQ(hit.body, relay_b.normalBody());
     LR_CHECK_MSG(hanger.connections() > connectionsBefore, "the hanging relay was never contacted");
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     const auto *beta = statOf(snapshot, "beta");
     LR_CHECK(beta != nullptr && beta->retries_in == 1);
     const auto *hangerStat = statOf(snapshot, "hanger");
@@ -2637,33 +2637,33 @@ void group12HangingRelay(HangingRelay &hanger, StubRelay &relay_b,
 // rather than a plausible-looking zero.
 void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     LR_GROUP("25. cost is the relay's tokens times the price written down for it");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
 
-    literouter::ProviderConfig priced;
+    gale::ProviderConfig priced;
     priced.id = "priced";
     priced.base_url = relay_a.baseUrl();
     priced.timeout_sec = 10;
     priced.connect_timeout_sec = 2;
     priced.price_in_per_million = 3.0;
     priced.price_out_per_million = 15.0;
-    literouter::ProviderConfig unpriced;
+    gale::ProviderConfig unpriced;
     unpriced.id = "unpriced";
     unpriced.base_url = relay_b.baseUrl();
     unpriced.timeout_sec = 10;
     unpriced.connect_timeout_sec = 2;
     config.providers = {priced, unpriced};
 
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "priced", .model = {}},
-                     literouter::RouteTarget{.provider = "unpriced", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "priced", .model = {}},
+                     gale::RouteTarget{.provider = "unpriced", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -2692,7 +2692,7 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     constexpr double kPerAttempt = (11.0 / 1'000'000.0) * 3.0 + (7.0 / 1'000'000.0) * 15.0;
     const auto waitForCost = [&proxy] {
         for (int attempt = 0; attempt < 1000; ++attempt) {
-            const literouter::Snapshot seen = proxy.snapshot();
+            const gale::Snapshot seen = proxy.snapshot();
             const auto *priced = statOf(seen, "priced");
             if (priced != nullptr && priced->requests >= 2
                 && std::abs(seen.cost_usd - 2 * kPerAttempt) < 1e-12) {
@@ -2705,7 +2705,7 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     LR_CHECK_MSG(waitForCost(), "the buffered and streamed attempts were not both costed");
 
     // 2 × (11/1e6 × 3 + 7/1e6 × 15) = 2 × 0.000138
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     LR_CHECK_MSG(std::abs(snapshot.cost_usd - 2 * kPerAttempt) < 1e-12,
                  std::format("total cost is {:.9f}, expected {:.9f}", snapshot.cost_usd,
                              2 * kPerAttempt));
@@ -2724,7 +2724,7 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     relay_a.setMode(StubRelay::Mode::RateLimit);
     LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest(kRouteModel)).status, 200);
     relay_a.setMode(StubRelay::Mode::Normal);
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     const auto *beta = statOf(after, "unpriced");
     LR_CHECK(beta != nullptr);
     if (beta != nullptr) {
@@ -2734,8 +2734,8 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     }
     LR_CHECK_MSG(std::abs(after.cost_usd - 2 * kPerAttempt) < 1e-12,
                  "the unpriced relay moved the total");
-    const auto find_model_stat = [](const literouter::Snapshot &value,
-                                    std::string_view name) -> const literouter::ModelStat * {
+    const auto find_model_stat = [](const gale::Snapshot &value,
+                                    std::string_view name) -> const gale::ModelStat * {
         for (const auto &stat : value.model_stats) {
             if (stat.model == name) return &stat;
         }
@@ -2756,13 +2756,13 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
     }
 
     // Model-specific pricing overrides the relay's default prices when specified.
-    priced.model_prices["custom-model"] = literouter::ModelPricing{
+    priced.model_prices["custom-model"] = gale::ModelPricing{
         .price_in_per_million = 10.0,
         .price_out_per_million = 50.0,
     };
-    literouter::RouteConfig custom_route;
+    gale::RouteConfig custom_route;
     custom_route.model = "custom-model";
-    custom_route.targets = {literouter::RouteTarget{.provider = "priced", .model = "custom-model"}};
+    custom_route.targets = {gale::RouteTarget{.provider = "priced", .model = "custom-model"}};
     config.routes.push_back(custom_route);
     config.providers[0] = priced;
     proxy.updateConfig(config);
@@ -2770,7 +2770,7 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
 
     LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest("custom-model")).status, 200);
     constexpr double kCustomAttempt = (11.0 / 1'000'000.0) * 10.0 + (7.0 / 1'000'000.0) * 50.0;
-    const literouter::Snapshot model_snap = proxy.snapshot();
+    const gale::Snapshot model_snap = proxy.snapshot();
     LR_CHECK_MSG(std::abs(model_snap.cost_usd - kCustomAttempt) < 1e-12,
                  std::format("model-specific cost is {:.9f}, expected {:.9f}",
                              model_snap.cost_usd, kCustomAttempt));
@@ -2792,14 +2792,14 @@ void group25CostAccounting(StubRelay &relay_a, StubRelay &relay_b) {
 // stays the operator's own order.
 void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
     LR_GROUP("28. a routing policy can order the chain by latency or by price");
-    const auto start_proxy = [](literouter::AppConfig &config, const std::string &policy,
+    const auto start_proxy = [](gale::AppConfig &config, const std::string &policy,
                                 StubRelay &a, StubRelay &b, double price_a, double price_b) {
         config.server.host = "127.0.0.1";
         config.server.port = 0;
         config.server.pass_through_unknown = false;
         config.server.persist_telemetry = false;
         config.server.routing_policy = policy;
-        literouter::ProviderConfig first;
+        gale::ProviderConfig first;
         first.id = "first";
         first.base_url = a.baseUrl();
         first.timeout_sec = 10;
@@ -2807,7 +2807,7 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
         first.priority = 10; // declared first, so priority order prefers it
         first.price_in_per_million = price_a;
         first.price_out_per_million = price_a;
-        literouter::ProviderConfig second;
+        gale::ProviderConfig second;
         second.id = "second";
         second.base_url = b.baseUrl();
         second.timeout_sec = 10;
@@ -2816,18 +2816,18 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
         second.price_in_per_million = price_b;
         second.price_out_per_million = price_b;
         config.providers = {first, second};
-        literouter::RouteConfig route;
+        gale::RouteConfig route;
         route.model = kRouteModel;
-        route.targets = {literouter::RouteTarget{.provider = "first", .model = {}},
-                         literouter::RouteTarget{.provider = "second", .model = {}}};
+        route.targets = {gale::RouteTarget{.provider = "first", .model = {}},
+                         gale::RouteTarget{.provider = "second", .model = {}}};
         config.routes = {route};
     };
 
     // ── fastest ─────────────────────────────────────────────────────────────
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         start_proxy(config, "fastest", relay_a, relay_b, 0.0, 0.0);
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -2863,10 +2863,10 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
 
     // ── cheapest ────────────────────────────────────────────────────────────
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         // Declared first and ten times the price of the other one.
         start_proxy(config, "cheapest", relay_a, relay_b, 10.0, 1.0);
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -2888,9 +2888,9 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
 
     // ── the default is still the operator's order ───────────────────────────
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         start_proxy(config, "priority", relay_a, relay_b, 10.0, 1.0);
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -2907,9 +2907,9 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
 
     // ── round-robin ─────────────────────────────────────────────────────────
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         start_proxy(config, "round_robin", relay_a, relay_b, 10.0, 1.0);
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -2954,11 +2954,11 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
 
     // ── weighted round-robin ────────────────────────────────────────────────
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         start_proxy(config, "round_robin", relay_a, relay_b, 10.0, 1.0);
         config.providers[0].weight = 3;
         config.providers[1].weight = 1;
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -2971,7 +2971,7 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
         relay_a.setMode(StubRelay::Mode::Normal);
         relay_b.setMode(StubRelay::Mode::Normal);
 
-        const Hit explanation = getPath(port, "/__literouter/explain?model=route-model");
+        const Hit explanation = getPath(port, "/__gale/explain?model=route-model");
         LR_CHECK_EQ(explanation.status, 200);
         const json preview = json::parse(explanation.body, nullptr, false);
         LR_CHECK_MSG(!preview.is_discarded(), "route explanation is valid JSON");
@@ -2983,7 +2983,7 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
             LR_CHECK(preview.at("candidates").at(0).at("selected").get<bool>());
             LR_CHECK(!preview.at("session_affinity_applied").get<bool>());
         }
-        const Hit no_model = getPath(port, "/__literouter/explain");
+        const Hit no_model = getPath(port, "/__gale/explain");
         LR_CHECK_EQ(no_model.status, 400);
 
         for (int request = 0; request < 8; ++request) {
@@ -2998,13 +2998,13 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
     // candidates. Grouping by relay must not make the candidate list disappear
     // when there is nobody to rotate against.
     {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.host = "127.0.0.1";
         config.server.port = 0;
         config.server.pass_through_unknown = false;
         config.server.persist_telemetry = false;
         config.server.routing_policy = "round_robin";
-        literouter::ProviderConfig first;
+        gale::ProviderConfig first;
         first.id = "first";
         first.base_url = relay_a.baseUrl();
         first.timeout_sec = 10;
@@ -3012,13 +3012,13 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
         first.priority = 10;
         first.models = {"fallback-model"};
         config.providers = {first};
-        literouter::RouteConfig route;
+        gale::RouteConfig route;
         route.model = kRouteModel;
-        route.targets = {literouter::RouteTarget{.provider = "first", .model = {}},
-                         literouter::RouteTarget{.provider = "first", .model = "fallback-model"}};
+        route.targets = {gale::RouteTarget{.provider = "first", .model = {}},
+                         gale::RouteTarget{.provider = "first", .model = "fallback-model"}};
         config.routes = {route};
 
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
@@ -3036,7 +3036,7 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
     // order. With one attempt, choosing the open relay would strand a healthy
     // backup indefinitely.
     for (const std::string policy : {"fastest", "cheapest"}) {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         start_proxy(config, policy, relay_a, relay_b, 1.0, 10.0);
         config.server.max_attempts = 1;
         config.server.circuit_failure_threshold = 1;
@@ -3047,7 +3047,7 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
         relay_a.resetCounters();
         relay_b.resetCounters();
 
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) continue;
@@ -3074,23 +3074,23 @@ void group28RoutingPolicy(StubRelay &relay_a, StubRelay &relay_b) {
 
 void group35ForwardedHeaders(StubRelay &relay) {
     LR_GROUP("35. business headers survive both transports without local credentials or hop metadata");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.persist_telemetry = false;
     config.server.pass_through_unknown = false;
     config.server.api_key = "local-credential";
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "headers";
     provider.base_url = relay.baseUrl();
     provider.api_key = "upstream-credential";
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = provider.id, .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = provider.id, .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
@@ -3109,7 +3109,7 @@ void group35ForwardedHeaders(StubRelay &relay) {
                      api ? std::format("custom-header preflight returned {} / {}", api->status,
                                         api->get_header_value("Access-Control-Allow-Headers"))
                          : "custom-header preflight failed to connect");
-        const auto admin = client.Options("/__literouter/config", preflight);
+        const auto admin = client.Options("/__gale/config", preflight);
         LR_CHECK_MSG(admin && !admin->has_header("Access-Control-Allow-Origin") &&
                          !admin->has_header("Access-Control-Allow-Headers"),
                      admin ? "admin preflight exposed cross-origin headers" : "admin preflight failed to connect");
@@ -3201,7 +3201,7 @@ void group35ForwardedHeaders(StubRelay &relay) {
                 std::string root;
                 std::string prefix;
                 std::string scheme;
-                const bool valid_url = literouter::splitBaseUrl(relay.baseUrl(), root, prefix, scheme);
+                const bool valid_url = gale::splitBaseUrl(relay.baseUrl(), root, prefix, scheme);
                 LR_CHECK_MSG(valid_url, "invalid stub URL: " + relay.baseUrl());
                 if (valid_url) expect("Host", root.substr(root.find("://") + 3));
                 const auto encoding = headers.find("Accept-Encoding");
@@ -3240,22 +3240,22 @@ void group35ForwardedHeaders(StubRelay &relay) {
 
 void group36EmbeddingAlias(StubRelay &relay) {
     LR_GROUP("36. embedding routes rename the model while preserving the input");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.persist_telemetry = false;
     config.server.pass_through_unknown = false;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "embeddings";
     provider.base_url = relay.baseUrl();
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = "embedding-alias";
-    route.targets = {literouter::RouteTarget{.provider = provider.id, .model = "text-embedding-3-small"}};
+    route.targets = {gale::RouteTarget{.provider = provider.id, .model = "text-embedding-3-small"}};
     config.routes = {route};
     relay.setMode(StubRelay::Mode::Normal);
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
@@ -3276,21 +3276,21 @@ void group36EmbeddingAlias(StubRelay &relay) {
 
 void group37LargeRequestWithoutExpect(StubRelay &relay) {
     LR_GROUP("37. large buffered and streamed requests send the complete body without Expect");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.persist_telemetry = false;
     config.server.pass_through_unknown = false;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "large-request";
     provider.base_url = relay.baseUrl();
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = provider.id, .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = provider.id, .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
@@ -3340,32 +3340,32 @@ void group38StreamingCapability(StubRelay &relay_a, StubRelay &relay_b) {
                               {"messages", json::array({json{{"role", "user"}, {"content", "hi"}}})}}.dump()},
     };
     for (const std::string first_protocol : {"openai", "anthropic"}) {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.host = "127.0.0.1";
         config.server.port = 0;
         config.server.persist_telemetry = false;
         config.server.pass_through_unknown = false;
         config.server.max_attempts = 1;
-        literouter::ProviderConfig first;
+        gale::ProviderConfig first;
         first.id = "without-streaming";
         first.base_url = relay_a.baseUrl();
         first.protocol = first_protocol;
         first.supports_stream = false;
-        literouter::ProviderConfig second;
+        gale::ProviderConfig second;
         second.id = "with-streaming";
         second.base_url = relay_b.baseUrl();
         config.providers = {first, second};
-        literouter::RouteConfig route;
+        gale::RouteConfig route;
         route.model = kRouteModel;
-        route.targets = {literouter::RouteTarget{.provider = first.id, .model = {}},
-                         literouter::RouteTarget{.provider = second.id, .model = {}}};
+        route.targets = {gale::RouteTarget{.provider = first.id, .model = {}},
+                         gale::RouteTarget{.provider = second.id, .model = {}}};
         config.routes = {route};
         relay_a.setMode(StubRelay::Mode::Normal);
         relay_b.setMode(StubRelay::Mode::Stream);
         relay_a.resetCounters();
         relay_b.resetCounters();
 
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) continue;
@@ -3414,22 +3414,22 @@ void group38StreamingCapability(StubRelay &relay_a, StubRelay &relay_b) {
 // the forwarded request stateless, and the log says it happened.
 void group41ResponsesStateStrip(StubRelay &relay_a) {
     LR_GROUP("41. a relay can be sent stateless Responses requests, and the log says so");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.persist_telemetry = false;
     config.server.pass_through_unknown = false;
 
-    literouter::ProviderConfig relay;
+    gale::ProviderConfig relay;
     relay.id = "azure-pool";
     relay.base_url = relay_a.baseUrl();
     relay.protocol = "openai_responses";
     relay.timeout_sec = 10;
     relay.connect_timeout_sec = 2;
     config.providers = {relay};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = relay.id, .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = relay.id, .model = {}}};
     config.routes = {route};
 
     // The shape a real Codex multi-agent turn replays: item ids, an encrypted
@@ -3448,7 +3448,7 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
                                                   {"output", json::array({json{{"type", "encrypted_content"},
                                                                                {"encrypted_content", "gBBB"}}})}}})}};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -3467,9 +3467,9 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
                      forwarded_untouched.contains("previous_response_id") &&
                      relay_a.lastChatBody() == replay.dump(),
                  "a relay that did not ask for the strip lost the client's state: " +
-                     literouter::truncateUtf8(relay_a.lastChatBody(), 300));
+                     gale::truncateUtf8(relay_a.lastChatBody(), 300));
 
-    literouter::AppConfig stripping = config;
+    gale::AppConfig stripping = config;
     stripping.providers[0].strip_responses_state = true;
     proxy.updateConfig(stripping);
     relay_a.resetCounters();
@@ -3477,7 +3477,7 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
     LR_CHECK_EQ(stateless.status, 200);
     const json forwarded = json::parse(relay_a.lastChatBody(), nullptr, false);
     LR_CHECK_MSG(forwarded.is_object(), "the stripped request did not reach the relay: " +
-                                            literouter::truncateUtf8(relay_a.lastChatBody(), 300));
+                                            gale::truncateUtf8(relay_a.lastChatBody(), 300));
     if (forwarded.is_object()) {
         LR_CHECK_MSG(!forwarded.contains("previous_response_id"),
                      "previous_response_id survived the strip: " + forwarded.dump());
@@ -3571,14 +3571,14 @@ void group41ResponsesStateStrip(StubRelay &relay_a) {
     LR_CHECK_MSG(relay_a.lastChatBody().find("previous_response_id") == std::string::npos &&
                      relay_a.lastChatBody().find("\"id\":\"rs_1\"") == std::string::npos,
                  "a streamed Responses turn forwarded its state: " +
-                     literouter::truncateUtf8(relay_a.lastChatBody(), 300));
+                     gale::truncateUtf8(relay_a.lastChatBody(), 300));
     relay_a.setMode(StubRelay::Mode::Normal);
 
     // A relay that does not speak Responses has nothing to strip, and saying so
     // once is cheaper than an operator wondering why the switch does nothing.
-    literouter::AppConfig mismatched = stripping;
+    gale::AppConfig mismatched = stripping;
     mismatched.providers[0].protocol = "openai";
-    const literouter::ValidationReport report = literouter::validate(mismatched);
+    const gale::ValidationReport report = gale::validate(mismatched);
     bool warned = false;
     for (const auto &issue : report.issues) {
         if (issue.path == "providers[0].strip_responses_state") {
@@ -3597,32 +3597,32 @@ void group27ConfigHotReload(StubRelay &relay_a) {
     TempDir dir;
     const auto path = dir.path() / "config.json";
 
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
     config.server.log_capacity = 64;
     config.server.reload_on_change = true;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "alpha";
     provider.base_url = relay_a.baseUrl();
     provider.timeout_sec = 10;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "alpha", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "alpha", .model = {}}};
     config.routes = {route};
 
     {
-        literouter::ConfigStore seed;
+        gale::ConfigStore seed;
         seed.config() = config;
         const auto written = seed.saveAs(path);
         LR_CHECK_MSG(written.has_value(), written ? "" : written.error());
     }
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     proxy.setConfigPath(path.string());
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
@@ -3632,10 +3632,10 @@ void group27ConfigHotReload(StubRelay &relay_a) {
     LR_CHECK_EQ(proxy.config().server.log_capacity, 64);
 
     // The operator edits the file: one field, the way an editor would save it.
-    literouter::AppConfig edited = config;
+    gale::AppConfig edited = config;
     edited.server.log_capacity = 500;
     {
-        literouter::ConfigStore store;
+        gale::ConfigStore store;
         store.config() = edited;
         const auto written = store.saveAs(path);
         LR_CHECK_MSG(written.has_value(), written ? "" : written.error());
@@ -3664,8 +3664,8 @@ void group27ConfigHotReload(StubRelay &relay_a) {
     // Readable but invalid edits must leave the active routing model intact.
     auto invalid = edited;
     invalid.routes[0].targets[0].provider = "does-not-exist";
-    LR_CHECK_MSG(writeFile(path, literouter::toJsonString(invalid)), "failed to stage invalid edit");
-    const auto refused = postJson(proxy.boundPort(), "/__literouter/reload", "{}");
+    LR_CHECK_MSG(writeFile(path, gale::toJsonString(invalid)), "failed to stage invalid edit");
+    const auto refused = postJson(proxy.boundPort(), "/__gale/reload", "{}");
     LR_CHECK_MSG(refused.status == 422 && proxy.config().routes[0].targets[0].provider == "alpha",
                  "manual reload applied invalid configuration: " + refused.body);
     bool watcherRefused = false;
@@ -3680,20 +3680,20 @@ void group27ConfigHotReload(StubRelay &relay_a) {
 
     // A server that is not watching must not pick the change up: this is opt-in
     // because a config that moves under a running proxy is a surprise otherwise.
-    literouter::AppConfig quiet = edited;
+    gale::AppConfig quiet = edited;
     quiet.server.reload_on_change = false;
     quiet.server.log_capacity = 128;
     proxy.updateConfig(quiet);
     {
-        literouter::ConfigStore store;
+        gale::ConfigStore store;
         store.config() = quiet;
         const auto written = store.saveAs(path);
         LR_CHECK_MSG(written.has_value(), written ? "" : written.error());
     }
-    literouter::AppConfig later = quiet;
+    gale::AppConfig later = quiet;
     later.server.log_capacity = 777;
     {
-        literouter::ConfigStore store;
+        gale::ConfigStore store;
         store.config() = later;
         const auto written = store.saveAs(path);
         LR_CHECK_MSG(written.has_value(), written ? "" : written.error());
@@ -3712,32 +3712,32 @@ void group27ConfigHotReload(StubRelay &relay_a) {
 // goes there even though priority would prefer the other one.
 void group26SessionAffinity(StubRelay &relay_a, StubRelay &relay_b) {
     LR_GROUP("26. a conversation sticks to the relay that answered it");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
     config.server.session_affinity_sec = 300;
 
-    literouter::ProviderConfig preferred;
+    gale::ProviderConfig preferred;
     preferred.id = "preferred";
     preferred.base_url = relay_a.baseUrl();
     preferred.timeout_sec = 10;
     preferred.connect_timeout_sec = 2;
-    literouter::ProviderConfig other;
+    gale::ProviderConfig other;
     other.id = "other";
     other.base_url = relay_b.baseUrl();
     other.timeout_sec = 10;
     other.connect_timeout_sec = 2;
     config.providers = {preferred, other};
 
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "preferred", .model = {}},
-                     literouter::RouteTarget{.provider = "other", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "preferred", .model = {}},
+                     gale::RouteTarget{.provider = "other", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -3801,7 +3801,7 @@ void group26SessionAffinity(StubRelay &relay_a, StubRelay &relay_b) {
 
     // Turning the window off restores plain priority order for a warm
     // conversation too.
-    literouter::AppConfig plain = config;
+    gale::AppConfig plain = config;
     plain.server.session_affinity_sec = 0;
     proxy.updateConfig(plain);
     relay_a.setMode(StubRelay::Mode::Normal);
@@ -3816,23 +3816,23 @@ void group26SessionAffinity(StubRelay &relay_a, StubRelay &relay_b) {
 // both must read the same numbers or one of them is lying.
 void group24MetricsEndpoint(StubRelay &relay_a) {
     LR_GROUP("24. the metrics endpoint exposes the same numbers as the console");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "alpha";
     provider.base_url = relay_a.baseUrl();
     provider.timeout_sec = 10;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "alpha", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "alpha", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -3843,7 +3843,7 @@ void group24MetricsEndpoint(StubRelay &relay_a) {
     proxy.resetStats();
     LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest(kRouteModel)).status, 200);
 
-    const Hit scrape = getPath(port, "/__literouter/metrics");
+    const Hit scrape = getPath(port, "/__gale/metrics");
     LR_CHECK_EQ(scrape.status, 200);
     LR_CHECK_MSG(scrape.content_type.find("text/plain") != std::string::npos,
                  "the scraper got " + scrape.content_type);
@@ -3851,19 +3851,19 @@ void group24MetricsEndpoint(StubRelay &relay_a) {
 
     // The shape a scraper needs before it can read anything: a TYPE line per
     // metric family, and `_total` on the counters.
-    LR_CHECK(body.find("# TYPE literouter_requests_total counter") != std::string::npos);
-    LR_CHECK(body.find("# TYPE literouter_relay_latency_ms_avg gauge") != std::string::npos);
-    LR_CHECK(body.find("literouter_build_info{version=\"") != std::string::npos);
+    LR_CHECK(body.find("# TYPE gale_requests_total counter") != std::string::npos);
+    LR_CHECK(body.find("# TYPE gale_relay_latency_ms_avg gauge") != std::string::npos);
+    LR_CHECK(body.find("gale_build_info{version=\"") != std::string::npos);
 
     // And the numbers themselves, against the snapshot the console would render.
-    const literouter::Snapshot snapshot = proxy.snapshot();
-    LR_CHECK(body.find(std::format("literouter_requests_total {}", snapshot.total_requests)) !=
+    const gale::Snapshot snapshot = proxy.snapshot();
+    LR_CHECK(body.find(std::format("gale_requests_total {}", snapshot.total_requests)) !=
              std::string::npos);
-    LR_CHECK(body.find(std::format("literouter_relay_requests_total{{relay=\"alpha\"}} {}",
+    LR_CHECK(body.find(std::format("gale_relay_requests_total{{relay=\"alpha\"}} {}",
                                    snapshot.providers[0].requests)) != std::string::npos);
-    LR_CHECK_MSG(body.find("literouter_relay_healthy{relay=\"alpha\"} 1") != std::string::npos,
+    LR_CHECK_MSG(body.find("gale_relay_healthy{relay=\"alpha\"} 1") != std::string::npos,
                  "a healthy relay was not reported as healthy:\n" + body);
-    LR_CHECK(body.find("literouter_bytes_out_total 0") == std::string::npos ||
+    LR_CHECK(body.find("gale_bytes_out_total 0") == std::string::npos ||
              snapshot.bytes_out == 0);
 
     // Every non-comment line must be parseable as `name[{labels}] value`, because
@@ -3874,7 +3874,7 @@ void group24MetricsEndpoint(StubRelay &relay_a) {
         const std::string line =
             body.substr(cursor, newline == std::string::npos ? std::string::npos : newline - cursor);
         cursor = newline == std::string::npos ? body.size() + 1 : newline + 1;
-        if (line.empty() || literouter::startsWith(line, "#")) {
+        if (line.empty() || gale::startsWith(line, "#")) {
             continue;
         }
         const auto at = line.rfind(' ');
@@ -3905,7 +3905,7 @@ void group22ResponsesIngress(StubRelay &relay_a, int port) {
     LR_CHECK_EQ(plain.status, 200);
     LR_CHECK_MSG(plain.body.find("\"object\":\"response\"") != std::string::npos,
                  "the answer was not converted back into the Responses shape: " +
-                     literouter::truncateUtf8(plain.body, 200));
+                     gale::truncateUtf8(plain.body, 200));
 
     relay_a.setMode(StubRelay::Mode::Stream);
     const std::string streamed =
@@ -3914,10 +3914,10 @@ void group22ResponsesIngress(StubRelay &relay_a, int port) {
     LR_CHECK_EQ(hit.status, 200);
     LR_CHECK_MSG(hit.body.find("response.output_text.delta") != std::string::npos,
                  "a streamed Responses request produced no output events: " +
-                     literouter::truncateUtf8(hit.body, 200));
+                     gale::truncateUtf8(hit.body, 200));
     LR_CHECK_MSG(hit.body.find("response.completed") != std::string::npos,
                  "the streamed Responses answer never completed: " +
-                     literouter::truncateUtf8(hit.body, 200));
+                     gale::truncateUtf8(hit.body, 200));
     relay_a.setMode(StubRelay::Mode::Normal);
 }
 
@@ -3991,11 +3991,11 @@ void group14MultiProtocolIngress(StubRelay &relay_a, int port) {
         const bool written = writeVertexCredentials(key_file, relay_a.baseUrl() + "/token");
         LR_CHECK_MSG(written, "could not create the local Vertex service-account fixture");
         if (!written) return;
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.host = "127.0.0.1";
         config.server.port = 0;
         config.server.persist_telemetry = false;
-        literouter::ProviderConfig vertex;
+        gale::ProviderConfig vertex;
         vertex.id = "vertex-local";
         vertex.protocol = "vertex";
         vertex.base_url = relay_a.baseUrl();
@@ -4003,11 +4003,11 @@ void group14MultiProtocolIngress(StubRelay &relay_a, int port) {
         vertex.region = "test-region";
         vertex.credentials_file = key_file.string();
         config.providers = {vertex};
-        literouter::RouteConfig route;
+        gale::RouteConfig route;
         route.model = "vertex-alias";
         route.targets = {{.provider = vertex.id, .model = "vertex-upstream"}};
         config.routes = {route};
-        literouter::ProxyServer vertex_proxy;
+        gale::ProxyServer vertex_proxy;
         const auto started = vertex_proxy.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) return;
@@ -4026,13 +4026,13 @@ void group14MultiProtocolIngress(StubRelay &relay_a, int port) {
 
 } // namespace
 
-void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
+void group15AdminSurface(StubRelay &relay_a, gale::ProxyServer &proxy) {
     LR_GROUP("15. the admin API and the secrets it must not ship");
     const int port = proxy.boundPort();
 
     // The config view never ships a literal secret; a `${VAR}` reference is not
     // a secret and passes through as written.
-    const Hit config_hit = getPath(port, "/__literouter/config");
+    const Hit config_hit = getPath(port, "/__gale/config");
     LR_CHECK_EQ(config_hit.status, 200);
     LR_CHECK_MSG(config_hit.body.find("sk-literal-in-file") == std::string::npos,
                  "a literal api_key must not appear in the admin config response");
@@ -4064,7 +4064,7 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     // CORS is for the client-facing API. The management surface is same-origin
     // for the console, and must not be readable by an arbitrary page — the log
     // it exposes can carry prompts.
-    const Hit status_hit = getPath(port, "/__literouter/status");
+    const Hit status_hit = getPath(port, "/__gale/status");
     LR_CHECK_MSG(status_hit.acao.empty(), "the admin API advertises no CORS origin");
     {
         // This fixture runs without a config path, so there is nothing to save
@@ -4081,7 +4081,7 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     // Probing a configured relay by id resolves the secret server-side, on the
     // machine that holds it; the stub advertises one model, so a true answer is
     // a real relay response rather than a fabricated one.
-    const Hit probe = postJson(port, "/__literouter/probe", R"({"provider":"alpha"})");
+    const Hit probe = postJson(port, "/__gale/probe", R"({"provider":"alpha"})");
     LR_CHECK_EQ(probe.status, 200);
     const json probed = json::parse(probe.body, nullptr, false);
     LR_CHECK_MSG(!probed.is_discarded(), "a probe answer is JSON");
@@ -4090,25 +4090,25 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
         LR_CHECK_EQ(probed.at("models").size(), 1u);
     }
     LR_CHECK_EQ(relay_a.modelRequests() > 0, true); // the probe really left the process
-    LR_CHECK_EQ(postJson(port, "/__literouter/probe", R"({"provider":"nope"})").status, 404);
+    LR_CHECK_EQ(postJson(port, "/__gale/probe", R"({"provider":"nope"})").status, 404);
 
-    // ── PUT /__literouter/config ─────────────────────────────────────────────────
+    // ── PUT /__gale/config ─────────────────────────────────────────────────
 
     // 1. Invalid payload / semantic failure -> 400 / 422, running config unchanged
     {
-        const Hit bad_body = putJson(port, "/__literouter/config", "not-json");
+        const Hit bad_body = putJson(port, "/__gale/config", "not-json");
         LR_CHECK_EQ(bad_body.status, 400);
 
         // Break a provider: base_url empty is invalid
         json bad_doc = doc.at("config");
         bad_doc["providers"][0]["base_url"] = "";
-        const Hit bad_sem = putJson(port, "/__literouter/config", bad_doc.dump());
+        const Hit bad_sem = putJson(port, "/__gale/config", bad_doc.dump());
         LR_CHECK_EQ(bad_sem.status, 422);
         const json bad_res = json::parse(bad_sem.body, nullptr, false);
         LR_CHECK(!bad_res.is_discarded() && !bad_res.at("ok").get<bool>());
 
         // Verify config in proxy memory was preserved
-        const Hit check_hit = getPath(port, "/__literouter/config");
+        const Hit check_hit = getPath(port, "/__gale/config");
         const json check_doc = json::parse(check_hit.body, nullptr, false);
         LR_CHECK(!check_doc.at("config").at("providers")[0].at("base_url").get<std::string>().empty());
     }
@@ -4120,14 +4120,14 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
         LR_CHECK(valid_doc.at("providers")[0].at("api_key").get<std::string>().empty());
         json wrapped;
         wrapped["config"] = valid_doc;
-        const Hit put_ok = putJson(port, "/__literouter/config", wrapped.dump());
+        const Hit put_ok = putJson(port, "/__gale/config", wrapped.dump());
         LR_CHECK_EQ(put_ok.status, 200);
         const json put_res = json::parse(put_ok.body, nullptr, false);
         LR_CHECK(put_res.at("ok").get<bool>());
         LR_CHECK_EQ(put_res.at("saved").get<bool>(), false);
 
         // Alpha's key is still literal
-        const Hit check_hit = getPath(port, "/__literouter/config");
+        const Hit check_hit = getPath(port, "/__gale/config");
         const json check_doc = json::parse(check_hit.body, nullptr, false);
         bool alpha_literal = false;
         for (const auto &p : check_doc.at("config").at("providers")) {
@@ -4142,10 +4142,10 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
     {
         json clear_doc = doc.at("config");
         clear_doc.at("providers")[0]["api_key_clear"] = true;
-        const Hit put_clear = putJson(port, "/__literouter/config", clear_doc.dump());
+        const Hit put_clear = putJson(port, "/__gale/config", clear_doc.dump());
         LR_CHECK_EQ(put_clear.status, 200);
 
-        const Hit check_hit = getPath(port, "/__literouter/config");
+        const Hit check_hit = getPath(port, "/__gale/config");
         const json check_doc = json::parse(check_hit.body, nullptr, false);
         bool alpha_cleared = false;
         for (const auto &p : check_doc.at("config").at("providers")) {
@@ -4158,9 +4158,9 @@ void group15AdminSurface(StubRelay &relay_a, literouter::ProxyServer &proxy) {
 
 }
 
-void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base) {
+void group16TelemetryFile(StubRelay &relay_a, const gale::AppConfig &base) {
     LR_GROUP("16. telemetry reaches the state file and comes back on the next start");
-    literouter::AppConfig config = base;
+    gale::AppConfig config = base;
     // The kernel picks the port: other groups hold the fixture's own port, and
     // this group starts servers of its own.
     config.server.port = 0;
@@ -4176,7 +4176,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
 
     // 1. A run that serves one request leaves its counters and its log behind —
     // in the file named after the port it ended up on.
-    literouter::ProxyServer first;
+    gale::ProxyServer first;
     int port = 0;
     {
         const auto started = first.start(config);
@@ -4195,9 +4195,9 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
         first.stop();
     }
 
-    const std::filesystem::path state_file = literouter::defaultTelemetryPath(port);
-    LR_CHECK_MSG(state_file.string().find("literouter-test-") != std::string::npos,
-                 "LITEROUTER_STATE_DIR is not isolated: " + state_file.string());
+    const std::filesystem::path state_file = gale::defaultTelemetryPath(port);
+    LR_CHECK_MSG(state_file.string().find("gale-test-") != std::string::npos,
+                 "GALE_STATE_DIR is not isolated: " + state_file.string());
 
     LR_CHECK_MSG(std::filesystem::is_regular_file(state_file, ec),
                  "stop() left no telemetry file behind");
@@ -4251,13 +4251,13 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
     // 2. The next process reads them instead of starting from zero, and the log
     // sequence never goes backwards across the restart.
     {
-        literouter::ProxyServer second;
+        gale::ProxyServer second;
         const auto started = second.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (!started) {
             return;
         }
-        const literouter::Snapshot restored = second.snapshot();
+        const gale::Snapshot restored = second.snapshot();
         LR_CHECK_EQ(restored.total_requests, static_cast<std::uint64_t>(1));
         LR_CHECK_EQ(restored.total_success, static_cast<std::uint64_t>(1));
         constexpr double expectedCost = (11.0 * 2 + 7.0 * 4) / 1'000'000;
@@ -4266,7 +4266,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
         const auto *priced = statOf(restored, "alpha");
         LR_CHECK_MSG(priced && std::abs(priced->cost_usd - expectedCost) < 1e-12,
                      "the provider cost was not restored");
-        const auto remote = literouter::fetchStatus(restored.base_url);
+        const auto remote = gale::fetchStatus(restored.base_url);
         LR_CHECK_MSG(remote.reachable && remote.snapshot.cost_usd == restored.cost_usd &&
                      remote.snapshot.model_stats.size() == restored.model_stats.size() &&
                      remote.snapshot.traffic_bucket_sec == 60 && remote.snapshot.traffic_bucket_count == 10,
@@ -4319,7 +4319,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
         old["counters"].erase("cost_usd");
         input.close();
         LR_CHECK_MSG(writeFile(state_file, old.dump()), "could not stage old telemetry");
-        literouter::ProxyServer compatibility;
+        gale::ProxyServer compatibility;
         const auto started = compatibility.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -4332,10 +4332,10 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
     // 3. Turning it off is what makes a run leave nothing behind — and that run
     // must not read the previous file either.
     {
-        literouter::AppConfig quiet = config;
+        gale::AppConfig quiet = config;
         quiet.server.persist_telemetry = false;
         std::filesystem::remove(state_file, ec);
-        literouter::ProxyServer off;
+        gale::ProxyServer off;
         const auto started = off.start(quiet);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -4352,7 +4352,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
     {
         std::filesystem::remove(state_file, ec);
         LR_CHECK(writeFile(state_file, "this is not json"));
-        literouter::ProxyServer tolerating;
+        gale::ProxyServer tolerating;
         const auto started = tolerating.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -4373,7 +4373,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
         LR_CHECK(writeFile(state_file,
                            "{\"version\":1,\"counters\":{\"total_requests\":\"many\"},"
                            "\"log\":{\"next_seq\":\"soon\",\"entries\":[]}}"));
-        literouter::ProxyServer tolerant;
+        gale::ProxyServer tolerant;
         const auto started = tolerant.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -4384,7 +4384,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
     for (const auto *damaged : {R"({"version":"one"})",
                                 R"({"version":1,"hourly":[{"bucket_sec":"bad"}]})"}) {
         LR_CHECK_MSG(writeFile(state_file, damaged), "could not stage damaged telemetry");
-        literouter::ProxyServer tolerant;
+        gale::ProxyServer tolerant;
         const auto started = tolerant.start(config);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -4399,7 +4399,7 @@ void group16TelemetryFile(StubRelay &relay_a, const literouter::AppConfig &base)
 // twice.
 void group29ResponseCache(StubRelay &relay_a) {
     LR_GROUP("29. a repeated request is answered from the local cache");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
@@ -4408,23 +4408,23 @@ void group29ResponseCache(StubRelay &relay_a) {
     // for is a stale answer nobody can explain.
     LR_CHECK_EQ(config.server.response_cache_ttl_sec, 0);
 
-    literouter::ProviderConfig relay;
+    gale::ProviderConfig relay;
     relay.id = "cached";
     relay.base_url = relay_a.baseUrl();
     relay.timeout_sec = 10;
     relay.connect_timeout_sec = 2;
     config.providers = {relay};
 
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "cached", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "cached", .model = {}}};
     config.routes = {route};
 
     config.server.api_key = "admin-key";
     config.server.response_cache_ttl_sec = 300;
     config.server.response_cache_max_entries = 8;
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -4450,7 +4450,7 @@ void group29ResponseCache(StubRelay &relay_a) {
                  std::format("the relay was asked {} times", relay_a.chatRequests()));
 
     // The counters say so too, and no relay statistic moved for the hit.
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     LR_CHECK_EQ(snapshot.cache_hits, std::uint64_t{1});
     LR_CHECK_EQ(snapshot.cache_misses, std::uint64_t{1});
     LR_CHECK_EQ(snapshot.cache_entries, std::uint64_t{1});
@@ -4536,7 +4536,7 @@ void group29ResponseCache(StubRelay &relay_a) {
     LR_CHECK_MSG(relay_a.chatRequests() == before_headers + 3,
                  std::format("header variants made {} relay calls, expected 3", relay_a.chatRequests() - before_headers));
 
-    literouter::AppConfig overridden = config;
+    gale::AppConfig overridden = config;
     overridden.providers[0].headers = {{"X-Custom-Feature", "fixed"}, {"User-Agent", "fixed-agent"}};
     proxy.updateConfig(overridden);
     const Hit fixed_first = postJson(port, "/v1/chat/completions", header_request, "admin-key", header_a);
@@ -4550,7 +4550,7 @@ void group29ResponseCache(StubRelay &relay_a) {
     // Fields absent from the Chat intermediate still affect a same-protocol
     // Responses call. A previous response id selects a different conversation.
     relay_a.setMode(StubRelay::Mode::RequestEcho);
-    literouter::AppConfig responses_config = config;
+    gale::AppConfig responses_config = config;
     responses_config.providers[0].protocol = "openai_responses";
     proxy.updateConfig(responses_config);
     json continuation{{"model", kRouteModel}, {"input", "continue"}, {"previous_response_id", "resp_first"}};
@@ -4577,7 +4577,7 @@ void group29ResponseCache(StubRelay &relay_a) {
         {"messages", json::array({json{{"role", "user"}, {"content", "path-sensitive"}}})}}.dump();
     const int before_paths = relay_a.chatRequests();
     const Hit old_path = postJson(port, "/v1/chat/completions", path_request, "admin-key");
-    literouter::AppConfig changed_path = config;
+    gale::AppConfig changed_path = config;
     changed_path.providers[0].chat_path = "/embeddings";
     proxy.updateConfig(changed_path);
     const Hit new_path = postJson(port, "/v1/chat/completions", path_request, "admin-key");
@@ -4592,13 +4592,13 @@ void group29ResponseCache(StubRelay &relay_a) {
                  "the changed endpoint did not receive the request: " + new_path.body);
     relay_a.setMode(StubRelay::Mode::Normal);
 
-    const literouter::Snapshot before_clear = proxy.snapshot();
+    const gale::Snapshot before_clear = proxy.snapshot();
     LR_CHECK(before_clear.cache_entries > 0);
-    const Hit anonymous_clear = postJson(port, "/__literouter/cache/clear", "{}");
+    const Hit anonymous_clear = postJson(port, "/__gale/cache/clear", "{}");
     LR_CHECK_EQ(anonymous_clear.status, 401);
     LR_CHECK_EQ(proxy.snapshot().cache_entries, before_clear.cache_entries);
 
-    const Hit cleared = postJson(port, "/__literouter/cache/clear", "{}", "admin-key");
+    const Hit cleared = postJson(port, "/__gale/cache/clear", "{}", "admin-key");
     LR_CHECK_EQ(cleared.status, 200);
     const json clear_result = json::parse(cleared.body, nullptr, false);
     LR_CHECK(!clear_result.is_discarded());
@@ -4606,7 +4606,7 @@ void group29ResponseCache(StubRelay &relay_a) {
         LR_CHECK_EQ(clear_result.at("ok").get<bool>(), true);
         LR_CHECK_EQ(clear_result.at("cleared").get<std::uint64_t>(), before_clear.cache_entries);
     }
-    const literouter::Snapshot after_clear = proxy.snapshot();
+    const gale::Snapshot after_clear = proxy.snapshot();
     LR_CHECK_EQ(after_clear.cache_entries, std::uint64_t{0});
     LR_CHECK_EQ(after_clear.cache_hits, std::uint64_t{0});
     LR_CHECK_EQ(after_clear.cache_misses, std::uint64_t{0});
@@ -4615,7 +4615,7 @@ void group29ResponseCache(StubRelay &relay_a) {
     LR_CHECK_EQ(after_clear_request.cache, "miss");
 
     // Turning the cache off drops what it held.
-    literouter::AppConfig off = config;
+    gale::AppConfig off = config;
     off.server.response_cache_ttl_sec = 0;
     proxy.updateConfig(off);
     LR_CHECK(!proxy.snapshot().cache_enabled);
@@ -4634,13 +4634,13 @@ void group29ResponseCache(StubRelay &relay_a) {
 // when every candidate is full the client is told to come back.
 void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
     LR_GROUP("30. a full relay is skipped, and a full chain answers 429 with a Retry-After");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
 
-    literouter::ProviderConfig limited;
+    gale::ProviderConfig limited;
     limited.id = "limited";
     limited.base_url = relay_a.baseUrl();
     limited.timeout_sec = 10;
@@ -4648,20 +4648,20 @@ void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
     // One request per minute: the second request in this group cannot start on
     // this relay, which is the whole point.
     limited.requests_per_minute = 1;
-    literouter::ProviderConfig backup;
+    gale::ProviderConfig backup;
     backup.id = "backup";
     backup.base_url = relay_b.baseUrl();
     backup.timeout_sec = 10;
     backup.connect_timeout_sec = 2;
     config.providers = {limited, backup};
 
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "limited", .model = {}},
-                     literouter::RouteTarget{.provider = "backup", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "limited", .model = {}},
+                     gale::RouteTarget{.provider = "backup", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -4686,11 +4686,11 @@ void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
     LR_CHECK_MSG(relay_a.chatRequests() == 1,
                  std::format("the full relay was tried again ({} times)", relay_a.chatRequests()));
     LR_CHECK_EQ(relay_b.chatRequests(), 1);
-    const literouter::Snapshot after = proxy.snapshot();
+    const gale::Snapshot after = proxy.snapshot();
     const auto *health = healthOf(after, "limited");
     LR_CHECK(health != nullptr);
     if (health != nullptr) {
-        LR_CHECK_MSG(health->state != literouter::ProviderHealth::State::Open,
+        LR_CHECK_MSG(health->state != gale::ProviderHealth::State::Open,
                      "a full relay must not have its breaker tripped");
         LR_CHECK_EQ(health->consecutive_failures, 0);
     }
@@ -4706,7 +4706,7 @@ void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
     // Now take the backup's capacity away too: the chain is full, and the
     // client gets a 429 with a real Retry-After rather than a 503 that says
     // nothing about when to come back.
-    literouter::AppConfig both_limited = config;
+    gale::AppConfig both_limited = config;
     both_limited.providers[1].requests_per_minute = 1;
     proxy.updateConfig(both_limited);
     const Hit refused = postJson(port, "/v1/chat/completions", chatRequest(kRouteModel));
@@ -4718,7 +4718,7 @@ void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
     // A concurrency limit is accepted and a lone request still succeeds; the
     // limit itself is asserted directly in test_gates, where it can be observed
     // without racing the relay.
-    literouter::AppConfig concurrent = config;
+    gale::AppConfig concurrent = config;
     concurrent.providers[0].requests_per_minute = 0;
     concurrent.providers[0].max_concurrent = 1;
     concurrent.providers[1].max_concurrent = 1;
@@ -4732,24 +4732,24 @@ void group30RelayLimits(StubRelay &relay_a, StubRelay &relay_b) {
 // allowed to say no.
 void group31HealthProbes(StubRelay &relay_a) {
     LR_GROUP("31. liveness answers, readiness reports whether a relay can serve");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
 
-    literouter::ProviderConfig relay;
+    gale::ProviderConfig relay;
     relay.id = "only";
     relay.base_url = relay_a.baseUrl();
     relay.timeout_sec = 10;
     relay.connect_timeout_sec = 2;
     config.providers = {relay};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "only", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "only", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -4773,7 +4773,7 @@ void group31HealthProbes(StubRelay &relay_a) {
 
     // With no enabled relay the instance can accept a connection and still
     // cannot serve anything, which is exactly what readiness is for.
-    literouter::AppConfig disabled = config;
+    gale::AppConfig disabled = config;
     disabled.providers[0].enabled = false;
     proxy.updateConfig(disabled);
     const Hit live_after = getPath(port, "/health/live");
@@ -4789,7 +4789,7 @@ void group31HealthProbes(StubRelay &relay_a) {
 // relay being debugged right now can be watched at minute resolution.
 void group32TrafficBuckets(StubRelay &relay_a) {
     LR_GROUP("32. the traffic trend follows server.traffic_bucket_sec and its count");
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
@@ -4798,21 +4798,21 @@ void group32TrafficBuckets(StubRelay &relay_a) {
     // day.
     config.server.traffic_bucket_sec = 60;
     config.server.traffic_bucket_count = 6;
-    LR_CHECK_MSG(literouter::validate(config).ok(),
-                 "minute buckets must validate: " + literouter::validate(config).summary());
+    LR_CHECK_MSG(gale::validate(config).ok(),
+                 "minute buckets must validate: " + gale::validate(config).summary());
 
-    literouter::ProviderConfig relay;
+    gale::ProviderConfig relay;
     relay.id = "trend";
     relay.base_url = relay_a.baseUrl();
     relay.timeout_sec = 10;
     relay.connect_timeout_sec = 2;
     config.providers = {relay};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "trend", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "trend", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -4824,7 +4824,7 @@ void group32TrafficBuckets(StubRelay &relay_a) {
         LR_CHECK_EQ(postJson(port, "/v1/chat/completions", chatRequest(kRouteModel)).status, 200);
     }
 
-    const literouter::Snapshot snapshot = proxy.snapshot();
+    const gale::Snapshot snapshot = proxy.snapshot();
     LR_CHECK_EQ(snapshot.traffic_bucket_sec, 60);
     LR_CHECK_MSG(!snapshot.hourly.empty(), "a request must produce a bucket");
     if (!snapshot.hourly.empty()) {
@@ -4841,7 +4841,7 @@ void group32TrafficBuckets(StubRelay &relay_a) {
 
     // Narrowing the window trims what is already held rather than waiting for
     // the next bucket boundary.
-    literouter::AppConfig narrow = config;
+    gale::AppConfig narrow = config;
     narrow.server.traffic_bucket_count = 2;
     proxy.updateConfig(narrow);
     LR_CHECK(proxy.snapshot().hourly.size() <= 2);
@@ -4879,27 +4879,27 @@ void group33OtlpExport(StubRelay &relay_a) {
     std::thread collector_thread([&collector] { collector.listen_after_bind(); });
     collector.wait_until_ready();
 
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.pass_through_unknown = false;
     config.server.persist_telemetry = false;
     config.server.otlp_endpoint = std::format("http://127.0.0.1:{}", collector_port);
-    LR_CHECK_MSG(literouter::validate(config).ok(),
-                 "an otlp endpoint must validate: " + literouter::validate(config).summary());
+    LR_CHECK_MSG(gale::validate(config).ok(),
+                 "an otlp endpoint must validate: " + gale::validate(config).summary());
 
-    literouter::ProviderConfig relay;
+    gale::ProviderConfig relay;
     relay.id = "exported";
     relay.base_url = relay_a.baseUrl();
     relay.timeout_sec = 10;
     relay.connect_timeout_sec = 2;
     config.providers = {relay};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "exported", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "exported", .model = {}}};
     config.routes = {route};
 
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     const auto started = proxy.start(config);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) {
@@ -4931,7 +4931,7 @@ void group33OtlpExport(StubRelay &relay_a) {
             bool saw_relay = false;
             for (const auto &metric : scope["metrics"]) {
                 const std::string name = metric.value("name", std::string{});
-                if (name == "literouter.requests") {
+                if (name == "gale.requests") {
                     saw_requests = true;
                     LR_CHECK(metric.contains("sum"));
                     // CUMULATIVE, and declared monotonic: a collector that reads
@@ -4939,7 +4939,7 @@ void group33OtlpExport(StubRelay &relay_a) {
                     LR_CHECK_EQ(metric["sum"].value("aggregationTemporality", 0), 2);
                     LR_CHECK(metric["sum"].value("isMonotonic", false));
                 }
-                if (name == "literouter.relay.requests") {
+                if (name == "gale.relay.requests") {
                     saw_relay = true;
                     LR_CHECK(metric["sum"]["dataPoints"][0].contains("attributes"));
                 }
@@ -4951,7 +4951,7 @@ void group33OtlpExport(StubRelay &relay_a) {
 
     // Clearing the endpoint stops the push: an operator who turns it off must
     // not keep leaking metrics to a collector.
-    literouter::AppConfig off = config;
+    gale::AppConfig off = config;
     off.server.otlp_endpoint.clear();
     proxy.updateConfig(off);
     const int before = received.load();
@@ -4976,7 +4976,7 @@ void group39ConfigWritable() {
     // No path at all: the draft is applied in memory, which is a different thing
     // from read-only and is not what this flag reports.
     {
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         LR_CHECK(!proxy.snapshot().config_writable);
     }
 
@@ -4986,7 +4986,7 @@ void group39ConfigWritable() {
     // probe mirrors the atomic save (temp file then rename) rather than checking
     // whether the file already exists.
     {
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         proxy.setConfigPath((dir.path() / "config.json").string());
         LR_CHECK_MSG(proxy.snapshot().config_writable,
                      "a writable config directory must report writable");
@@ -4995,7 +4995,7 @@ void group39ConfigWritable() {
     // A path that names a directory, not a file: saveAs refuses it, so the probe
     // must not be fooled by the directory's parent accepting a temp file.
     {
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         proxy.setConfigPath(dir.path().string());
         LR_CHECK_MSG(!proxy.snapshot().config_writable,
                      "a config path that is a directory must not report writable");
@@ -5020,7 +5020,7 @@ void group39ConfigWritable() {
         if (we_can_still_write) {
             std::filesystem::remove(locked / "probe", ec);
         } else {
-            literouter::ProxyServer proxy;
+            gale::ProxyServer proxy;
             proxy.setConfigPath((locked / "config.json").string());
             LR_CHECK_MSG(!proxy.snapshot().config_writable,
                          "a config directory that refuses a temp file must report read-only");
@@ -5043,7 +5043,7 @@ void group39ConfigWritable() {
 void group40UpstreamProxy(StubRelay &relay_a) {
     LR_GROUP("40. upstream traffic is tunnelled through the configured proxy");
 #ifndef _WIN32
-    lr_test::EnvGuard proxy_env{"LITEROUTER_PROXY"};
+    lr_test::EnvGuard proxy_env{"GALE_PROXY"};
     lr_test::EnvGuard https_env{"HTTPS_PROXY"};
     lr_test::EnvGuard http_env{"HTTP_PROXY"};
     lr_test::EnvGuard no_proxy_env{"NO_PROXY"};
@@ -5061,17 +5061,17 @@ void group40UpstreamProxy(StubRelay &relay_a) {
         return;
     }
 
-    const std::string config_dir = std::format("/tmp/literouter-proxy-test-{}",
-                                               literouter::hexId(6));
+    const std::string config_dir = std::format("/tmp/gale-proxy-test-{}",
+                                               gale::hexId(6));
     std::error_code ec;
     std::filesystem::create_directories(config_dir, ec);
     const std::string config_path = config_dir + "/config.json";
 
     proxy_env.assign("http://user:p%40ss@127.0.0.1:" + std::to_string(forwarder.port()));
 
-    literouter::ProxyServer proxied;
+    gale::ProxyServer proxied;
     proxied.setConfigPath(config_path);
-    literouter::AppConfig config;
+    gale::AppConfig config;
     config.server.host = "127.0.0.1";
     config.server.port = 0;
     config.server.persist_telemetry = false;
@@ -5079,15 +5079,15 @@ void group40UpstreamProxy(StubRelay &relay_a) {
     // it: these groups are about the transport, and a 401 would mask whether the
     // request was tunnelled at all.
     config.server.api_key.clear();
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "alpha";
     provider.base_url = relay_a.baseUrl();
     provider.timeout_sec = 5;
     provider.connect_timeout_sec = 2;
     config.providers = {provider};
-    literouter::RouteConfig route;
+    gale::RouteConfig route;
     route.model = kRouteModel;
-    route.targets = {literouter::RouteTarget{.provider = "alpha", .model = {}}};
+    route.targets = {gale::RouteTarget{.provider = "alpha", .model = {}}};
     config.routes = {route};
 
     const auto started = proxied.start(config);
@@ -5101,11 +5101,11 @@ void group40UpstreamProxy(StubRelay &relay_a) {
         // failure: "503 and nothing reached the forwarder" is a sentence that
         // could mean a dozen things, and the resolved endpoint is the one of them
         // the test cannot see for itself.
-        const literouter::UpstreamProxy resolved = literouter::resolveUpstreamProxy();
+        const gale::UpstreamProxy resolved = gale::resolveUpstreamProxy();
         const std::string proxy_detail = std::format(
             "status={} tunnels={} relay_calls={} body={} | resolved proxy: enabled={} {}:{} user={} warning={} | forwarder: {}:{}",
             hit.status, forwarder.tunnels(), relay_a.chatRequests(),
-            literouter::truncateUtf8(hit.body, 300), resolved.enabled, resolved.host,
+            gale::truncateUtf8(hit.body, 300), resolved.enabled, resolved.host,
             resolved.port, resolved.username, resolved.warning, "127.0.0.1", forwarder.port());
         LR_CHECK_MSG(hit.status == 200, "the proxied request did not succeed: " + proxy_detail);
         // The relay is only reachable THROUGH the forwarder: an absolute-URI
@@ -5126,7 +5126,7 @@ void group40UpstreamProxy(StubRelay &relay_a) {
         // A fresh server, because the pooled client was dialled with the proxy
         // applied to this host and the pool key covers NO_PROXY for exactly
         // this reason.
-        literouter::ProxyServer bypassing;
+        gale::ProxyServer bypassing;
         bypassing.setConfigPath(config_dir + "/bypass.json");
         const auto bypass_started = bypassing.start(config);
         LR_CHECK_MSG(bypass_started.has_value(), bypass_started ? "" : bypass_started.error());
@@ -5158,11 +5158,11 @@ void group42SecurityRegressions(StubRelay &relay) {
     const lr_test::EnvGuard header_secret{"LR_SECURITY_HEADER_KEY"};
     header_secret.assign("header-resolved-on-wire");
     secret.clear();
-    literouter::AppConfig cfg;
+    gale::AppConfig cfg;
     cfg.server.port = 0;
     cfg.server.persist_telemetry = false;
     cfg.server.api_key = "${LR_SECURITY_ADMIN_KEY}";
-    literouter::ProviderConfig provider;
+    gale::ProviderConfig provider;
     provider.id = "secure";
     provider.base_url = relay.baseUrl();
     provider.api_key = "api-secret-hidden";
@@ -5173,23 +5173,23 @@ void group42SecurityRegressions(StubRelay &relay) {
                         {"X-Auth-Token", "header-token-hidden"}, {"X-Custom-Key", "${LR_SECURITY_HEADER_KEY}"},
                         {"X-Title", "public-title"}};
     cfg.providers = {provider};
-    cfg.routes = {literouter::RouteConfig{.model = "security-model", .targets = {{.provider = "secure"}}}};
+    cfg.routes = {gale::RouteConfig{.model = "security-model", .targets = {{.provider = "secure"}}}};
     TempDir directory;
     const auto path = directory.path() / "security.json";
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     proxy.setConfigPath(path.string());
     const auto started = proxy.start(cfg);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
     const int port = proxy.boundPort();
-    for (const auto *endpoint : {"/__literouter/status", "/__literouter/config", "/v1/models"}) {
+    for (const auto *endpoint : {"/__gale/status", "/__gale/config", "/v1/models"}) {
         const auto hit = getPath(port, endpoint);
         LR_CHECK_MSG(hit.status == 401, std::format("{} returned {} without a resolved key", endpoint, hit.status));
     }
     LR_CHECK_MSG(postJson(port, "/v1/chat/completions", chatRequest("security-model")).status == 401,
                  "an unresolved key admitted a model request");
     secret.assign("admin-resolved");
-    const Hit config = getPath(port, "/__literouter/config", "admin-resolved");
+    const Hit config = getPath(port, "/__gale/config", "admin-resolved");
     LR_CHECK_MSG(config.status == 200, config.body);
     if (config.status != 200) return;
     for (const auto *value : {"api-secret-hidden", "aws-access-hidden", "aws-fallback-hidden",
@@ -5211,9 +5211,9 @@ void group42SecurityRegressions(StubRelay &relay) {
         const auto value = headers.find("X-Custom-Key");
         LR_CHECK_MSG(value != headers.end() && value->second == "header-resolved-on-wire", "header reference was not resolved at the network boundary");
     }
-    LR_CHECK_MSG(putJson(port, "/__literouter/config", doc.dump(), "admin-resolved").status == 200,
+    LR_CHECK_MSG(putJson(port, "/__gale/config", doc.dump(), "admin-resolved").status == 200,
                  "redacted credentials did not save");
-    const auto saved = literouter::ConfigStore::load(path);
+    const auto saved = gale::ConfigStore::load(path);
     LR_CHECK_MSG(saved.has_value(), saved ? "" : saved.error());
     if (saved) {
         const auto &actual = saved->config().providers[0];
@@ -5233,50 +5233,50 @@ void group42SecurityRegressions(StubRelay &relay) {
     entry["aws_session_token_clear"] = true;
     entry["headers_clear"] = json::array({"authorization"});
     entry["headers"]["X-Auth-Token"] = "replacement-token";
-    LR_CHECK_MSG(putJson(port, "/__literouter/config", doc.dump(), "admin-resolved").status == 200,
+    LR_CHECK_MSG(putJson(port, "/__gale/config", doc.dump(), "admin-resolved").status == 200,
                  "explicit credential edits were refused");
     const auto edited = proxy.config().providers[0];
     LR_CHECK_MSG(edited.aws_session_token.empty() && edited.headers.at("Authorization").empty() &&
                      edited.headers.at("X-Auth-Token") == "replacement-token", "clear/update semantics failed");
     secret.assign("");
-    LR_CHECK_MSG(getPath(port, "/__literouter/status").status == 401, "a set-but-empty administrator key admitted access");
+    LR_CHECK_MSG(getPath(port, "/__gale/status").status == 401, "a set-but-empty administrator key admitted access");
     proxy.stop();
     relay.setMode(StubRelay::Mode::Normal);
 }
 
 void group43AdminAndCompletions(StubRelay &relay) {
     LR_GROUP("43. management writes reject foreign origins and legacy completions retain their wire contract");
-    literouter::AppConfig cfg;
+    gale::AppConfig cfg;
     cfg.server.port = 0;
     cfg.server.persist_telemetry = false;
-    cfg.providers = {literouter::ProviderConfig{.id = "legacy", .base_url = relay.baseUrl()}};
-    cfg.routes = {literouter::RouteConfig{.model = "legacy-model", .targets = {{.provider = "legacy", .model = "renamed"}}}};
-    literouter::ProxyServer proxy;
+    cfg.providers = {gale::ProviderConfig{.id = "legacy", .base_url = relay.baseUrl()}};
+    cfg.routes = {gale::RouteConfig{.model = "legacy-model", .targets = {{.provider = "legacy", .model = "renamed"}}}};
+    gale::ProxyServer proxy;
     const auto started = proxy.start(cfg);
     LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
     if (!started) return;
     const int port = proxy.boundPort();
     httplib::Client client{"127.0.0.1", port};
     for (const auto *origin : {"https://evil.example", "null", "http://user@127.0.0.1", ""}) {
-        const auto hit = client.Post("/__literouter/shutdown", {{"Origin", origin}}, "", "text/plain");
+        const auto hit = client.Post("/__gale/shutdown", {{"Origin", origin}}, "", "text/plain");
         LR_CHECK_MSG(hit && hit->status == 403 && !hit->has_header("Access-Control-Allow-Origin"),
                      hit ? hit->body : "cross-origin request failed to connect");
         LR_CHECK_MSG(proxy.running(), "a rejected write stopped the listener");
     }
-    const auto foreign = client.Post("/__literouter/reset-stats", {{"Sec-Fetch-Site", "cross-site"}}, "", "text/plain");
+    const auto foreign = client.Post("/__gale/reset-stats", {{"Sec-Fetch-Site", "cross-site"}}, "", "text/plain");
     LR_CHECK_MSG(foreign && foreign->status == 403, "fetch metadata did not reject a cross-site write");
-    const auto local = client.Post("/__literouter/reset-stats", {{"Origin", std::format("http://127.0.0.1:{}", port)}}, "", "text/plain");
+    const auto local = client.Post("/__gale/reset-stats", {{"Origin", std::format("http://127.0.0.1:{}", port)}}, "", "text/plain");
     LR_CHECK_MSG(local && local->status == 200, "same-origin console write was refused");
-    const auto wrong_scheme = client.Post("/__literouter/reset-stats", {{"Origin", std::format("https://127.0.0.1:{}", port)}}, "", "text/plain");
+    const auto wrong_scheme = client.Post("/__gale/reset-stats", {{"Origin", std::format("https://127.0.0.1:{}", port)}}, "", "text/plain");
     LR_CHECK_MSG(wrong_scheme && wrong_scheme->status == 403, "a different origin scheme was accepted");
-    const auto forwarded = client.Post("/__literouter/reset-stats", {{"Origin", "https://gateway.example"}, {"Host", "gateway.example"}, {"X-Forwarded-Proto", "https"}}, "", "text/plain");
+    const auto forwarded = client.Post("/__gale/reset-stats", {{"Origin", "https://gateway.example"}, {"Host", "gateway.example"}, {"X-Forwarded-Proto", "https"}}, "", "text/plain");
     LR_CHECK_MSG(forwarded && forwarded->status == 200, "same-origin TLS reverse proxy was refused");
-    LR_CHECK_MSG(postJson(port, "/__literouter/reset-stats", "{}").status == 200, "CLI write without Origin was refused");
+    LR_CHECK_MSG(postJson(port, "/__gale/reset-stats", "{}").status == 200, "CLI write without Origin was refused");
     const std::string prompt = R"({"model":"legacy-model","prompt":"THE REAL PROMPT","max_tokens":32})";
     relay.setMode(StubRelay::Mode::RequestEcho);
     const auto reply = postJson(port, "/v1/completions", prompt);
     LR_CHECK_MSG(reply.status == 200, reply.body);
-    LR_CHECK_MSG(literouter::endsWith(relay.lastChatPath(), "/completions") && !literouter::endsWith(relay.lastChatPath(), "/chat/completions"), relay.lastChatPath());
+    LR_CHECK_MSG(gale::endsWith(relay.lastChatPath(), "/completions") && !gale::endsWith(relay.lastChatPath(), "/chat/completions"), relay.lastChatPath());
     const auto forwarded_body = json::parse(relay.lastChatBody());
     LR_CHECK_MSG(forwarded_body["prompt"] == "THE REAL PROMPT" && forwarded_body["model"] == "renamed" && !forwarded_body.contains("messages"), forwarded_body.dump());
     const auto legacy_response = json::parse(reply.body);
@@ -5297,13 +5297,13 @@ void group43AdminAndCompletions(StubRelay &relay) {
     streaming["stream"] = true;
     const auto stream = postJson(port, "/v1/completions", streaming.dump());
     LR_CHECK_MSG(stream.status == 200 && stream.body == join(relay.sseChunks()), stream.body);
-    const lr_test::EnvGuard tls_proxy{"LITEROUTER_PROXY"};
+    const lr_test::EnvGuard tls_proxy{"GALE_PROXY"};
     tls_proxy.assign(std::format("https://user:proxy-secret@127.0.0.1:{}", port));
     relay.resetCounters();
     const auto proxy_refusal = postJson(port, "/v1/chat/completions", chatRequest("legacy-model", true));
     LR_CHECK_MSG(proxy_refusal.status >= 400 && relay.chatRequests() == 0 && proxy_refusal.body.find("proxy-secret") == std::string::npos,
                  "HTTPS proxy was downgraded or leaked a credential");
-    LR_CHECK_MSG(literouter::fetchStatus(std::format("http://127.0.0.1:{}", port)).reachable,
+    LR_CHECK_MSG(gale::fetchStatus(std::format("http://127.0.0.1:{}", port)).reachable,
                  "an unsupported upstream proxy broke local administration");
     proxy.stop();
     relay.setMode(StubRelay::Mode::Normal);
@@ -5316,14 +5316,14 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
         R"({"id":"stub-gamma","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"hello from gamma"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}})"};
     LR_CHECK(relay_c.start());
     if (!relay_c.baseUrl().empty()) {
-        literouter::AppConfig cfg;
+        gale::AppConfig cfg;
         cfg.server.host = "127.0.0.1";
         cfg.server.port = 0;
         cfg.server.pass_through_unknown = false;
         cfg.server.persist_telemetry = false;
         cfg.server.routing_policy = "priority";
 
-        literouter::ProviderConfig a;
+        gale::ProviderConfig a;
         a.id = "alpha";
         a.base_url = relay_a.baseUrl();
         a.priority = 10;
@@ -5333,7 +5333,7 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
         a.price_in_per_million = 10.0;
         a.price_out_per_million = 10.0;
 
-        literouter::ProviderConfig b;
+        gale::ProviderConfig b;
         b.id = "beta";
         b.base_url = relay_b.baseUrl();
         b.priority = 20;
@@ -5343,7 +5343,7 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
         b.price_in_per_million = 1.0;
         b.price_out_per_million = 1.0;
 
-        literouter::ProviderConfig c;
+        gale::ProviderConfig c;
         c.id = "gamma";
         c.base_url = relay_c.baseUrl();
         c.priority = 5; // best priority overall, but placed in backup group!
@@ -5353,28 +5353,28 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
 
         cfg.providers = {a, b, c};
 
-        literouter::RouteConfig base_route;
+        gale::RouteConfig base_route;
         base_route.model = "smart-base";
         base_route.targets = {
-            literouter::RouteTarget{.model = "gpt-4o", .group = "primary", .policy = "round_robin"},
-            literouter::RouteTarget{.model = "gpt-4o-mini", .group = "backup"},
+            gale::RouteTarget{.model = "gpt-4o", .group = "primary", .policy = "round_robin"},
+            gale::RouteTarget{.model = "gpt-4o-mini", .group = "backup"},
         };
 
-        literouter::RouteConfig alias_route;
+        gale::RouteConfig alias_route;
         alias_route.model = "smart-alias";
-        alias_route.targets = {literouter::RouteTarget{.route = "smart-base"}};
+        alias_route.targets = {gale::RouteTarget{.route = "smart-base"}};
 
-        literouter::RouteConfig wildcard_route;
+        gale::RouteConfig wildcard_route;
         wildcard_route.model = "claude-*";
         wildcard_route.policy = "cheapest";
         wildcard_route.targets = {
-            literouter::RouteTarget{.model = "upstream-*", .group = "primary"},
+            gale::RouteTarget{.model = "upstream-*", .group = "primary"},
         };
 
         cfg.routes = {base_route, alias_route, wildcard_route};
-        LR_CHECK_MSG(literouter::validate(cfg).ok(), literouter::validate(cfg).summary());
+        LR_CHECK_MSG(gale::validate(cfg).ok(), gale::validate(cfg).summary());
 
-        literouter::ProxyServer proxy;
+        gale::ProxyServer proxy;
         const auto started = proxy.start(cfg);
         LR_CHECK_MSG(started.has_value(), started ? "" : started.error());
         if (started) {
@@ -5421,7 +5421,7 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
             LR_CHECK_EQ(getPath(port, "/v1/models/claude-sonnet-4").status, 200);
 
             // 4. Explain exposes matched_route, group, via_route, and per-tier policy reason.
-            const auto explain_alias = getPath(port, "/__literouter/explain?model=smart-alias");
+            const auto explain_alias = getPath(port, "/__gale/explain?model=smart-alias");
             LR_CHECK_EQ(explain_alias.status, 200);
             const json exp = json::parse(explain_alias.body, nullptr, false);
             LR_CHECK(!exp.is_discarded());
@@ -5437,15 +5437,15 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
                     LR_CHECK_EQ(cands.at(2).at("reason").get<std::string>(), "configured_order");
                 }
             }
-            const auto explain_wc = getPath(port, "/__literouter/explain?model=claude-sonnet-4");
+            const auto explain_wc = getPath(port, "/__gale/explain?model=claude-sonnet-4");
             LR_CHECK_EQ(explain_wc.status, 200);
             const json exp_wc = json::parse(explain_wc.body, nullptr, false);
             LR_CHECK(!exp_wc.is_discarded() &&
                      exp_wc.at("matched_route").get<std::string>() == "claude-*" &&
                      exp_wc.at("policy").get<std::string>() == "cheapest");
 
-            // 5. GET /__literouter/config and PUT /__literouter/config round-trip groups and route fields.
-            const auto got_cfg = getPath(port, "/__literouter/config");
+            // 5. GET /__gale/config and PUT /__gale/config round-trip groups and route fields.
+            const auto got_cfg = getPath(port, "/__gale/config");
             LR_CHECK_EQ(got_cfg.status, 200);
             const json got_json = json::parse(got_cfg.body, nullptr, false);
             LR_CHECK(!got_json.is_discarded());
@@ -5453,7 +5453,7 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
                 const json &cfg_doc = got_json.at("config");
                 LR_CHECK(cfg_doc.at("providers").at(0).at("groups") == json::array({"primary", "all"}));
                 LR_CHECK_EQ(cfg_doc.at("routes").at(2).at("policy").get<std::string>(), "cheapest");
-                const auto put_res = putJson(port, "/__literouter/config",
+                const auto put_res = putJson(port, "/__gale/config",
                                              json{{"config", cfg_doc}}.dump());
                 LR_CHECK_EQ(put_res.status, 200);
                 LR_CHECK(proxy.config().providers.at(0).groups ==
@@ -5470,9 +5470,9 @@ void group44FlexibleGroupAndModelMapping(StubRelay &relay_a, StubRelay &relay_b)
 }
 
 int main() {
-    // A real server writes its telemetry where LITEROUTER_STATE_DIR points; the
+    // A real server writes its telemetry where GALE_STATE_DIR points; the
     // guard is what keeps a test run out of the developer's own state dir.
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
     TempDir stateDir;
     stateEnv.assign(stateDir.path().string());
 
@@ -5483,7 +5483,7 @@ int main() {
     // tunnel to 127.0.0.1 through a proxy and fail for a reason that has nothing
     // to do with the code under test. Group 40 sets them deliberately, and its
     // own guards restore them, so it is unaffected by this.
-    const lr_test::EnvGuard literalProxy{"LITEROUTER_PROXY"};
+    const lr_test::EnvGuard literalProxy{"GALE_PROXY"};
     const lr_test::EnvGuard httpsProxy{"HTTPS_PROXY"};
     const lr_test::EnvGuard httpsProxyLower{"https_proxy"};
     const lr_test::EnvGuard httpProxy{"HTTP_PROXY"};
@@ -5516,17 +5516,17 @@ int main() {
 
     int result = 0;
     {
-        literouter::ProxyServer proxy;
-        literouter::AppConfig config =
+        gale::ProxyServer proxy;
+        gale::AppConfig config =
             buildProxyConfig(relay_a.baseUrl(), relay_b.baseUrl(), hanger.baseUrl());
         // The shared fixture does not persist: group 16 uses the state file, and
         // two servers writing the same path would make both of them flaky.
         config.server.persist_telemetry = false;
         // A fixture that does not validate would make every failure below
         // ambiguous.
-        LR_CHECK_MSG(literouter::validate(config).ok(),
+        LR_CHECK_MSG(gale::validate(config).ok(),
                      "the test fixture config must be valid: " +
-                         literouter::validate(config).summary());
+                         gale::validate(config).summary());
 
         const auto started = proxy.start(config);
         if (!started) {

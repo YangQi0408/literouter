@@ -25,14 +25,14 @@ module;
 #include <openssl/sha.h>
 #include <openssl/bio.h>
 
-module literouter.core;
+module gale.core;
 
 import std;
 import nlohmann.json;
 
 #include "lr_dump.h"
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -453,4 +453,4 @@ std::expected<std::vector<UpstreamHeader>, std::string> upstreamAuthHeaders(
     return headers;
 }
 
-} // namespace literouter
+} // namespace gale

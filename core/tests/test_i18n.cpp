@@ -1,18 +1,18 @@
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
-using literouter::i18n::Lang;
-using literouter::i18n::parseLang;
-using literouter::i18n::langCode;
-using literouter::i18n::langDisplayName;
-using literouter::i18n::detectSystemLang;
-using literouter::i18n::resolveLang;
-using literouter::i18n::setLang;
-using literouter::i18n::getLang;
-using literouter::i18n::tr;
+using gale::i18n::Lang;
+using gale::i18n::parseLang;
+using gale::i18n::langCode;
+using gale::i18n::langDisplayName;
+using gale::i18n::detectSystemLang;
+using gale::i18n::resolveLang;
+using gale::i18n::setLang;
+using gale::i18n::getLang;
+using gale::i18n::tr;
 
 void testParsing() {
     LR_GROUP("i18n::parseLang and langCode");
@@ -142,15 +142,15 @@ void testCliTranslations() {
     LR_GROUP("i18n: the CLI surface resolves to Chinese");
 
     const char* kCliStrings[] = {
-        "literouter — one local endpoint that fans a request out across your configured relays",
+        "gale — one local endpoint that fans a request out across your configured relays",
         "config file",
         "validation",
         "secret references",
         "enabled relays",
         "route table",
         "listener",
-        "run `literouter config init` to write the seed",
-        "run `literouter config validate` to see the warnings",
+        "run `gale config init` to write the seed",
+        "run `gale config validate` to see the warnings",
         "doctor found at least one FAIL",
         "all checks passed",
         "at least one hop is disabled and will be skipped",
@@ -177,7 +177,7 @@ void testCliTranslations() {
         "Vertex project id",
         "credentials_file is not a readable regular file",
         // The option descriptions every subcommand renders. They were bare
-        // string literals once, so `LITEROUTER_LANG=zh` printed English for
+        // string literals once, so `GALE_LANG=zh` printed English for
         // every one of them; the list is here so the next bare literal is a
         // failing test rather than an English line in a Chinese run.
         "A model id this relay advertises (repeatable)",
@@ -215,15 +215,15 @@ void testCliTranslations() {
         "Model price override, `model=in:out` or `model=price` (repeatable)",
         "Model to ask for (default: the body's own)",
         "Model to benchmark (required)",
-        "Most requests literouter sends this relay at once; 0 is unlimited",
-        "Most requests literouter starts on this relay per minute; 0 is unlimited",
+        "Most requests gale sends this relay at once; 0 is unlimited",
+        "Most requests gale starts on this relay per minute; 0 is unlimited",
         "Only entries at this level",
         "Output price in dollars per million tokens (0 = unknown)",
         "Override server.host for this run only",
         "Override server.port for this run only",
         "Overwrite an existing file",
-        "Path to the config file (default: $LITEROUTER_CONFIG, else "
-        "~/.config/literouter/config.json)",
+        "Path to the config file (default: $GALE_CONFIG, else "
+        "~/.config/gale/config.json)",
         "Per-request timeout in seconds (default 120)",
         "Per-request timeout in seconds (default 30)",
         "Per-request timeout in seconds (default: the relay's own)",

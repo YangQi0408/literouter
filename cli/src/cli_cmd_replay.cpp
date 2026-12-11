@@ -1,4 +1,4 @@
-// `literouter replay` — take a request body a client sent (or one you wrote) and
+// `gale replay` — take a request body a client sent (or one you wrote) and
 // run it again against a chosen relay, or against whatever the routing policy
 // would pick. That is the question `bench` does not answer: not "which relay is
 // fastest" but "what happens to *this* request".
@@ -15,7 +15,7 @@
 #include <fstream>
 #include <iterator>
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -42,7 +42,7 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = store->config();
+    const gale::AppConfig &config = store->config();
 
     if (opts.file.empty()) {
         printError("replay needs a request body: pass --file request.json");
@@ -76,14 +76,14 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
     // Which relay: the one asked for, or the first the policy would try. The
     // second is the interesting one, because it shows what the proxy itself
     // would have done with this request.
-    const literouter::ProviderConfig *provider = nullptr;
+    const gale::ProviderConfig *provider = nullptr;
     std::string upstream_model = model;
-    const std::vector<literouter::Candidate> chain = routingOrder(config, model);
+    const std::vector<gale::Candidate> chain = routingOrder(config, model);
     if (!opts.provider.empty()) {
         provider = config.provider(opts.provider);
         if (provider == nullptr) {
             printError(std::format("no relay `{}` in {}", opts.provider,
-                                   literouter::pathToUtf8(configPathFor(ctx))));
+                                   gale::pathToUtf8(configPathFor(ctx))));
             ctx.exitCode = kExitConfig;
             return;
         }
@@ -111,9 +111,9 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
     json upstream_body = body;
     upstream_body["model"] = upstream_model;
     const std::string payload =
-        literouter::adaptChatRequest(*provider, upstream_model, dumpJson(upstream_body),
+        gale::adaptChatRequest(*provider, upstream_model, dumpJson(upstream_body),
                                      /*stream=*/false);
-    const std::string path = literouter::resolveChatPath(*provider, upstream_model,
+    const std::string path = gale::resolveChatPath(*provider, upstream_model,
                                                         /*stream=*/false);
 
     printNote(std::format("replaying against {} ({})", provider->id, provider->base_url), ctx.quiet);
@@ -122,18 +122,18 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
                   ctx.quiet);
     }
 
-    const literouter::UpstreamResult result =
-        literouter::upstreamPost(*provider, path, payload, opts.timeout);
+    const gale::UpstreamResult result =
+        gale::upstreamPost(*provider, path, payload, opts.timeout);
     if (!result.ok) {
         printError(std::format("{}: {}", provider->id, result.error));
         ctx.exitCode = kExitFail;
         return;
     }
 
-    literouter::ProviderStat usage;
-    literouter::ProxyServer::accumulateUsage(result.body, usage);
+    gale::ProviderStat usage;
+    gale::ProxyServer::accumulateUsage(result.body, usage);
     const auto [p_in, p_out] = provider->pricesFor(upstream_model, model);
-    const double cost = literouter::estimateCost(p_in, p_out,
+    const double cost = gale::estimateCost(p_in, p_out,
                                                  usage.tokens_prompt, usage.tokens_completion);
 
     if (opts.json) {
@@ -154,22 +154,22 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
     }
 
     KeyValues info;
-    info.add(literouter::i18n::tr("RELAY"), provider->id);
-    info.add(literouter::i18n::tr("STATUS"),
+    info.add(gale::i18n::tr("RELAY"), provider->id);
+    info.add(gale::i18n::tr("STATUS"),
              colorStatus(result.status, std::to_string(result.status)));
-    info.add(literouter::i18n::tr("LATENCY"), literouter::humanMillis(result.latency_ms));
-    info.add(literouter::i18n::tr("BYTES"), literouter::humanBytes(result.body.size()));
-    info.add(literouter::i18n::tr("TOKENS"),
+    info.add(gale::i18n::tr("LATENCY"), gale::humanMillis(result.latency_ms));
+    info.add(gale::i18n::tr("BYTES"), gale::humanBytes(result.body.size()));
+    info.add(gale::i18n::tr("TOKENS"),
              std::format("{} prompt + {} completion", usage.tokens_prompt,
                          usage.tokens_completion));
     if (cost > 0.0) {
-        info.add(literouter::i18n::tr("COST"), std::format("${:.4f}", cost));
+        info.add(gale::i18n::tr("COST"), std::format("${:.4f}", cost));
     }
     info.print();
 
     // A relay that speaks another protocol answered in that protocol; showing
     // the Chat form keeps one shape on screen whatever the relay is.
-    const std::string shown = literouter::adaptChatResponse(*provider, result.body, model);
+    const std::string shown = gale::adaptChatResponse(*provider, result.body, model);
     if (opts.show) {
         std::println("{}", shown);
     } else {
@@ -185,7 +185,7 @@ void runReplay(Context &ctx, const ReplayOptions &opts) {
 void register_replay(CLI::App &root, Context &ctx) {
     auto opts = std::make_shared<ReplayOptions>();
     CLI::App *sub = root.add_subcommand(
-        "replay", std::string(literouter::i18n::tr("Send a saved request body to one relay")));
+        "replay", std::string(gale::i18n::tr("Send a saved request body to one relay")));
     sub->add_option("--file", opts->file, lrcli::tr("Request body to replay (OpenAI chat JSON)"));
     sub->add_option("--provider", opts->provider,
                     lrcli::tr("Relay to send it to (default: the first the policy would try)"));

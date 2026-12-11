@@ -4,14 +4,14 @@ module;
 #include "lr_test_check.h"
 #include <openssl/sha.h>
 
-module literouter.core;
+module gale.core;
 import std;
 import nlohmann.json;
 
 #include "../src/lr_plugin_login.h"
 
-using namespace literouter;
-using namespace literouter::detail;
+using namespace gale;
+using namespace gale::detail;
 using json = nlohmann::json;
 
 namespace {

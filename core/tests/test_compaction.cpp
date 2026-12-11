@@ -4,10 +4,10 @@
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
-using namespace literouter;
+using namespace gale;
 using json = nlohmann::json;
 
 std::string jsonDump(const json &value) { return value.dump(); }
@@ -157,7 +157,7 @@ void testPlaceholderSafety() {
 void testGatewayIntegration() {
     LR_GROUP("the gateway calls the configured summarizer before the answer relay");
     lr_test::ProxyEnvironment env;
-    const lr_test::EnvGuard state{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard state{"GALE_STATE_DIR"};
     const auto dir = std::filesystem::temp_directory_path() / ("lr-compact-" + hexId(6));
     std::filesystem::create_directories(dir);
     state.assign(pathToUtf8(dir));

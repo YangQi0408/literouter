@@ -2,11 +2,14 @@
 // the part of the engine a test can call without a network or a config file.
 module;
 
-module literouter.core;
+module gale.core;
 
 import std;
 
-namespace literouter {
+#include "lr_env.h"
+
+
+namespace gale {
 
 std::string serverBaseUrl(const ServerConfig &server, std::string_view path) {
     const std::string host = server.host.find(':') != std::string::npos &&
@@ -54,11 +57,11 @@ std::filesystem::path userHome() {
     // initializer — so every command that constructs a store runs it, and
     // `main()` has no handler above that. A shell whose working directory had
     // been deleted (or a service started in a directory that later went away)
-    // got `terminate` from `literouter config path`: the same abort P0
+    // got `terminate` from `gale config path`: the same abort P0
     // describes, reached without a single unusual byte in a path.
     //
     // An empty path is the honest answer when there is no home to name: the
-    // default dir becomes `.config/literouter` relative to the caller, and the
+    // default dir becomes `.config/gale` relative to the caller, and the
     // file operation that follows fails with an error instead of killing the
     // process.
     std::error_code ec;
@@ -66,19 +69,15 @@ std::filesystem::path userHome() {
     return ec ? std::filesystem::path{} : cwd;
 }
 
-std::filesystem::path defaultConfigDir() {
+namespace {
+
+// The pre-rename config directory. Only consulted by defaultConfigPath(), and
+// only when no override is set and no gale config exists yet.
+std::filesystem::path legacyConfigDir() {
     if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && *xdg != '\0') {
         return pathFromUtf8(xdg) / "literouter";
     }
 #ifdef _WIN32
-    // On Windows, if a config already exists in %USERPROFILE%\.config\literouter,
-    // continue using it for backward compatibility.
-    const auto dotConfig = userHome() / ".config" / "literouter";
-    std::error_code ec;
-    if (std::filesystem::exists(dotConfig / "config.json", ec)) {
-        return dotConfig;
-    }
-    // Otherwise, standard Windows configuration directory is %APPDATA%\literouter
     if (const char *appdata = std::getenv("APPDATA"); appdata != nullptr && *appdata != '\0') {
         return pathFromUtf8(appdata) / "literouter";
     }
@@ -86,27 +85,61 @@ std::filesystem::path defaultConfigDir() {
     return userHome() / ".config" / "literouter";
 }
 
+} // namespace
+
+std::filesystem::path defaultConfigDir() {
+    if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && *xdg != '\0') {
+        return pathFromUtf8(xdg) / "gale";
+    }
+#ifdef _WIN32
+    // On Windows, if a config already exists in %USERPROFILE%\.config\gale,
+    // continue using it for backward compatibility.
+    const auto dotConfig = userHome() / ".config" / "gale";
+    std::error_code ec;
+    if (std::filesystem::exists(dotConfig / "config.json", ec)) {
+        return dotConfig;
+    }
+    // Otherwise, standard Windows configuration directory is %APPDATA%\gale
+    if (const char *appdata = std::getenv("APPDATA"); appdata != nullptr && *appdata != '\0') {
+        return pathFromUtf8(appdata) / "gale";
+    }
+#endif
+    return userHome() / ".config" / "gale";
+}
+
 std::filesystem::path defaultConfigPath() {
-    if (const char *env = std::getenv("LITEROUTER_CONFIG"); env != nullptr && *env != '\0') {
+    if (const char *env = envCompat("GALE_CONFIG", "LITEROUTER_CONFIG"); env != nullptr) {
         return pathFromUtf8(env);
     }
-    return defaultConfigDir() / "config.json";
+    auto current = defaultConfigDir() / "config.json";
+    // An install that upgrades in place still has its config under the old
+    // directory. Follow it rather than starting from an empty seed, which would
+    // look like every relay had been deleted. An explicit override never
+    // reaches here, so this can only pick a path the user really has.
+    if (!std::filesystem::exists(current)) {
+        auto legacy = legacyConfigDir() / "config.json";
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(legacy, ec)) {
+            return legacy;
+        }
+    }
+    return current;
 }
 
 std::filesystem::path defaultStateDir() {
-    if (const char *env = std::getenv("LITEROUTER_STATE_DIR"); env != nullptr && *env != '\0') {
+    if (const char *env = envCompat("GALE_STATE_DIR", "LITEROUTER_STATE_DIR"); env != nullptr) {
         return pathFromUtf8(env);
     }
     if (const char *xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && *xdg != '\0') {
-        return pathFromUtf8(xdg) / "literouter";
+        return pathFromUtf8(xdg) / "gale";
     }
 #ifdef _WIN32
-    // On Windows, standard local application state directory is %LOCALAPPDATA%\literouter
+    // On Windows, standard local application state directory is %LOCALAPPDATA%\gale
     if (const char *local = std::getenv("LOCALAPPDATA"); local != nullptr && *local != '\0') {
-        return pathFromUtf8(local) / "literouter";
+        return pathFromUtf8(local) / "gale";
     }
 #endif
-    return userHome() / ".local" / "state" / "literouter";
+    return userHome() / ".local" / "state" / "gale";
 }
 
 std::filesystem::path defaultTelemetryPath(int port) {
@@ -114,7 +147,7 @@ std::filesystem::path defaultTelemetryPath(int port) {
 }
 
 std::filesystem::path defaultPidPath(int port) {
-    return defaultStateDir() / std::format("literouter-{}.pid", port);
+    return defaultStateDir() / std::format("gale-{}.pid", port);
 }
 
 std::filesystem::path resolveCaBundle() {
@@ -131,7 +164,8 @@ std::filesystem::path resolveCaBundle() {
         return {};
     };
 
-    for (const char *name : {"LITEROUTER_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE"}) {
+    for (const char *name : {"GALE_CA_BUNDLE", "LITEROUTER_CA_BUNDLE", "SSL_CERT_FILE",
+                             "CURL_CA_BUNDLE"}) {
         if (auto path = fromEnv(name); !path.empty()) {
             return path;
         }
@@ -266,7 +300,7 @@ bool isApiVersionSegment(std::string_view segment) {
 UpstreamProxy resolveUpstreamProxy() {
     UpstreamProxy proxy;
 
-    const char *raw = firstSetEnv({"LITEROUTER_PROXY", "HTTPS_PROXY", "https_proxy",
+    const char *raw = firstSetEnv({"GALE_PROXY", "LITEROUTER_PROXY", "HTTPS_PROXY", "https_proxy",
                                    "HTTP_PROXY", "http_proxy"});
     if (raw == nullptr) {
         return proxy;
@@ -1094,4 +1128,4 @@ std::string extractApiKey(const std::map<std::string, std::string, std::less<>> 
     return {};
 }
 
-} // namespace literouter
+} // namespace gale

@@ -11,10 +11,10 @@
 #include "../src/lr_http.h"
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
-using namespace literouter;
+using namespace gale;
 using json = nlohmann::json;
 
 namespace {
@@ -46,12 +46,12 @@ struct Temp {
 
 int main() {
     lr_test::ProxyEnvironment environment;
-    const lr_test::EnvGuard state{"LITEROUTER_STATE_DIR"};
-    const lr_test::EnvGuard config_env{"LITEROUTER_CONFIG"};
-    const lr_test::EnvGuard index_url{"LITEROUTER_PLUGIN_INDEX_URL"};
-    const lr_test::EnvGuard tagged_url{"LITEROUTER_PLUGIN_TAGGED_URL"};
-    const lr_test::EnvGuard dist_base{"LITEROUTER_PLUGIN_DIST_BASE"};
-    const lr_test::EnvGuard no_auto{"LITEROUTER_NO_PLUGIN_AUTO_UPDATE"};
+    const lr_test::EnvGuard state{"GALE_STATE_DIR"};
+    const lr_test::EnvGuard config_env{"GALE_CONFIG"};
+    const lr_test::EnvGuard index_url{"GALE_PLUGIN_INDEX_URL"};
+    const lr_test::EnvGuard tagged_url{"GALE_PLUGIN_TAGGED_URL"};
+    const lr_test::EnvGuard dist_base{"GALE_PLUGIN_DIST_BASE"};
+    const lr_test::EnvGuard no_auto{"GALE_NO_PLUGIN_AUTO_UPDATE"};
     Temp temp;
     state.assign(pathToUtf8(temp.dir));
     config_env.assign(pathToUtf8(temp.dir / "config.json"));
@@ -102,7 +102,7 @@ int main() {
                               ? std::format("files/{}/index.mjs", id)
                               : std::string{dist_path};
         return json{{"id", id}, {"name", id}, {"kind", "middleware"}, {"version", version},
-                    {"source", "literouter"}, {"official", true},
+                    {"source", "gale"}, {"official", true},
                     {"url", "https://example.test/" + std::string{id}},
                     {"summary", {{"en", "summary"}, {"zh", "摘要"}}},
                     {"files", json::array({json{{"path", "index.mjs"},
@@ -140,7 +140,7 @@ int main() {
     const auto meta = [&](std::string_view id) {
         const json doc = json::parse(
             [&] {
-                std::ifstream in(temp.dir / "plugins" / std::string{id} / ".literouter-meta.json",
+                std::ifstream in(temp.dir / "plugins" / std::string{id} / ".gale-meta.json",
                                  std::ios::binary);
                 return std::string((std::istreambuf_iterator<char>(in)),
                                    std::istreambuf_iterator<char>());
@@ -152,7 +152,7 @@ int main() {
     // ── 1. dynamic catalog ──────────────────────────────────────────────────
     LR_GROUP("the live index is read, normalized and merged with the pinned entries");
     {
-        const auto reply = get("/__literouter/plugins/market?refresh=1");
+        const auto reply = get("/__gale/plugins/market?refresh=1");
         const auto catalog = json::parse(desc(reply), nullptr, false);
         LR_CHECK_MSG(reply && reply->status == 200 && catalog.is_object(), desc(reply));
         LR_CHECK_EQ(catalog.value("offline", true), false);
@@ -175,16 +175,16 @@ int main() {
     // ── 2. install from the live index ──────────────────────────────────────
     LR_GROUP("market install verifies the digest and records provenance");
     {
-        const auto reply = post("/__literouter/plugins/market/install", {{"id", "fixture-plugin"}});
+        const auto reply = post("/__gale/plugins/market/install", {{"id", "fixture-plugin"}});
         LR_CHECK_MSG(reply && reply->status == 201, desc(reply));
         const auto stored = meta("fixture-plugin");
-        LR_CHECK_EQ(stored.value("source", ""), std::string{"literouter"});
+        LR_CHECK_EQ(stored.value("source", ""), std::string{"gale"});
         LR_CHECK_EQ(stored.value("official", false), true);
         LR_CHECK_EQ(stored.value("version", ""), std::string{"1.0.0"});
         LR_CHECK_EQ(stored.value("auto_update", "unset"), std::string{""});
         LR_CHECK_EQ(stored.value("pinned", true), false);
         LR_CHECK_MSG(std::filesystem::exists(plugin_dir / "index.mjs"), "the file was written");
-        const auto listed = json::parse(desc(get("/__literouter/plugins")), nullptr, false);
+        const auto listed = json::parse(desc(get("/__gale/plugins")), nullptr, false);
         bool described = false;
         for (const auto &plugin : listed["plugins"]) {
             if (plugin.value("id", "") != "fixture-plugin") continue;
@@ -205,13 +205,13 @@ int main() {
         index_body = json{{"version", 1},
                           {"packages", {{"tampered",
                                          json{{"id", "tampered"}, {"kind", "middleware"},
-                                              {"version", "1.0.0"}, {"source", "literouter"},
+                                              {"version", "1.0.0"}, {"source", "gale"},
                                               {"files", json::array({json{{"path", "index.mjs"},
                                                                           {"dist_path", "files/tampered/index.mjs"},
                                                                           {"sha256", std::string(64, 'a')}}})}}}}}}
                          .dump();
-        (void)get("/__literouter/plugins/market?refresh=1");
-        const auto reply = post("/__literouter/plugins/market/install", {{"id", "tampered"}});
+        (void)get("/__gale/plugins/market?refresh=1");
+        const auto reply = post("/__gale/plugins/market/install", {{"id", "tampered"}});
         LR_CHECK_MSG(reply && reply->status == 502, desc(reply));
         LR_CHECK_MSG(desc(reply).find("integrity") != std::string::npos, desc(reply));
         LR_CHECK_MSG(!std::filesystem::exists(temp.dir / "plugins" / "tampered"),
@@ -228,13 +228,13 @@ int main() {
                                                   "files/../escape/index.mjs")}}}}
                          .dump();
         const auto catalog = json::parse(
-            desc(get("/__literouter/plugins/market?refresh=1")), nullptr, false);
+            desc(get("/__gale/plugins/market?refresh=1")), nullptr, false);
         bool listed = false;
         for (const auto &entry : catalog["entries"]) {
             if (entry.value("id", "") == "escape") listed = true;
         }
         LR_CHECK_MSG(!listed, "a traversing dist_path drops the entry");
-        const auto reply = post("/__literouter/plugins/market/install", {{"id", "escape"}});
+        const auto reply = post("/__gale/plugins/market/install", {{"id", "escape"}});
         LR_CHECK_MSG(reply && reply->status != 201, desc(reply));
         LR_CHECK_MSG(!std::filesystem::exists(temp.dir / "plugins" / "escape"),
                      "a traversing entry is not installed");
@@ -246,7 +246,7 @@ int main() {
         index_url.assign("http://127.0.0.1:1/dist/index.json");
         tagged_url.assign("http://127.0.0.1:1/dist/tagged.json");
         const auto catalog = json::parse(
-            desc(get("/__literouter/plugins/market?refresh=1")), nullptr, false);
+            desc(get("/__gale/plugins/market?refresh=1")), nullptr, false);
         LR_CHECK_EQ(catalog.value("offline", false), true);
         bool curated = false;
         for (const auto &entry : catalog["entries"]) {
@@ -260,23 +260,23 @@ int main() {
     // ── 6. auto-update policy through the API ──────────────────────────────
     LR_GROUP("auto-update defaults to on for an official plugin and can be switched off");
     {
-        const auto off = post("/__literouter/plugins",
+        const auto off = post("/__gale/plugins",
                               {{"id", "fixture-plugin"}, {"auto_update", "off"}});
         LR_CHECK_MSG(off && off->status == 200, desc(off));
         LR_CHECK_EQ(meta("fixture-plugin").value("auto_update", ""), std::string{"off"});
-        auto listed = json::parse(desc(get("/__literouter/plugins")), nullptr, false);
+        auto listed = json::parse(desc(get("/__gale/plugins")), nullptr, false);
         for (const auto &plugin : listed["plugins"]) {
             if (plugin.value("id", "") != "fixture-plugin") continue;
             LR_CHECK_EQ(plugin.value("auto_update_effective", true), false);
         }
-        const auto bad = post("/__literouter/plugins",
+        const auto bad = post("/__gale/plugins",
                               {{"id", "fixture-plugin"}, {"auto_update", "maybe"}});
         LR_CHECK_MSG(bad && bad->status == 422, desc(bad));
-        const auto on = post("/__literouter/plugins",
+        const auto on = post("/__gale/plugins",
                              {{"id", "fixture-plugin"}, {"auto_update", "on"}, {"enabled", true}});
         LR_CHECK_MSG(on && on->status == 200, desc(on));
         LR_CHECK_EQ(meta("fixture-plugin").value("auto_update", ""), std::string{"on"});
-        listed = json::parse(desc(get("/__literouter/plugins")), nullptr, false);
+        listed = json::parse(desc(get("/__gale/plugins")), nullptr, false);
         for (const auto &plugin : listed["plugins"]) {
             if (plugin.value("id", "") != "fixture-plugin") continue;
             LR_CHECK_EQ(plugin.value("auto_update_effective", false), true);
@@ -289,23 +289,23 @@ int main() {
         // Keep an option and disable the plugin; both must survive the update.
         auto manifest = json::parse(
             [&] {
-                std::ifstream in(plugin_dir / "literouter.json", std::ios::binary);
+                std::ifstream in(plugin_dir / "gale.json", std::ios::binary);
                 return std::string((std::istreambuf_iterator<char>(in)),
                                    std::istreambuf_iterator<char>());
             }(),
             nullptr, false);
         manifest["options"] = json{{"keep", "me"}};
         {
-            std::ofstream out(plugin_dir / "literouter.json", std::ios::binary);
+            std::ofstream out(plugin_dir / "gale.json", std::ios::binary);
             out << manifest.dump(2);
         }
-        const auto reload = post("/__literouter/plugins/reload", json::object());
+        const auto reload = post("/__gale/plugins/reload", json::object());
         LR_CHECK_MSG(reload && reload->status == 200, desc(reload));
 
         publish("fixture-plugin", "2.0.0", source_v2);
-        (void)get("/__literouter/plugins/market?refresh=1");
+        (void)get("/__gale/plugins/market?refresh=1");
         const auto check = json::parse(
-            desc(post("/__literouter/plugins/check-updates", {{"apply_auto", false}})),
+            desc(post("/__gale/plugins/check-updates", {{"apply_auto", false}})),
             nullptr, false);
         bool flagged = false;
         for (const auto &row : check["checked"]) {
@@ -315,7 +315,7 @@ int main() {
         }
         LR_CHECK_MSG(flagged, "a newer catalog version is reported");
 
-        const auto updated = post("/__literouter/plugins/update", {{"id", "fixture-plugin"}});
+        const auto updated = post("/__gale/plugins/update", {{"id", "fixture-plugin"}});
         LR_CHECK_MSG(updated && updated->status == 200, desc(updated));
         const auto stored = meta("fixture-plugin");
         LR_CHECK_EQ(stored.value("version", ""), std::string{"2.0.0"});
@@ -328,7 +328,7 @@ int main() {
             LR_CHECK_EQ(installed, source_v2);
         }
         bool described = false;
-        for (const auto &plugin : json::parse(desc(get("/__literouter/plugins")), nullptr, false)["plugins"]) {
+        for (const auto &plugin : json::parse(desc(get("/__gale/plugins")), nullptr, false)["plugins"]) {
             if (plugin.value("id", "") != "fixture-plugin") continue;
             described = true;
             LR_CHECK_EQ(plugin.value("version", ""), std::string{"2.0.0"});
@@ -342,9 +342,9 @@ int main() {
     LR_GROUP("check-updates only applies what the policy allows");
     {
         publish("fixture-plugin", "3.0.0", source_v1);
-        (void)get("/__literouter/plugins/market?refresh=1");
+        (void)get("/__gale/plugins/market?refresh=1");
         const auto applied = json::parse(
-            desc(post("/__literouter/plugins/check-updates", {{"apply_auto", true}})),
+            desc(post("/__gale/plugins/check-updates", {{"apply_auto", true}})),
             nullptr, false);
         bool updated = false;
         for (const auto &id : applied["updated"]) {
@@ -354,12 +354,12 @@ int main() {
         LR_CHECK_EQ(meta("fixture-plugin").value("version", ""), std::string{"3.0.0"});
 
         // Switch the plugin off; the next pass must leave it alone.
-        LR_CHECK(post("/__literouter/plugins",
+        LR_CHECK(post("/__gale/plugins",
                       {{"id", "fixture-plugin"}, {"auto_update", "off"}})->status == 200);
         publish("fixture-plugin", "4.0.0", source_v2);
-        (void)get("/__literouter/plugins/market?refresh=1");
+        (void)get("/__gale/plugins/market?refresh=1");
         const auto skipped = json::parse(
-            desc(post("/__literouter/plugins/check-updates", {{"apply_auto", true}})),
+            desc(post("/__gale/plugins/check-updates", {{"apply_auto", true}})),
             nullptr, false);
         bool still_updated = false;
         for (const auto &id : skipped["updated"]) {
@@ -372,12 +372,12 @@ int main() {
     // ── 9. authentication ──────────────────────────────────────────────────
     LR_GROUP("the new endpoints require the same credential as the rest of admin");
     {
-        const auto anonymous = client.Post("/__literouter/plugins/check-updates", "{}", "application/json");
+        const auto anonymous = client.Post("/__gale/plugins/check-updates", "{}", "application/json");
         LR_CHECK_MSG(anonymous && anonymous->status == 401, desc(anonymous));
-        const auto unknown = post("/__literouter/plugins/update", {{"id", "no-such-plugin"}});
+        const auto unknown = post("/__gale/plugins/update", {{"id", "no-such-plugin"}});
         LR_CHECK_MSG(unknown && unknown->status == 404, desc(unknown));
         // The check-updates body is optional: an empty one is not a 415.
-        const auto empty = client.Post("/__literouter/plugins/check-updates", key, "", "");
+        const auto empty = client.Post("/__gale/plugins/check-updates", key, "", "");
         LR_CHECK_MSG(empty && empty->status == 200, desc(empty));
     }
 

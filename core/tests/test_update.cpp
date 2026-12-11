@@ -8,7 +8,7 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
@@ -40,7 +40,7 @@ public:
 
 std::filesystem::path makeTempDir(std::string_view suffix) {
     const auto dir = std::filesystem::temp_directory_path() /
-                     std::format("literouter-update-test-{}-{}", suffix, literouter::hexId(4));
+                     std::format("gale-update-test-{}-{}", suffix, gale::hexId(4));
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);
@@ -50,7 +50,7 @@ std::filesystem::path makeTempDir(std::string_view suffix) {
 } // namespace
 
 int main() {
-    using namespace literouter;
+    using namespace gale;
 
     LR_GROUP("compareVersions handles SemVer triples, leading v, and prereleases");
     {
@@ -68,18 +68,18 @@ int main() {
     LR_GROUP("expectedUpdateAssetName matches GitHub Release asset naming across platforms");
     {
         LR_CHECK_EQ(expectedUpdateAssetName("v0.8.0", "linux-x86_64", UpdateChannelKind::Cli),
-                    std::string{"literouter-v0.8.0-linux-x86_64"});
+                    std::string{"gale-v0.8.0-linux-x86_64"});
         LR_CHECK_EQ(expectedUpdateAssetName("0.8.0", "macos-arm64", UpdateChannelKind::Cli),
-                    std::string{"literouter-v0.8.0-macos-arm64"});
+                    std::string{"gale-v0.8.0-macos-arm64"});
         LR_CHECK_EQ(expectedUpdateAssetName("v0.8.0", "windows-x86_64", UpdateChannelKind::Cli),
-                    std::string{"literouter-v0.8.0-windows-x86_64.exe"});
+                    std::string{"gale-v0.8.0-windows-x86_64.exe"});
 
         LR_CHECK_EQ(expectedUpdateAssetName("v0.8.0", "linux-x86_64", UpdateChannelKind::Desktop),
-                    std::string{"literouter-v0.8.0-linux-x86_64.tar.gz"});
+                    std::string{"gale-v0.8.0-linux-x86_64.tar.gz"});
         LR_CHECK_EQ(expectedUpdateAssetName("v0.8.0", "macos-arm64", UpdateChannelKind::Desktop),
-                    std::string{"literouter-v0.8.0-macos-arm64-app.zip"});
+                    std::string{"gale-v0.8.0-macos-arm64-app.zip"});
         LR_CHECK_EQ(expectedUpdateAssetName("v0.8.0", "windows-x86_64", UpdateChannelKind::Desktop),
-                    std::string{"literouter-v0.8.0-windows-x86_64-setup.exe"});
+                    std::string{"gale-v0.8.0-windows-x86_64-setup.exe"});
         LR_CHECK(expectedUpdateAssetName("v0.8.0", "unsupported", UpdateChannelKind::Cli).empty());
     }
 
@@ -94,7 +94,7 @@ int main() {
         }
 
         const auto from_file_line = parseSha256ChecksumText(
-            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  literouter.bin\n");
+            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  gale.bin\n");
         LR_CHECK(from_file_line.has_value());
         if (from_file_line) {
             LR_CHECK_EQ(*from_file_line, kAbcSha);
@@ -120,9 +120,9 @@ int main() {
 
     LR_GROUP("checkForUpdate and downloadAndVerifyUpdate work end-to-end with redirects and SHA-256");
     {
-        lr_test::EnvGuard no_api("LITEROUTER_UPDATE_API");
-        lr_test::EnvGuard no_mirror("LITEROUTER_RELEASE_BASE");
-        lr_test::EnvGuard no_proxy("LITEROUTER_PROXY");
+        lr_test::EnvGuard no_api("GALE_UPDATE_API");
+        lr_test::EnvGuard no_mirror("GALE_RELEASE_BASE");
+        lr_test::EnvGuard no_proxy("GALE_PROXY");
         lr_test::EnvGuard no_http_proxy("HTTP_PROXY");
         lr_test::EnvGuard no_https_proxy("HTTPS_PROXY");
         no_api.clear();
@@ -137,7 +137,7 @@ int main() {
         const std::string platform = currentUpdatePlatform();
         const std::string cli_asset =
             expectedUpdateAssetName("v9.9.9", platform, UpdateChannelKind::Cli);
-        const std::string payload = "literouter-mock-binary-payload-v9.9.9";
+        const std::string payload = "gale-mock-binary-payload-v9.9.9";
 
         // Compute expected sha256 using sha256FileHex on a temp seed file.
         const auto dir = makeTempDir("e2e");
@@ -293,8 +293,8 @@ int main() {
     LR_GROUP("applyCliUpdate atomically replaces target binary and applyDesktopUpdate guards dev paths");
     {
         const auto dir = makeTempDir("apply");
-        const auto target_bin = dir / "literouter-test-bin";
-        const auto new_bin = dir / "literouter-new-bin";
+        const auto target_bin = dir / "gale-test-bin";
+        const auto new_bin = dir / "gale-new-bin";
         {
             std::ofstream out{target_bin, std::ios::binary};
             out << "old-binary";
@@ -544,12 +544,12 @@ int main() {
             const std::string san_val = std::format("URI:{}", san_uri);
             addExt(leaf.get(), ca_cert.get(), NID_subject_alt_name, san_val.c_str());
             addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.1", oidc_issuer);
-            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.12", "https://github.com/YangQi0408/literouter");
+            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.12", "https://github.com/YangQi0408/gale");
             LR_CHECK(X509_sign(leaf.get(), ca_key.get(), EVP_sha256()) > 0);
 
             const std::string pt = "application/vnd.in-toto+json";
             const std::string stmt = std::format(
-                R"({{"_type":"https://in-toto.io/Statement/v1","subject":[{{"name":"literouter","digest":{{"sha256":"{}"}}}}]}})",
+                R"({{"_type":"https://in-toto.io/Statement/v1","subject":[{{"name":"gale","digest":{{"sha256":"{}"}}}}]}})",
                 digest_hex);
             const std::string pae =
                 std::format("DSSEv1 {} {} {} ", pt.size(), pt, stmt.size()) + stmt;
@@ -580,30 +580,30 @@ int main() {
         const std::string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
         const std::string good_bundle = makeBundle(
-            "https://github.com/YangQi0408/literouter/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://github.com/YangQi0408/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
             "https://token.actions.githubusercontent.com",
             digest);
-        const auto ok = verifyBuildAttestationBundle(good_bundle, digest, "YangQi0408/literouter", root_json);
+        const auto ok = verifyBuildAttestationBundle(good_bundle, digest, "YangQi0408/gale", root_json);
         LR_CHECK_MSG(ok.has_value(), ok ? "" : ok.error());
 
         // Wrong digest must fail.
         LR_CHECK(!verifyBuildAttestationBundle(
             good_bundle, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "YangQi0408/literouter", root_json).has_value());
+            "YangQi0408/gale", root_json).has_value());
 
         // Wrong workflow SAN must fail.
         const std::string bad_san = makeBundle(
-            "https://github.com/YangQi0408/literouter/.github/workflows/other.yml@refs/heads/main",
+            "https://github.com/YangQi0408/gale/.github/workflows/other.yml@refs/heads/main",
             "https://token.actions.githubusercontent.com",
             digest);
-        LR_CHECK(!verifyBuildAttestationBundle(bad_san, digest, "YangQi0408/literouter", root_json).has_value());
+        LR_CHECK(!verifyBuildAttestationBundle(bad_san, digest, "YangQi0408/gale", root_json).has_value());
 
         // Wrong OIDC issuer must fail.
         const std::string bad_issuer = makeBundle(
-            "https://github.com/YangQi0408/literouter/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://github.com/YangQi0408/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
             "https://evil.example.com",
             digest);
-        LR_CHECK(!verifyBuildAttestationBundle(bad_issuer, digest, "YangQi0408/literouter", root_json).has_value());
+        LR_CHECK(!verifyBuildAttestationBundle(bad_issuer, digest, "YangQi0408/gale", root_json).has_value());
     }
 
     return LR_SUMMARY("update engine");

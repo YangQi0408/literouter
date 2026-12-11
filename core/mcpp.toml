@@ -1,7 +1,7 @@
 [package]
-namespace   = "literouter"
+namespace   = "gale"
 name        = "core"
-description = "literouter core — config model, routing/failover engine, OpenAI-compatible proxy"
+description = "gale core — config model, routing/failover engine, OpenAI-compatible proxy"
 # [workspace.package] also supplies these, but they are spelled out because a
 # *path* dependency on this member from outside the workspace has no workspace to
 # inherit from, and mcpp then refuses to load the manifest at all for a missing
@@ -14,7 +14,7 @@ license     = "Apache-2.0"
 # core.cppm is the kind of generic basename that collides in mcpp's flat
 # object directory when a dependency also has one.
 [lib]
-path = "src/literouter_core.cppm"
+path = "src/gale_core.cppm"
 
 [dependencies.compat]
 # `tls` is not optional here: every real relay is https, and without
@@ -28,9 +28,9 @@ httplib = { workspace = true, features = ["tls", "zlib"] }
 json.workspace = true
 
 [indices]
-literouter-js = { path = "../build-support/js-index" }
+gale-js = { path = "../build-support/js-index" }
 
-[dependencies.literouter-js]
+[dependencies.gale-js]
 quickjs-ng = "0.17.0"
 
 # cpp-httplib is header-only and its implementation is compiled into the two

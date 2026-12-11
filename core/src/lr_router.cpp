@@ -8,11 +8,11 @@
 // open is marked `skipped`. It stays in the list on purpose — when every
 // candidate is skipped the proxy still has to try one, and "the least recently
 // failed" is a better guess than "give up".
-module literouter.core;
+module gale.core;
 
 import std;
 
-namespace literouter {
+namespace gale {
 
 namespace {
 
@@ -718,4 +718,4 @@ bool Router::isCapacityErrorBody(int status, std::string_view body) {
     return false;
 }
 
-} // namespace literouter
+} // namespace gale

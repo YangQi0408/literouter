@@ -3,7 +3,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -36,27 +36,27 @@ std::string encodeQuery(std::string_view value) {
 
 std::string reasonText(const json &candidate) {
     const std::string reason = candidate.value("reason", std::string{});
-    if (reason == "circuit_open") return std::string{literouter::i18n::tr("breaker open; deferred")};
+    if (reason == "circuit_open") return std::string{gale::i18n::tr("breaker open; deferred")};
     if (reason == "measured_latency") {
-        std::string text{literouter::i18n::tr("ordered by measured p95")};
+        std::string text{gale::i18n::tr("ordered by measured p95")};
         if (candidate.contains("latency_ms_p95")) {
-            text += " (" + literouter::humanMillis(candidate.at("latency_ms_p95").get<double>()) + ")";
+            text += " (" + gale::humanMillis(candidate.at("latency_ms_p95").get<double>()) + ")";
         } else {
-            text += " (" + std::string{literouter::i18n::tr("not measured yet")} + ")";
+            text += " (" + std::string{gale::i18n::tr("not measured yet")} + ")";
         }
         return text;
     }
     if (reason == "configured_price") {
-        std::string text{literouter::i18n::tr("ordered by configured price")};
+        std::string text{gale::i18n::tr("ordered by configured price")};
         if (candidate.contains("price_usd_per_million")) {
             text += std::format(" (${:.4f}/M)", candidate.at("price_usd_per_million").get<double>());
         } else {
-            text += " (" + std::string{literouter::i18n::tr("unpriced")} + ")";
+            text += " (" + std::string{gale::i18n::tr("unpriced")} + ")";
         }
         return text;
     }
-    if (reason == "weighted_round_robin") return std::string{literouter::i18n::tr("weighted round-robin selection")};
-    return std::string{literouter::i18n::tr("declared candidate order")};
+    if (reason == "weighted_round_robin") return std::string{gale::i18n::tr("weighted round-robin selection")};
+    return std::string{gale::i18n::tr("declared candidate order")};
 }
 
 void runExplain(Context &ctx, const ExplainOptions &opts) {
@@ -66,7 +66,7 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const auto reply = literouter::adminGet(
+    const auto reply = gale::adminGet(
         adminBaseUrlOf(*store), "/explain?model=" + encodeQuery(opts.model),
         store->config().server.api_key);
     if (!reply.reachable || reply.status < 200 || reply.status >= 300) {
@@ -80,9 +80,9 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
             output["error"] = error;
             std::println("{}", dumpJson(output, 2));
         } else {
-            printError(std::format("{} ({})", literouter::i18n::tr("could not explain route"), error));
-            printHint(std::format("{} `{}`", literouter::i18n::tr("start the matching literouter instance"),
-                                  literouter::pathToUtf8(store->path())));
+            printError(std::format("{} ({})", gale::i18n::tr("could not explain route"), error));
+            printHint(std::format("{} `{}`", gale::i18n::tr("start the matching gale instance"),
+                                  gale::pathToUtf8(store->path())));
         }
         ctx.exitCode = reply.reachable ? kExitFail : kExitUnreachable;
         return;
@@ -90,7 +90,7 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
 
     const json explanation = json::parse(reply.body, nullptr, false);
     if (explanation.is_discarded() || !explanation.is_object()) {
-        printError(literouter::i18n::tr("the server returned an invalid route explanation"));
+        printError(gale::i18n::tr("the server returned an invalid route explanation"));
         ctx.exitCode = kExitFail;
         return;
     }
@@ -100,42 +100,42 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
     }
 
     KeyValues summary;
-    summary.add(std::string{literouter::i18n::tr("model")}, opts.model);
+    summary.add(std::string{gale::i18n::tr("model")}, opts.model);
     if (const std::string matched = explanation.value("matched_route", std::string{});
         !matched.empty() && matched != opts.model) {
-        summary.add(std::string{literouter::i18n::tr("matched route")}, matched);
+        summary.add(std::string{gale::i18n::tr("matched route")}, matched);
     }
-    summary.add(std::string{literouter::i18n::tr("routing policy")},
+    summary.add(std::string{gale::i18n::tr("routing policy")},
                 explanation.value("policy", std::string{"priority"}));
-    summary.add(std::string{literouter::i18n::tr("attempt limit")},
+    summary.add(std::string{gale::i18n::tr("attempt limit")},
                 explanation.value("max_attempts", 0) == 0
-                    ? std::string{literouter::i18n::tr("all candidates")}
+                    ? std::string{gale::i18n::tr("all candidates")}
                     : std::to_string(explanation.value("max_attempts", 0)));
     summary.print();
 
     const auto candidates = explanation.value("candidates", json::array());
     if (!candidates.is_array() || candidates.empty()) {
-        printNote(std::string{literouter::i18n::tr("no relay can serve this model")}, false);
+        printNote(std::string{gale::i18n::tr("no relay can serve this model")}, false);
         return;
     }
     Table table;
-    table.column(std::string{literouter::i18n::tr("ORDER")}, Align::Right);
-    table.column(std::string{literouter::i18n::tr("RELAY")});
-    table.column(std::string{literouter::i18n::tr("UPSTREAM MODEL")});
-    table.column(std::string{literouter::i18n::tr("SOURCE")});
-    table.column(std::string{literouter::i18n::tr("WEIGHT")}, Align::Right);
-    table.column(std::string{literouter::i18n::tr("STATE")});
-    table.column(std::string{literouter::i18n::tr("REASON")});
+    table.column(std::string{gale::i18n::tr("ORDER")}, Align::Right);
+    table.column(std::string{gale::i18n::tr("RELAY")});
+    table.column(std::string{gale::i18n::tr("UPSTREAM MODEL")});
+    table.column(std::string{gale::i18n::tr("SOURCE")});
+    table.column(std::string{gale::i18n::tr("WEIGHT")}, Align::Right);
+    table.column(std::string{gale::i18n::tr("STATE")});
+    table.column(std::string{gale::i18n::tr("REASON")});
     for (const auto &candidate : candidates) {
         const bool skipped = candidate.value("skipped", false);
         const bool selected = candidate.value("selected", false);
         const std::string state = skipped
-            ? std::string{literouter::i18n::tr("deferred")}
-            : selected ? std::string{literouter::i18n::tr("first choice")}
-                       : std::string{literouter::i18n::tr("failover")};
+            ? std::string{gale::i18n::tr("deferred")}
+            : selected ? std::string{gale::i18n::tr("first choice")}
+                       : std::string{gale::i18n::tr("failover")};
         const std::string group = candidate.value("group", std::string{});
         const std::string via = candidate.value("via_route", std::string{});
-        std::string source = group.empty() ? std::string{literouter::i18n::tr("direct")} : ("@" + group);
+        std::string source = group.empty() ? std::string{gale::i18n::tr("direct")} : ("@" + group);
         if (!via.empty()) {
             source += " (" + via + ")";
         }
@@ -148,7 +148,7 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
                    reasonText(candidate)});
     }
     table.print();
-    printNote(std::string{literouter::i18n::tr(
+    printNote(std::string{gale::i18n::tr(
         "preview does not advance round-robin state or apply conversation affinity")}, false);
 }
 
@@ -157,7 +157,7 @@ void runExplain(Context &ctx, const ExplainOptions &opts) {
 void register_explain(CLI::App &root, Context &ctx) {
     auto opts = std::make_shared<ExplainOptions>();
     CLI::App *sub = root.add_subcommand(
-        "explain", std::string{literouter::i18n::tr("Explain how a model is routed")});
+        "explain", std::string{gale::i18n::tr("Explain how a model is routed")});
     sub->add_option("model", opts->model, lrcli::tr("Logical model name to inspect"))->required();
     sub->fallthrough();
     sub->callback([&ctx, opts] { runExplain(ctx, *opts); });

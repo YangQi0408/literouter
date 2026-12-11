@@ -1,4 +1,4 @@
-// Shared assertion plumbing for the literouter core test binaries.
+// Shared assertion plumbing for the gale core test binaries.
 //
 // mcpp discovers tests/**/*.cpp, builds one binary per file and reads the exit
 // status as the result, so there is no framework here: a couple of counters, a
@@ -144,7 +144,7 @@ public:
     ProxyEnvironment() { clear(); }
 
     void clear() {
-        literouter_.clear();
+        gale_.clear();
         https_upper_.clear();
         https_lower_.clear();
         http_upper_.clear();
@@ -155,7 +155,7 @@ public:
 
     // Named accessors, so a resolution test can set one variable at a time
     // without reaching for the environment directly.
-    EnvGuard &literouter() { return literouter_; }
+    EnvGuard &gale() { return gale_; }
     EnvGuard &httpsUpper() { return https_upper_; }
     EnvGuard &httpsLower() { return https_lower_; }
     EnvGuard &httpUpper() { return http_upper_; }
@@ -164,7 +164,7 @@ public:
     EnvGuard &noProxyLower() { return no_proxy_lower_; }
 
 private:
-    EnvGuard literouter_{"LITEROUTER_PROXY"};
+    EnvGuard gale_{"GALE_PROXY"};
     EnvGuard https_upper_{"HTTPS_PROXY"};
     EnvGuard https_lower_{"https_proxy"};
     EnvGuard http_upper_{"HTTP_PROXY"};

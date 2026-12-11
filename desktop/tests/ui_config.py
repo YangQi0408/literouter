@@ -30,7 +30,7 @@ def main():
     (work / "import.json").write_text(json.dumps(imported))
     plugin_dir = work / "plugin-src"
     plugin_dir.mkdir()
-    (plugin_dir / "literouter.json").write_text(
+    (plugin_dir / "gale.json").write_text(
         '{"id":"local-test","name":"Local test","main":"index.mjs"}')
     (plugin_dir / "index.mjs").write_text("export const ping = 1;\n")
     (plugin_dir / "ignored.txt").write_text("not a plugin file\n")
@@ -63,11 +63,11 @@ def main():
         E.wait_frame_change(display, b_login)
         E.settle(display)
         mark = len(mock.requests)
-        E.navigate(x, display, mock, 424, "/__literouter/config")
+        E.navigate(x, display, mock, 424, "/__gale/config")
         # The settings page also fetches /status for the cache card. Waiting for
         # that second read keeps the JSON button out of its disabled state when
         # the test clicks it.
-        mock.wait_for(lambda r: r["path"] == "/__literouter/status", after=mark,
+        mock.wait_for(lambda r: r["path"] == "/__gale/status", after=mark,
                       what="settings status read")
         time.sleep(2.0)
         E.settle(display)
@@ -88,7 +88,7 @@ def main():
         assert not mock.writes(), "importing a file must only replace the draft"
         x.click(166, 524)  # Shorter imported draft moves the dialog footer up.
         deadline = time.monotonic() + 10
-        exported = work / "literouter-config.json"
+        exported = work / "gale-config.json"
         while not exported.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         assert exported.exists(), "export must answer through the private file portal"
@@ -119,7 +119,7 @@ def main():
         assert mock.config_document(written) == {"server": {}, "providers": [], "routes": []}
         print("PASS: JSON draft makes no write; copy/paste and explicit save preserve the document")
         print("PASS: native file import/export preserve environment references; import sends no PUT")
-        E.navigate(x, display, mock, 336, "/__literouter/logs?since=0&limit=80")
+        E.navigate(x, display, mock, 336, "/__gale/logs?since=0&limit=80")
         E.screenshot(display, os.path.join(args.shots, "04-logs.png"))
         mark = len(mock.requests)
         mock.wait_for(lambda r: "/logs?" in r["path"], after=mark, what="automatic log refresh")
@@ -134,15 +134,15 @@ def main():
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "04b-csv.png"))
         deadline = time.monotonic() + 10
-        while not (work / "literouter-logs.csv").exists() and time.monotonic() < deadline:
+        while not (work / "gale-logs.csv").exists() and time.monotonic() < deadline:
             time.sleep(0.1)
         x.click(400, 258)  # JSON export
         deadline = time.monotonic() + 10
-        while not (work / "literouter-logs.json").exists() and time.monotonic() < deadline:
+        while not (work / "gale-logs.json").exists() and time.monotonic() < deadline:
             time.sleep(0.1)
-        assert (work / "literouter-logs.csv").exists(), "CSV export must answer through the private file portal"
-        assert (work / "literouter-logs.json").exists(), "JSON export must answer through the private file portal"
-        assert len(json.loads((work / "literouter-logs.json").read_text())) == len(C.LOGS["entries"])
+        assert (work / "gale-logs.csv").exists(), "CSV export must answer through the private file portal"
+        assert (work / "gale-logs.json").exists(), "JSON export must answer through the private file portal"
+        assert len(json.loads((work / "gale-logs.json").read_text())) == len(C.LOGS["entries"])
         x.click(490, 258)  # Clear view also keeps polling paused.
         E.settle(display)
         E.screenshot(display, os.path.join(args.shots, "05-logs-cleared.png"))
@@ -160,7 +160,7 @@ def main():
             with mock.lock:
                 recent = [(r["method"], r["path"]) for r in mock.requests[plugin_mark:]]
             try:
-                mock.wait_for(lambda r: r["path"] == "/__literouter/plugins",
+                mock.wait_for(lambda r: r["path"] == "/__gale/plugins",
                               timeout=3, what="plugin read", after=plugin_mark)
             except AssertionError:
                 if attempt == 2:
@@ -193,12 +193,12 @@ def main():
         mark = len(mock.requests)
         x.click(852, 470)  # Install
         installed = mock.wait_for(
-            lambda r: r["path"] == "/__literouter/plugins/install",
+            lambda r: r["path"] == "/__gale/plugins/install",
             what="local plugin install", after=mark)
         body = json.loads(installed["body"])
         assert "folder" not in body, body
         assert body["files"] == {
-            "literouter.json": (plugin_dir / "literouter.json").read_text(),
+            "gale.json": (plugin_dir / "gale.json").read_text(),
             "index.mjs": (plugin_dir / "index.mjs").read_text(),
         }, body["files"]
         E.settle(display)

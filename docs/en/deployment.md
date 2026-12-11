@@ -1,6 +1,6 @@
 # Deployment & Operations Guide
 
-`literouter` is a lightweight single-user gateway: one `server.api_key` guards both model routing endpoints and administrative interfaces. Any user can run and maintain their own reliable aggregator instance on a workstation, home server, or cloud host.
+`gale` is a lightweight single-user gateway: one `server.api_key` guards both model routing endpoints and administrative interfaces. Any user can run and maintain their own reliable aggregator instance on a workstation, home server, or cloud host.
 
 This document covers installation methods, background service setup (systemd / launchd / Windows), Docker containerization, reverse proxying, and maintenance best practices.
 
@@ -44,53 +44,53 @@ The repository provides an automated installation script for Linux x86_64 and ma
 
 ```bash
 # Default install to /usr/local (requires sudo)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
 
 # Non-root installation under the home directory
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # Install and register as a systemd service automatically (Linux only):
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 ```
 
-On Linux the script installs the **whole package**: `PREFIX/bin/literouter` (command line), `PREFIX/lib/literouter/` (the desktop app and its private loader/libc closure), and an application-menu entry at `~/.local/share/applications/literouter.desktop`. Open `literouter` from your menu afterwards — no browser, no hand-written `.desktop` file.
+On Linux the script installs the **whole package**: `PREFIX/bin/gale` (command line), `PREFIX/lib/gale/` (the desktop app and its private loader/libc closure), and an application-menu entry at `~/.local/share/applications/gale.desktop`. Open `gale` from your menu afterwards — no browser, no hand-written `.desktop` file.
 
 **Common Script Flags**:
 - `--prefix DIR`: Installation root (default `/usr/local`);
 - `--version TAG`: Install a specific release tag (e.g. `v0.6.0`, defaults to `latest`);
 - `--from PATH`: Install from a local CLI binary instead of fetching from GitHub (command line only);
 - `--cli-only`: Install only the command-line binary — no desktop app, no menu entry;
-- `--service`: Create a dedicated unprivileged user `literouter` and enable the systemd service (implies `--cli-only`; a server has no use for a window);
+- `--service`: Create a dedicated unprivileged user `gale` and enable the systemd service (implies `--cli-only`; a server has no use for a window);
 - `--uninstall`: Remove the installed files and systemd service (preserves configuration, telemetry and the menu entry);
 - `-y, --yes`: Non-interactive mode without confirmation prompts.
 
-> The desktop app's private loader and libc live in `PREFIX/lib/literouter/lib/desktop/`. **Move the whole directory**, never just the `literouter-desktop` file — it resolves its runtime relative to itself.
+> The desktop app's private loader and libc live in `PREFIX/lib/gale/lib/desktop/`. **Move the whole directory**, never just the `gale-desktop` file — it resolves its runtime relative to itself.
 
 ---
 
 ### Option B: GitHub Releases Prebuilt Binaries (Linux / macOS / Windows)
 
-For manual installation, head over to the [GitHub Releases](https://github.com/YangQi0408/literouter/releases) page and download the artifact for your operating system. Each platform ships two forms — **the installer is the one to pick for everyday use**:
+For manual installation, head over to the [GitHub Releases](https://github.com/YangQi0408/gale/releases) page and download the artifact for your operating system. Each platform ships two forms — **the installer is the one to pick for everyday use**:
 
 | Platform | Recommended | Notes |
 |---|---|---|
-| **macOS** | `literouter-<version>-macos-arm64-app.zip` | A `.app` bundle: unzip, drag to Applications, double-click. Gets its own Dock icon and Gatekeeper identity |
-| **Windows** | `literouter-<version>-windows-x86_64-setup.exe` | An installer: installs to `Program Files`, adds Start-menu entries, uninstalls from Apps & features |
-| **Linux** | `literouter-<version>-linux-x86_64.tar.gz` | Contains `literouter` (command line), the `literouter-desktop` launcher, its private loader/libc closure, and a `literouter.desktop.in` menu-entry template. Run `./literouter-desktop` directly, or write a menu entry from the template (no AppImage) |
+| **macOS** | `gale-<version>-macos-arm64-app.zip` | A `.app` bundle: unzip, drag to Applications, double-click. Gets its own Dock icon and Gatekeeper identity |
+| **Windows** | `gale-<version>-windows-x86_64-setup.exe` | An installer: installs to `Program Files`, adds Start-menu entries, uninstalls from Apps & features |
+| **Linux** | `gale-<version>-linux-x86_64.tar.gz` | Contains `gale` (command line), the `gale-desktop` launcher, its private loader/libc closure, and a `gale.desktop.in` menu-entry template. Run `./gale-desktop` directly, or write a menu entry from the template (no AppImage) |
 
-The macOS and Windows install forms install the **desktop app** (tray icon with an embedded gateway). The Linux archive ships the same app but no installer to write the menu entry for you — which is why Option A is the recommended path. The bare `literouter` binary inside the archive is what the container image and `--cli-only` consume.
+The macOS and Windows install forms install the **desktop app** (tray icon with an embedded gateway). The Linux archive ships the same app but no installer to write the menu entry for you — which is why Option A is the recommended path. The bare `gale` binary inside the archive is what the container image and `--cli-only` consume.
 
 #### macOS: using the `.app`
 
-1. Unzip `literouter-...-app.zip` and drag `literouter.app` into `/Applications`;
+1. Unzip `gale-...-app.zip` and drag `gale.app` into `/Applications`;
 2. If Gatekeeper refuses the first launch ("cannot be verified"), right-click the icon and choose **Open**, or run:
    ```bash
-   xattr -dr com.apple.quarantine /Applications/literouter.app
+   xattr -dr com.apple.quarantine /Applications/gale.app
    ```
 3. Double-clicking starts the gateway inside the app's own process, opens the console as the app's own native window, and puts an icon in the system tray. **No browser is involved**;
 4. The tray menu has two entries: **Show** opens the console, **Exit** stops the gateway and quits.
 
-Closing the window keeps the gateway running. `literouter-desktop --autostart`
+Closing the window keeps the gateway running. `gale-desktop --autostart`
 registers a user login entry with `--quiet`, retaining absolute config and state
 paths. Use `--config PATH --state-dir PATH` to choose them. Linux quiet launch
 waits up to 30 seconds for the tray panel; compositor sessions such as niri must
@@ -100,14 +100,14 @@ To migrate from a system service, copy and validate its active configuration and
 desired telemetry in user-owned locations first. Once the tray is ready, stop
 and disable the service and launch the tray. **Exit** then stops its own gateway.
 
-> If a gateway is already running (say you started `literouter serve` yourself), the app **adopts** it — it opens that instance's console, keeps the icon, and does not stop a gateway it did not start.
+> If a gateway is already running (say you started `gale serve` yourself), the app **adopts** it — it opens that instance's console, keeps the icon, and does not stop a gateway it did not start.
 
 #### Windows: using the installer
 
-1. Run `literouter-...-setup.exe`;
+1. Run `gale-...-setup.exe`;
 2. One option in the wizard is **off by default**:
-   - **Add to system PATH** — lets you type `literouter` in any terminal. Off by default so it cannot shadow an existing `literouter` already on your PATH;
-3. The Start menu gets: `literouter` (desktop app), `literouter (headless gateway)`, `literouter (status)`, the documentation, and uninstall;
+   - **Add to system PATH** — lets you type `gale` in any terminal. Off by default so it cannot shadow an existing `gale` already on your PATH;
+3. The Start menu gets: `gale` (desktop app), `gale (headless gateway)`, `gale (status)`, the documentation, and uninstall;
 4. Uninstall through Apps & features; it tries to stop a running gateway gracefully first.
 
 > The installer does **not** start the gateway, does **not** register a login item (that is the app's `--autostart` or the CLI script's `-Service`, both of which you trigger explicitly), and does **not** touch firewall rules (the default bind is loopback; Windows will prompt on the day you bind `0.0.0.0`).
@@ -116,20 +116,20 @@ and disable the service and launch the tray. **Exit** then stops its own gateway
 
 If you would rather manage it yourself:
 
-1. **Standalone Binaries**: Each release package contains a self-contained `literouter` executable (`literouter.exe` on Windows). It links no graphics library and needs no Node.js, Python, or external runtime dependencies; the interface lives in the desktop app, and the command line serves the gateway and terminal output;
+1. **Standalone Binaries**: Each release package contains a self-contained `gale` executable (`gale.exe` on Windows). It links no graphics library and needs no Node.js, Python, or external runtime dependencies; the interface lives in the desktop app, and the command line serves the gateway and terminal output;
 2. **Move to PATH**:
    - **Linux / macOS**:
      ```bash
-     chmod +x literouter
-     sudo mv literouter /usr/local/bin/
+     chmod +x gale
+     sudo mv gale /usr/local/bin/
      ```
-   - **Windows**: Place `literouter.exe` in a permanent directory (such as `C:\Program Files\literouter\` or `C:\Tools\`), and add it to your user or system `PATH`;
+   - **Windows**: Place `gale.exe` in a permanent directory (such as `C:\Program Files\gale\` or `C:\Tools\`), and add it to your user or system `PATH`;
 3. **Verify Installation**:
    ```bash
-   literouter --version
+   gale --version
    ```
 
-> 💡 **Windows Paths**: Windows builds use MinGW GCC. The default configuration file resides in `%APPDATA%\literouter\config.json` (e.g. `C:\Users\<User>\AppData\Roaming\literouter\config.json`). Keep it in the default location to avoid Windows `MAX_PATH` limitations.
+> 💡 **Windows Paths**: Windows builds use MinGW GCC. The default configuration file resides in `%APPDATA%\gale\config.json` (e.g. `C:\Users\<User>\AppData\Roaming\gale\config.json`). Keep it in the default location to avoid Windows `MAX_PATH` limitations.
 
 ---
 
@@ -144,18 +144,18 @@ Developers or users on specialized architectures (like Linux arm64) can build fr
 
 **Build Steps**:
 ```bash
-git clone https://github.com/YangQi0408/literouter.git
-cd literouter
+git clone https://github.com/YangQi0408/gale.git
+cd gale
 
 # Build entire workspace in release mode (core library + cli executable)
 mcpp build --workspace --release
 
-# The executable is produced at target/<triple>/<hash>/bin/cli/literouter
+# The executable is produced at target/<triple>/<hash>/bin/cli/gale
 ```
 
 #### Installing a build over an existing installation
 
-When you build from source to verify a fix, copying the compiled files is the easiest place to get it wrong. The desktop app is not one executable: it is a private loader + libc closure + resource directory. And the CLI and the desktop app are separate build targets — `mcpp build -p desktop` does **not** rebuild the CLI, so copying a stale `literouter` next to it silently downgrades the CLI.
+When you build from source to verify a fix, copying the compiled files is the easiest place to get it wrong. The desktop app is not one executable: it is a private loader + libc closure + resource directory. And the CLI and the desktop app are separate build targets — `mcpp build -p desktop` does **not** rebuild the CLI, so copying a stale `gale` next to it silently downgrades the CLI.
 
 1. **Build both members**, rather than building one and installing both:
    ```bash
@@ -165,21 +165,21 @@ When you build from source to verify a fix, copying the compiled files is the ea
 2. **Stage a relocatable package** with the packaging script. It copies the closure, rewrites PT_INTERP and rpath, and fails if a build-machine path survives:
    ```bash
    python3 scripts/stage_linux_release.py \
-     --cli     target/<triple>/<hash>/bin/cli/literouter \
-     --desktop target/<triple>/<hash>/bin/desktop/literouter-desktop \
+     --cli     target/<triple>/<hash>/bin/cli/gale \
+     --desktop target/<triple>/<hash>/bin/desktop/gale-desktop \
      --output  /tmp/lr-stage
    ```
    The desktop closure is 57 shared libraries; copying them by hand misses files or skips the `patchelf` step.
-3. **Overwrite the installed tree.** `PREFIX/lib/literouter/lib/desktop/ld-linux-x86-64.so.2` is mapped as the interpreter of the running process, so writing over it fails with `ETXTBSY` (text file busy). Either quit the app first, or replace by rename:
+3. **Overwrite the installed tree.** `PREFIX/lib/gale/lib/desktop/ld-linux-x86-64.so.2` is mapped as the interpreter of the running process, so writing over it fails with `ETXTBSY` (text file busy). Either quit the app first, or replace by rename:
    ```bash
    # Quit the app from the tray first, or replace the CLI only
-   P=~/.local/lib/literouter
-   cp -a /tmp/lr-stage/literouter                "$P/literouter"
-   cp -a /tmp/lr-stage/literouter-desktop        "$P/literouter-desktop"
+   P=~/.local/lib/gale
+   cp -a /tmp/lr-stage/gale                "$P/gale"
+   cp -a /tmp/lr-stage/gale-desktop        "$P/gale-desktop"
    cp -a /tmp/lr-stage/lib/desktop/.             "$P/lib/desktop/"
-   cp -a /tmp/lr-stage/literouter-desktop.resources/. "$P/literouter-desktop.resources/"
+   cp -a /tmp/lr-stage/gale-desktop.resources/. "$P/gale-desktop.resources/"
    ```
-4. **Check the version**: `$P/literouter --version` must match `version` in `mcpp.toml`. If it does not, you installed an old artifact.
+4. **Check the version**: `$P/gale --version` must match `version` in `mcpp.toml`. If it does not, you installed an old artifact.
 
 > `scripts/install.sh --from <path>` accepts a CLI binary only and forces `--cli-only`, so it cannot install the desktop app — it is not the path for replacing a source build.
 
@@ -187,57 +187,57 @@ When you build from source to verify a fix, copying the compiled files is the ea
 
 ## 2. Running as a Background Service
 
-For reliable personal or server use, running `literouter` as a background daemon ensures automatic restart on failures and auto-launch on boot.
+For reliable personal or server use, running `gale` as a background daemon ensures automatic restart on failures and auto-launch on boot.
 
 ### Setup 1: Linux Systemd System Service (Recommended for Servers)
 
-The repository provides a hardened systemd unit file [deploy/literouter.service](../../deploy/literouter.service).
+The repository provides a hardened systemd unit file [deploy/gale.service](../../deploy/gale.service).
 
 1. **Automated Setup**: Running `scripts/install.sh --service` handles this automatically.
 2. **Manual Setup Steps**:
    ```bash
    # 1. Create a dedicated unprivileged system account
-   sudo useradd --system --no-create-home --home-dir /var/lib/literouter --shell /usr/sbin/nologin literouter 2>/dev/null || true
+   sudo useradd --system --no-create-home --home-dir /var/lib/gale --shell /usr/sbin/nologin gale 2>/dev/null || true
 
    # 2. Prepare directories with secure permissions
    #    The config directory is group-writable by the service (0770): saving from
    #    the management console writes a temp file next to the config and renames it, so
    #    the directory itself must be writable, not just the file.
-   sudo install -d -o root -g literouter -m 0770 /etc/literouter
-   sudo install -d -o literouter -g literouter -m 0750 /var/lib/literouter
+   sudo install -d -o root -g gale -m 0770 /etc/gale
+   sudo install -d -o gale -g gale -m 0750 /var/lib/gale
 
    # 3. Initialize default config if not present
-   if [ ! -f /etc/literouter/config.json ]; then
-     sudo LITEROUTER_CONFIG=/etc/literouter/config.json literouter config init --force
-     sudo chown literouter:literouter /etc/literouter/config.json
-     sudo chmod 0640 /etc/literouter/config.json
+   if [ ! -f /etc/gale/config.json ]; then
+     sudo GALE_CONFIG=/etc/gale/config.json gale config init --force
+     sudo chown gale:gale /etc/gale/config.json
+     sudo chmod 0640 /etc/gale/config.json
    fi
 
    # 4. Install unit file and start service
-   sudo cp deploy/literouter.service /etc/systemd/system/
+   sudo cp deploy/gale.service /etc/systemd/system/
    sudo systemctl daemon-reload
-   sudo systemctl enable --now literouter
+   sudo systemctl enable --now gale
    ```
 3. **Daily Operations**:
    ```bash
-   sudo systemctl status literouter
-   sudo journalctl -u literouter -f
-   sudo systemctl restart literouter
+   sudo systemctl status gale
+   sudo journalctl -u gale -f
+   sudo systemctl restart gale
    ```
 
 **Security Hardening Highlights**:
-- Runs under dedicated unprivileged user `User=literouter`;
-- `ProtectSystem=strict` and `ProtectHome=true`: the file system is mounted read-only except for two paths — the state directory `/var/lib/literouter` and the config directory `/etc/literouter` (the management console's "save configuration" needs it). The config directory stays owned by `root` and is only group-writable by the service (`0770`);
+- Runs under dedicated unprivileged user `User=gale`;
+- `ProtectSystem=strict` and `ProtectHome=true`: the file system is mounted read-only except for two paths — the state directory `/var/lib/gale` and the config directory `/etc/gale` (the management console's "save configuration" needs it). The config directory stays owned by `root` and is only group-writable by the service (`0770`);
 - `NoNewPrivileges=true` and `PrivateTmp=true` block privilege escalation;
 - Uses graceful `SIGTERM` stop with 30s timeout to allow in-flight streaming requests to finish cleanly.
 
-> **Prefer the config read-only to the service?** That is an optional hardened posture: drop `/etc/literouter` from `ReadWritePaths` in the unit, add back `ReadOnlyPaths=/etc/literouter` (and set the directory back to `0750 root:literouter`). The management console's "save configuration" then returns `write_failed`; edit `/etc/literouter/config.json` with `sudo` and apply it with `POST /__literouter/reload`, a service restart, or `server.reload_on_change`.
+> **Prefer the config read-only to the service?** That is an optional hardened posture: drop `/etc/gale` from `ReadWritePaths` in the unit, add back `ReadOnlyPaths=/etc/gale` (and set the directory back to `0750 root:gale`). The management console's "save configuration" then returns `write_failed`; edit `/etc/gale/config.json` with `sudo` and apply it with `POST /__gale/reload`, a service restart, or `server.reload_on_change`.
 
 > **Already running an older deployment?** Neither the directory mode nor the unit updates itself, so apply the change once by hand:
 > ```bash
-> sudo chmod g+w /etc/literouter                       # 0750 -> 0770
-> sudo cp deploy/literouter.service /etc/systemd/system/
-> sudo systemctl daemon-reload && sudo systemctl restart literouter
+> sudo chmod g+w /etc/gale                       # 0750 -> 0770
+> sudo cp deploy/gale.service /etc/systemd/system/
+> sudo systemctl daemon-reload && sudo systemctl restart gale
 > ```
 > The management console's "save configuration" then works.
 
@@ -250,14 +250,14 @@ If running on a desktop or in an environment without `sudo` privileges:
 1. Create user service directory and unit:
    ```bash
    mkdir -p ~/.config/systemd/user
-   cat <<'EOF' > ~/.config/systemd/user/literouter.service
+   cat <<'EOF' > ~/.config/systemd/user/gale.service
    [Unit]
-   Description=literouter — personal AI gateway
+   Description=gale — personal AI gateway
    After=network.target
 
    [Service]
    Type=simple
-   ExecStart=%h/.local/bin/literouter serve --port 8787
+   ExecStart=%h/.local/bin/gale serve --port 8787
    Restart=on-failure
    RestartSec=5
    KillSignal=SIGTERM
@@ -270,7 +270,7 @@ If running on a desktop or in an environment without `sudo` privileges:
 2. Enable and start:
    ```bash
    systemctl --user daemon-reload
-   systemctl --user enable --now literouter
+   systemctl --user enable --now gale
    ```
 *(To keep the user service running after logout, execute `loginctl enable-linger $USER`)*.
 
@@ -283,14 +283,14 @@ On macOS, configure a `launchd` user agent for automatic background startup on l
 The repository includes an installer that installs the binary, generates the LaunchAgent, starts it immediately, and enables it for future logins:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-macos.sh \
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-macos.sh \
   | bash -s -- --service
 ```
 
 For a local binary:
 
 ```bash
-bash scripts/install-macos.sh --from ./literouter --service
+bash scripts/install-macos.sh --from ./gale --service
 ```
 
 Uninstall the background service and binary while keeping configuration and state:
@@ -302,21 +302,21 @@ bash scripts/install-macos.sh --uninstall
 Check it with:
 
 ```bash
-launchctl print "gui/$(id -u)/com.literouter.gateway"
+launchctl print "gui/$(id -u)/com.gale.gateway"
 curl http://127.0.0.1:8787/health
 ```
 
-The generated `~/Library/LaunchAgents/com.literouter.gateway.plist` is equivalent to:
+The generated `~/Library/LaunchAgents/com.gale.gateway.plist` is equivalent to:
    ```xml
    <?xml version="1.0" encoding="UTF-8"?>
    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
    <plist version="1.0">
    <dict>
        <key>Label</key>
-       <string>com.literouter.gateway</string>
+       <string>com.gale.gateway</string>
        <key>ProgramArguments</key>
        <array>
-           <string>/usr/local/bin/literouter</string>
+           <string>/usr/local/bin/gale</string>
            <string>serve</string>
            <string>--port</string>
            <string>8787</string>
@@ -326,15 +326,15 @@ The generated `~/Library/LaunchAgents/com.literouter.gateway.plist` is equivalen
        <key>KeepAlive</key>
        <true/>
        <key>StandardOutPath</key>
-       <string>/tmp/literouter.stdout.log</string>
+       <string>/tmp/gale.stdout.log</string>
        <key>StandardErrorPath</key>
-       <string>/tmp/literouter.stderr.log</string>
+       <string>/tmp/gale.stderr.log</string>
    </dict>
    </plist>
    ```
 Load the service manually with:
    ```bash
-   launchctl load ~/Library/LaunchAgents/com.literouter.gateway.plist
+   launchctl load ~/Library/LaunchAgents/com.gale.gateway.plist
    ```
 
 ---
@@ -347,7 +347,7 @@ The repository includes a PowerShell installer that registers a per-user Task Sc
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 For a checked-out repository or local binary:
@@ -355,23 +355,23 @@ For a checked-out repository or local binary:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Service
 powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 `
-  -From 'C:\Program Files\literouter\literouter.exe' -Service
+  -From 'C:\Program Files\gale\gale.exe' -Service
 ```
 
 Check or remove it with:
 
 ```powershell
-Get-ScheduledTask -TaskName literouter
+Get-ScheduledTask -TaskName gale
 powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Uninstall
 ```
 
 - **Option 1: Windows Task Scheduler**:
-  Create a new task triggered "At log on", action "Start a program", pointing to `literouter.exe` with arguments `serve`.
+  Create a new task triggered "At log on", action "Start a program", pointing to `gale.exe` with arguments `serve`.
 - **Option 2: NSSM (Non-Sucking Service Manager)**:
   ```cmd
-  nssm install literouter "C:\Program Files\literouter\literouter.exe" serve
-  nssm set literouter AppDirectory "C:\Program Files\literouter"
-  nssm start literouter
+  nssm install gale "C:\Program Files\gale\gale.exe" serve
+  nssm set gale AppDirectory "C:\Program Files\gale"
+  nssm start gale
   ```
 
 ---
@@ -385,32 +385,32 @@ For containerized hosts (Synology/QNAP NAS, Unraid, Proxmox, or cloud servers):
 **Pull the published image (recommended).** Every release has CI package the Linux binary it just published into an image on GHCR, so pulling takes seconds:
 
 ```bash
-docker pull ghcr.io/yangqi0408/literouter:latest
+docker pull ghcr.io/yangqi0408/gale:latest
 ```
 
 The included [docker-compose.yml](../../docker-compose.yml) already points at it:
 
 ```yaml
 services:
-  literouter:
-    image: ghcr.io/yangqi0408/literouter:latest
-    container_name: literouter
+  gale:
+    image: ghcr.io/yangqi0408/gale:latest
+    container_name: gale
     restart: unless-stopped
     # Strongly recommended: bind to host loopback 127.0.0.1
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - ./config:/etc/literouter     # Config persistence (holds config.json)
-      - ./state:/var/lib/literouter  # Telemetry persistence (holds telemetry-*.json)
+      - ./config:/etc/gale     # Config persistence (holds config.json)
+      - ./state:/var/lib/gale  # Telemetry persistence (holds telemetry-*.json)
     environment:
-      - LITEROUTER_LANG=en
+      - GALE_LANG=en
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     stop_grace_period: 30s
     healthcheck:
-      test: ["CMD", "literouter", "status", "--json", "--quiet"]
+      test: ["CMD", "gale", "status", "--json", "--quiet"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -432,23 +432,23 @@ docker compose logs -f
 
 **The container ships the CLI only**:
 
-The image builds `core` and `cli` and **not the desktop app**. `desktop` pulls the GLFW/GTK graphics closure, and a container has neither a display server nor the GIO module set that app needs, so it would not start even if it were installed. The `literouter` command line is therefore the **only** way to configure a Docker deployment — there is nothing to click. Note also that a `~/.config/literouter/config.json` edited by the desktop app on the host and `/etc/literouter/config.json` inside the container are two unrelated files.
+The image builds `core` and `cli` and **not the desktop app**. `desktop` pulls the GLFW/GTK graphics closure, and a container has neither a display server nor the GIO module set that app needs, so it would not start even if it were installed. The `gale` command line is therefore the **only** way to configure a Docker deployment — there is nothing to click. Note also that a `~/.config/gale/config.json` edited by the desktop app on the host and `/etc/gale/config.json` inside the container are two unrelated files.
 
 **First-run initialisation**:
 
-The container does not create `config.json` for you. On the first start the config volume is empty, so `literouter serve` comes up on the built-in seed config (listening on `0.0.0.0:8787`, with a single example relay pointing at `api.openai.com`) and prints `config … does not exist; running with the built-in seed`. Turn that into a real config from the command line:
+The container does not create `config.json` for you. On the first start the config volume is empty, so `gale serve` comes up on the built-in seed config (listening on `0.0.0.0:8787`, with a single example relay pointing at `api.openai.com`) and prints `config … does not exist; running with the built-in seed`. Turn that into a real config from the command line:
 
 ```bash
 # 1. write the seed config
-docker compose exec literouter literouter config init
+docker compose exec gale gale config init
 
 # 2. add a relay; --key-env stores only the ${VAR} reference, never the secret
-docker compose exec literouter literouter providers add myrelay \
+docker compose exec gale gale providers add myrelay \
   --base-url https://api.example.com/v1 \
   --key-env MYRELAY_KEY
 
 # 3. add a route; --target repeats, and priority decides the failover order
-docker compose exec literouter literouter routes add gpt-4o \
+docker compose exec gale gale routes add gpt-4o \
   --target myrelay:gpt-4o
 ```
 
@@ -468,21 +468,21 @@ Three flags worth remembering: `--key-stdin` reads the key from standard input s
 ### Container Operational Notes
 
 1. **Mount Config and State Separately**:
-   - `/etc/literouter` contains your `config.json` with sensitive API keys;
-   - `/var/lib/literouter` contains rotating metrics and request logs.
+   - `/etc/gale` contains your `config.json` with sensitive API keys;
+   - `/var/lib/gale` contains rotating metrics and request logs.
    *Avoid putting state on an anonymous volume, otherwise `docker compose down -v` wipes all historical metrics.*
 2. **Bind Port to Loopback (`127.0.0.1`)**:
    The management APIs expose request logs (which contain user prompts). When mapping port 8787, bind to `127.0.0.1:8787:8787` unless you configured a strong `server.api_key`.
 3. **Changing Ports**:
    Change `server.port` in `config.json` and adjust the host port mapping (e.g. `-p 127.0.0.1:9000:9000`). The container command defaults to `--host 0.0.0.0`.
 4. **Health Check**:
-   The built-in health check executes `literouter status --json --quiet`, verifying both network readiness and internal routing state.
+   The built-in health check executes `gale status --json --quiet`, verifying both network readiness and internal routing state.
 
 ---
 
 ## 4. Reverse Proxy & Network Exposure (Nginx / Caddy)
 
-When exposing `literouter` across a LAN or through a domain, use Nginx or Caddy for TLS termination and access control.
+When exposing `gale` across a LAN or through a domain, use Nginx or Caddy for TLS termination and access control.
 
 > ⚠️ **Critical Requirement**: LLM inference relies heavily on Server-Sent Events (SSE). **Your reverse proxy must disable response buffering**, otherwise Nginx holds streamed chunks until buffer thresholds are met, breaking smooth typewriter effects.
 
@@ -539,11 +539,11 @@ ai.example.com {
 - **Via Installer Script**:
   Re-running the installation script safely replaces the binary while preserving your configuration and telemetry data:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
   ```
   If running systemd, restart the service:
   ```bash
-  sudo systemctl restart literouter
+  sudo systemctl restart gale
   ```
 
 - **Manual Binary Replacement**:
@@ -552,9 +552,9 @@ ai.example.com {
 ### Uninstallation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/literouter/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
-This safely disables and removes the systemd service and binary while preserving `/etc/literouter` and `/var/lib/literouter` against accidental data loss.
+This safely disables and removes the systemd service and binary while preserving `/etc/gale` and `/var/lib/gale` against accidental data loss.
 
 ---
 

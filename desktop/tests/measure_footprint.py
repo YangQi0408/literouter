@@ -21,7 +21,7 @@ The process tree is walked, so a measurement that spawns helpers is not
 undercounted.
 
     # the app: hidden with a tray, then with its window open
-    python3 desktop/tests/measure_footprint.py app --binary path/to/literouter-desktop
+    python3 desktop/tests/measure_footprint.py app --binary path/to/gale-desktop
 
     # a staged install directory
     python3 desktop/tests/measure_footprint.py size --path path/to/staged
@@ -132,8 +132,8 @@ def measure_app(binary, seconds):
     bus, bus_pid = T.private_bus()
     watcher = T.start_watcher(bus) if bus else None
     env = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11",
-               LITEROUTER_CONFIG=os.path.join(work, "config.json"),
-               LITEROUTER_STATE_DIR=os.path.join(work, "state"))
+               GALE_CONFIG=os.path.join(work, "config.json"),
+               GALE_STATE_DIR=os.path.join(work, "state"))
     env.pop("WAYLAND_DISPLAY", None)
     if bus:
         env["DBUS_SESSION_BUS_ADDRESS"] = bus

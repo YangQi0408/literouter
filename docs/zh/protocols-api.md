@@ -1,6 +1,6 @@
 # 接口与协议规范
 
-所有接口也可由同一监听端口提供 HTTPS：配置 `server.tls_cert_file` 与 `server.tls_key_file`，重启后将下文 URL 的 `http://` 改为 `https://`。管理客户端仍校验证书链和主机名，私有 CA 使用 `LITEROUTER_CA_BUNDLE`；详见[配置文档](configuration.md#https-监听)。
+所有接口也可由同一监听端口提供 HTTPS：配置 `server.tls_cert_file` 与 `server.tls_key_file`，重启后将下文 URL 的 `http://` 改为 `https://`。管理客户端仍校验证书链和主机名，私有 CA 使用 `GALE_CA_BUNDLE`；详见[配置文档](configuration.md#https-监听)。
 
 本文介绍客户端端点、上游协议、跨协议转换与同形报文透传，以及管理 API。路由/校验仍会解析 JSON，流式转发使用有界队列，不承诺零开销。
 
@@ -29,7 +29,7 @@
 
 ## 概览
 
-`literouter` 不仅是一个单一协议的重试代理，也是一个**多协议接入网关**。无论你的客户端习惯使用 OpenAI SDK、Anthropic Claude SDK 还是 Google GenAI SDK，均可直接连接到 `literouter` 本地端口，网关会智能将请求转换为目标上游所需的报文格式。
+`gale` 不仅是一个单一协议的重试代理，也是一个**多协议接入网关**。无论你的客户端习惯使用 OpenAI SDK、Anthropic Claude SDK 还是 Google GenAI SDK，均可直接连接到 `gale` 本地端口，网关会智能将请求转换为目标上游所需的报文格式。
 
 ---
 
@@ -120,16 +120,16 @@ Token 统计只采纳上游 JSON/SSE 实际返回的用量；Token 单价字段�
 
 ```bash
 curl http://127.0.0.1:8787/v1/audio/transcriptions \
-  -H "Authorization: Bearer $LITEROUTER_KEY" \
+  -H "Authorization: Bearer $GALE_KEY" \
   -F model=whisper-1 -F file=@recording.wav
 
 curl http://127.0.0.1:8787/v1/audio/speech \
-  -H "Authorization: Bearer $LITEROUTER_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GALE_KEY" -H "Content-Type: application/json" \
   -d '{"model":"tts-1","input":"你好","voice":"alloy","response_format":"mp3"}' \
   --output speech.mp3
 
 curl http://127.0.0.1:8787/v1/images/generations \
-  -H "Authorization: Bearer $LITEROUTER_KEY" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $GALE_KEY" -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"水彩山丘","size":"1024x1024"}'
 ```
 
@@ -177,7 +177,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
    - **自己的报文格式**，不是 OpenAI 的：`system` 是独立的顶层列表而非消息，内容是有类型的块（`text` / `image` / `toolUse` / `toolResult`），采样参数收在 `inferenceConfig` 下。
    - 路径：`/model/{model}/converse`（流式为 `/model/{model}/converse-stream`）。
    - 鉴权：**SigV4**，签名覆盖方法、路径、被签头集合与请求体的 SHA-256。必填 `region`、`aws_access_key`、`aws_secret_key`；临时凭据再填 `aws_session_token`。三者都支持 `${VAR}` 引用，且只在签名瞬间解析。
-   - 流式不是 SSE：Bedrock 用二进制 event-stream 分帧（长度前缀 + 双向 CRC32），literouter 校验校验和并转成标准 OpenAI SSE；校验和不符的分帧会被拒绝而不是"按看起来像长度的字节重新对齐"。
+   - 流式不是 SSE：Bedrock 用二进制 event-stream 分帧（长度前缀 + 双向 CRC32），gale 校验校验和并转成标准 OpenAI SSE；校验和不符的分帧会被拒绝而不是"按看起来像长度的字节重新对齐"。
    - 模型目录在另一个主机、另一套签名服务上（控制面 `bedrock` 而非数据面 `bedrock-runtime`），因此一键探测只能报告可达性，无法列出模型。
 8. **`ollama`**（Ollama 原生 `/api/chat`）：
    - 自己的报文：采样参数在 `options` 下且名字不同（`num_predict` 而不是 `max_tokens`），没有 `developer` 角色，图片是裸 base64 字符串而不是 data URL。
@@ -236,10 +236,10 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 跨协议双向转换 (Cross-Protocol Translation)
 
-当客户端与上游协议不一致时，`literouter` 内部协议适配层（`core/src/lr_protocol.cpp`）无缝执行双向协议转换：
+当客户端与上游协议不一致时，`gale` 内部协议适配层（`core/src/lr_protocol.cpp`）无缝执行双向协议转换：
 
 ```text
-客户端 (如 OpenAI SDK)               literouter                上游 (如 Anthropic 官方)
+客户端 (如 OpenAI SDK)               gale                上游 (如 Anthropic 官方)
     /v1/chat/completions                 │                           /v1/messages
              │                           │                                │
              │─── OpenAI Request JSON ──▶│                                │
@@ -261,13 +261,13 @@ curl http://127.0.0.1:8787/v1/images/generations \
 >
 > **两处刻意的不对称**（都不是遗漏）：
 > 1. **请求方向不合成 `thinking` 块**。Anthropic 只接受带**原始签名**的 thinking 块、Gemini 只接受带 `thoughtSignature` 的思考部分，伪造签名会把本可成功的请求变成 400，因此客户端的 `reasoning_content` 在通往这两家的请求里被丢弃；反向（Anthropic/Gemini/Responses → Chat）则把客户端给的推理内容作为 `reasoning_content` 原样带过去。
-> 2. **流式反向（OpenAI → Anthropic）会合成 `thinking` 块**，但只在**响应方向**：上游的推理增量先开一个 `content_block_start`（`type: thinking`，索引 0），推理结束后关闭该块，再以索引 1 开启文本块。块是**惰性开启**的——先推理就先开 thinking 块，直接出正文就只有文本块，两者都不会让一个块悬着不关。流被中途截断（没有 `finish_reason`）时，`finish()` 关闭的是**实际打开的那个索引**，而不是写死的 0。之所以这里可以合成而请求方向不行，是因为这一侧的块由 literouter 自己生成、没有上游签名需要复现。
+> 2. **流式反向（OpenAI → Anthropic）会合成 `thinking` 块**，但只在**响应方向**：上游的推理增量先开一个 `content_block_start`（`type: thinking`，索引 0），推理结束后关闭该块，再以索引 1 开启文本块。块是**惰性开启**的——先推理就先开 thinking 块，直接出正文就只有文本块，两者都不会让一个块悬着不关。流被中途截断（没有 `finish_reason`）时，`finish()` 关闭的是**实际打开的那个索引**，而不是写死的 0。之所以这里可以合成而请求方向不行，是因为这一侧的块由 gale 自己生成、没有上游签名需要复现。
 
 ---
 
 ## 内部管理端点 (Admin API)
 
-管理端点统一以 `/__literouter` 为路径前缀，供 CLI、桌面控制台或自动化运维脚本调用。当配置了 `server.api_key` 时，管理接口同样要求携带 Bearer 鉴权头。
+管理端点统一以 `/__gale` 为路径前缀，供 CLI、桌面控制台或自动化运维脚本调用。当配置了 `server.api_key` 时，管理接口同样要求携带 Bearer 鉴权头。
 
 管理接口与桌面控制台**不会发送 CORS 头**，只有面向客户端的端点保留 `Access-Control-Allow-Origin: *`——请求日志可能包含用户的提示词，允许任意网页跨域读取等于把它们交出去。所有管理响应一律带 `Cache-Control: no-store`。
 
@@ -275,7 +275,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 1. 获取系统状态快照
 
-- **请求**：`GET /__literouter/status`
+- **请求**：`GET /__gale/status`
 - **响应**：
   ```json
 {
@@ -287,7 +287,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
   "cache_entries": 0,
   "cache_hits": 0,
   "cache_misses": 0,
-  "config_path": "/home/you/.config/literouter/config.json",
+  "config_path": "/home/you/.config/gale/config.json",
   "config_writable": false,
   "cost_usd": 0.075,
   "health": [
@@ -367,13 +367,13 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
   `hourly` 是最近 24 个**小时桶**（`hour_unix` 为该小时起点，UTC 整点），旧到新排列：控制台的趋势图就是它，重启后会从遥测文件恢复，因此"今天的样子"不会因为重启而消失。没有流量时该数组为空。
 
-  `providers` 是累计统计（自上次 `POST /__literouter/reset-stats` 或遥测文件恢复起），其中 `latency_ms_p95` 是最近 64 次尝试的最近秩（nearest-rank）p95——取窗口内实际出现过的样本值，没有样本时为 0；`health` 是熔断器当前状态（`state` 取 `unknown` / `healthy` / `degraded` / `open`）。`uptime_sec` 每次请求实时计算，因此桌面控制台的运行时长会逐秒跳动；显示格式为 `1h 2m 5s`，且**始终保留秒**（`humanUptime`），而一般的时长显示（如熔断冷却剩余时间）仍使用会向上归整到分钟的 `humanDuration`。
+  `providers` 是累计统计（自上次 `POST /__gale/reset-stats` 或遥测文件恢复起），其中 `latency_ms_p95` 是最近 64 次尝试的最近秩（nearest-rank）p95——取窗口内实际出现过的样本值，没有样本时为 0；`health` 是熔断器当前状态（`state` 取 `unknown` / `healthy` / `degraded` / `open`）。`uptime_sec` 每次请求实时计算，因此桌面控制台的运行时长会逐秒跳动；显示格式为 `1h 2m 5s`，且**始终保留秒**（`humanUptime`），而一般的时长显示（如熔断冷却剩余时间）仍使用会向上归整到分钟的 `humanDuration`。
 
-  `model_stats` 按客户端请求中的逻辑模型名聚合，最多保留最近使用的 512 个模型。请求数及成功/失败数按客户端请求计一次；Token 与费用累计每次上游尝试，因此故障转移中已消耗的用量也会计入。费用按当时配置的上游单价估算。数据会随遥测文件持久化，并由 `POST /__literouter/reset-stats` 清零。
+  `model_stats` 按客户端请求中的逻辑模型名聚合，最多保留最近使用的 512 个模型。请求数及成功/失败数按客户端请求计一次；Token 与费用累计每次上游尝试，因此故障转移中已消耗的用量也会计入。费用按当时配置的上游单价估算。数据会随遥测文件持久化，并由 `POST /__gale/reset-stats` 清零。
 
 ### 2. 获取增量请求日志
 
-- **请求**：`GET /__literouter/logs?since=<id>&limit=<n>`
+- **请求**：`GET /__gale/logs?since=<id>&limit=<n>`
 - **参数**：
   - `since`：拉取日志 ID 大于此值的增量记录；
   - `limit`：最多返回条数（默认 500，最大 2000）。
@@ -393,29 +393,29 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 路由解释预览
 
-- **请求**：`GET /__literouter/explain?model=<逻辑模型名>`
+- **请求**：`GET /__gale/explain?model=<逻辑模型名>`
 - **响应**：匹配到的规则名（`matched_route`，支持精确或通配符命中）、当前生效策略排序后的候选站、来源分组（`group`）、转发来源路由（`via_route`）、上游模型、权重、熔断状态和排序原因。
 - **说明**：使用运行实例的配置和健康状态；不会发起上游请求或推进加权轮询状态。预览不包含特定会话的亲和选择或插件排序。存在已加载的插件策略时，`plugin_order_applied` 为 `false`。
 
 ### 3. 配置热重载
 
-- **请求**：`POST /__literouter/reload`
+- **请求**：`POST /__gale/reload`
 - **响应**：`{"ok": true, "summary": "no issues", "issues": []}`；校验失败返回 422 和对应报告，活动配置保持不变。
 
 ### 4. 重置遥测统计与熔断器
 
-- **请求**：`POST /__literouter/reset-stats`
+- **请求**：`POST /__gale/reset-stats`
 - **作用**：清空所有中转站的成功/失败计数、延迟统计，并将所有熔断器强制恢复为 Healthy。
 
 ### 5. 清理应答缓存
 
-- **请求**：`POST /__literouter/cache/clear`
+- **请求**：`POST /__gale/cache/clear`
 - **响应**：`{"ok": true, "cleared": 3}`，`cleared` 是本次移除的缓存条目数。
 - **作用**：清除全部缓存响应，并将命中/未命中计数归零；缓存开关与配置保持不变。此操作与其它管理端点一样受 `server.api_key` 保护。
 
 ### 6. 存活探测与模型扫描
 
-- **请求**：`POST /__literouter/probe`
+- **请求**：`POST /__gale/probe`
 - **请求体**（二选一）：
   - `{"provider": "<id>"}`：按已保存配置探测；不将已保存密钥返回管理客户端，但凭据会按协议发往所选上游。
   - 中转站配置 JSON（`base_url`, `api_key`, `protocol`, `headers`, `timeout_sec`）：探测尚未保存的临时条目，供表单使用。
@@ -423,35 +423,35 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 7. Prometheus 指标导出
 
-- **请求**：`GET /__literouter/metrics`
-- **响应**：Prometheus 文本格式（`text/plain; version=0.0.4`），内容与 `/__literouter/status` **同源**——控制台给人看，这里给图看，两者读的是同一份快照。
-- **指标**：`literouter_build_info`、`literouter_running`、`literouter_uptime_seconds`、`literouter_requests_total`/`successes_total`/`failures_total`、`literouter_active_requests`、`literouter_breakers_open`、`literouter_log_entries_total`、`literouter_bytes_out_total`、`literouter_tokens_*_total`、`literouter_latency_ms_avg`、`literouter_cost_usd_total`；
-- **逐中转站**：`literouter_relay_*{relay="<id>"}`（请求/成功/失败/客户端中断/吸收重试/进出字节/Token/`latency_ms_last|avg|p95`/`last_used_unixtime`/`healthy`/`cooldown_seconds`/`cost_usd_total`）；
-- **应答缓存**：`literouter_cache_enabled`、`literouter_cache_hits_total`、`literouter_cache_misses_total`、`literouter_cache_entries`——「已开启但零命中」与「已关闭」从配置上看是一样的，这四个指标是区分它们的方式。
+- **请求**：`GET /__gale/metrics`
+- **响应**：Prometheus 文本格式（`text/plain; version=0.0.4`），内容与 `/__gale/status` **同源**——控制台给人看，这里给图看，两者读的是同一份快照。
+- **指标**：`gale_build_info`、`gale_running`、`gale_uptime_seconds`、`gale_requests_total`/`successes_total`/`failures_total`、`gale_active_requests`、`gale_breakers_open`、`gale_log_entries_total`、`gale_bytes_out_total`、`gale_tokens_*_total`、`gale_latency_ms_avg`、`gale_cost_usd_total`；
+- **逐中转站**：`gale_relay_*{relay="<id>"}`（请求/成功/失败/客户端中断/吸收重试/进出字节/Token/`latency_ms_last|avg|p95`/`last_used_unixtime`/`healthy`/`cooldown_seconds`/`cost_usd_total`）；
+- **应答缓存**：`gale_cache_enabled`、`gale_cache_hits_total`、`gale_cache_misses_total`、`gale_cache_entries`——「已开启但零命中」与「已关闭」从配置上看是一样的，这四个指标是区分它们的方式。
 - **鉴权**：与其它管理端点一致受 `server.api_key` 保护（Prometheus 侧用 `bearer_token` / `authorization` 配置即可）。
 - **示例**（`prometheus.yml`）：
   ```yaml
   scrape_configs:
-    - job_name: literouter
+    - job_name: gale
       authorization:
-        credentials_file: /etc/literouter/key
+        credentials_file: /etc/gale/key
       static_configs:
         - targets: ["127.0.0.1:8787"]
-      metrics_path: /__literouter/metrics
+      metrics_path: /__gale/metrics
   ```
 
 ### 8. 安全关闭服务
 
-- **请求**：`POST /__literouter/shutdown`
+- **请求**：`POST /__gale/shutdown`
 - **作用**：通知正在运行的后台服务安全释放资源并优雅退出进程。
 
 ### 9. 读取运行配置（脱敏）
 
-- **请求**：`GET /__literouter/config`
+- **请求**：`GET /__gale/config`
 - **响应**：
   ```json
   {
-    "path": "/home/me/.config/literouter/config.json",
+    "path": "/home/me/.config/gale/config.json",
     "exists": true,
     "config": { "server": { "...": "..." }, "providers": [ "..." ], "routes": [ "..." ] },
     "plugin_protocols": ["plugin:js-example-provider"],
@@ -463,7 +463,7 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 ### 10. 更新运行配置与持久化
 
-- **请求**：`PUT /__literouter/config`
+- **请求**：`PUT /__gale/config`
 - **请求体**：`{ "config": <AppConfig> }` 或裸 `<AppConfig>` 对象
 - **校验与原子性**：先执行 JSON 反序列化，再执行语义校验（`validate()`）。若存在任何 `error` 级别错误，返回 **422 Unprocessable Entity**，且不改动内存和磁盘配置。
 - **密钥保留规则**：
@@ -479,19 +479,19 @@ curl http://127.0.0.1:8787/v1/images/generations \
 
 支持登录的插件可返回 `login_status`：`signed_out`、`pending`、`connected`、`refresh_due`、`reauthorize` 或 `busy`。它只描述本地授权状态；读取不会刷新令牌，也不验证上游是否接受该凭据。
 
-- `GET /__literouter/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设，可选 `ui` 声明。`GET /__literouter/config` 的 `plugin_panels` 返回启用插件的 `{ "id": "…", "slot": "routes", "title": "…" }` 面板元数据，不写入配置。
-- `POST /__literouter/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。已声明的界面字段类型不匹配时返回 422；禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
-- `POST /__literouter/plugins/install`：上传 JSON `{ "id": "可选", "folder": "可选目录名", "files": [{ "path": "index.mjs", "source": "…" }] }`。文件名为包内相对路径。成功返回 201、插件列表及 `installed` ID，插件默认禁用。同名返回 409。不带 API 密钥时仅允许回环监听和本地 Host；不接受远程地址。
-- `POST /__literouter/plugins/reload`：重新读取本机插件目录。详见 [插件文档](plugins.md)。
-- `POST /__literouter/plugins/remove`：用 `{ "id": "插件 ID" }` 卸载，沿用安装接口的鉴权与回环限制。成功返回已更新的插件列表；未知 ID 返回 404，有启用的中转站引用时返回 409。不会修改中转站或路由配置。`cleanup_pending: true` 表示已卸载，但有文件未能清理。
-- `GET /__literouter/plugins/market`：返回插件市场目录 `{ "entries": [...], "offline": false }`。每项包含 `id`、`name`、`kind`、`version`、`source`、`official`、源码 `url`、双语 `summary` 和 `files`（`path`、`url`、`sha256`）。数据来自 `dist` 分支的 `index.json`（`version: 1`）与可选的 `tagged.json`，内存缓存 10 分钟；`?refresh=1` 强制重新拉取。索引不可达时 `offline: true` 并回落到内置 `#embed` 快照与固定版本的 Magpie 条目。`server.china_mirror` 为真时先走 jsDelivr。下载仅允许 `raw.githubusercontent.com`、`cdn.jsdelivr.net` 与回环地址。
-- `POST /__literouter/plugins/market/install`：请求体为 `{ "id": "model-map" }`，只能安装目录内的 ID。沿用本地上传的鉴权与回环限制。每个文件的 `dist_path` 必须是 `files/<插件 ID>/<文件名>`（只含 `A-Za-z0-9._-`），并逐一校验 `sha256`。安装成功返回 201、`installed` ID 和插件列表，同时写入 `.literouter-meta.json`（`source`、`official`、`version`、`auto_update`、`pinned`）；未知 ID 返回 404，同名返回 409，下载或校验失败返回 502。新插件默认禁用。
-- `POST /__literouter/plugins/check-updates`：请求体可选 `{ "apply_auto": true }`（缺省为 `true`）。逐个比对已安装插件与市场版本，返回 `{ "checked": [{ "id", "version", "latest_version", "update_available" }], "updated": ["id", …], "errors": [{ "id", "error" }], "plugins": [...] }`，并把 `latest_version` / `update_available` 写回每个插件的 `.literouter-meta.json`。`apply_auto` 为真时只更新符合策略的插件。
-- `POST /__literouter/plugins/update`：请求体为 `{ "id": "插件 ID" }`。下载并校验市场版本后原地替换文件，保留 `options`、`enabled` 与 `auto_update`，成功返回更新后的插件列表。未知插件返回 404，无可下载版本或校验失败返回 502。
-- `POST /__literouter/plugins` 额外接受 `auto_update`：`""`（跟随默认策略）、`"on"` 或 `"off"`，写入该插件的 `.literouter-meta.json`，其他取值返回 422。插件列表因此新增 `version`、`source`、`official`、`auto_update`、`auto_update_effective`、`pinned`、`latest_version`、`update_available` 字段。默认策略为：`official` 或 `source == "literouter"`、未 `pinned`、且插件已启用时才自动更新；显式 `on`/`off` 覆盖默认，`pinned` 永远优先。
-- **自动更新线程**：网关启动后每小时执行一次 `check-updates`（等价于 `apply_auto: true`），随 `stop()` 干净退出。设置 `LITEROUTER_NO_PLUGIN_AUTO_UPDATE` 可完全关闭该线程。
-- `POST /__literouter/plugins/login/start`：以 `{ "provider": "插件 ID" }` 为启用的 OAuth 插件发起授权；Codex 专用插件沿用 `"codex"`。返回 `status: "pending"`、本地会话 `id`、授权 `url` 和预期的 `redirect_uri`。插件列表中的 `login` 和 `login_endpoints` 描述可用的授权方式和端点，不含凭据。
-- `POST /__literouter/plugins/login/complete`：接受 `{ "id": "…", "callback": "完整回调 URL" }`，`status` 为 `connected`、`failed` 或 `expired`。`POST /__literouter/plugins/login/cancel` 接受 `{ "id": "…" }`。同一时刻只允许一个授权会话，最多有效五分钟。登录接口沿用本地上传的鉴权与回环限制，不返回订阅凭据或账户标识。
-- `POST /__literouter/plugins/action`：以 `{ "id": "插件 ID", "action": "操作 ID" }` 调用启用的 OAuth 插件所声明的管理操作。成功返回 `{ "values": {…} }`，只含声明的数值或布尔值。未知操作返回 404，无法取得凭据返回 409，上游失败返回 502。与登录相同的鉴权及回环限制；不接受目标地址、HTTP 方法或正文覆盖。
+- `GET /__gale/plugins`：返回 `{ "supported": true, "plugins": [...] }`，每项包含 `id`、`enabled`、`provider`、`error`、`failures`、`options`、`strategies` 和已加载的 `providers` 预设，可选 `ui` 声明。`GET /__gale/config` 的 `plugin_panels` 返回启用插件的 `{ "id": "…", "slot": "routes", "title": "…" }` 面板元数据，不写入配置。
+- `POST /__gale/plugins`：按 `id` 更新已安装插件的 `enabled` 或 `options`。已声明的界面字段类型不匹配时返回 422；禁用仍被启用中转站引用的协议插件时返回 409。参数是管理界面可见的普通配置，请勿放置密钥。
+- `POST /__gale/plugins/install`：上传 JSON `{ "id": "可选", "folder": "可选目录名", "files": [{ "path": "index.mjs", "source": "…" }] }`。文件名为包内相对路径。成功返回 201、插件列表及 `installed` ID，插件默认禁用。同名返回 409。不带 API 密钥时仅允许回环监听和本地 Host；不接受远程地址。
+- `POST /__gale/plugins/reload`：重新读取本机插件目录。详见 [插件文档](plugins.md)。
+- `POST /__gale/plugins/remove`：用 `{ "id": "插件 ID" }` 卸载，沿用安装接口的鉴权与回环限制。成功返回已更新的插件列表；未知 ID 返回 404，有启用的中转站引用时返回 409。不会修改中转站或路由配置。`cleanup_pending: true` 表示已卸载，但有文件未能清理。
+- `GET /__gale/plugins/market`：返回插件市场目录 `{ "entries": [...], "offline": false }`。每项包含 `id`、`name`、`kind`、`version`、`source`、`official`、源码 `url`、双语 `summary` 和 `files`（`path`、`url`、`sha256`）。数据来自 `dist` 分支的 `index.json`（`version: 1`）与可选的 `tagged.json`，内存缓存 10 分钟；`?refresh=1` 强制重新拉取。索引不可达时 `offline: true` 并回落到内置 `#embed` 快照与固定版本的 Magpie 条目。`server.china_mirror` 为真时先走 jsDelivr。下载仅允许 `raw.githubusercontent.com`、`cdn.jsdelivr.net` 与回环地址。
+- `POST /__gale/plugins/market/install`：请求体为 `{ "id": "model-map" }`，只能安装目录内的 ID。沿用本地上传的鉴权与回环限制。每个文件的 `dist_path` 必须是 `files/<插件 ID>/<文件名>`（只含 `A-Za-z0-9._-`），并逐一校验 `sha256`。安装成功返回 201、`installed` ID 和插件列表，同时写入 `.gale-meta.json`（`source`、`official`、`version`、`auto_update`、`pinned`）；未知 ID 返回 404，同名返回 409，下载或校验失败返回 502。新插件默认禁用。
+- `POST /__gale/plugins/check-updates`：请求体可选 `{ "apply_auto": true }`（缺省为 `true`）。逐个比对已安装插件与市场版本，返回 `{ "checked": [{ "id", "version", "latest_version", "update_available" }], "updated": ["id", …], "errors": [{ "id", "error" }], "plugins": [...] }`，并把 `latest_version` / `update_available` 写回每个插件的 `.gale-meta.json`。`apply_auto` 为真时只更新符合策略的插件。
+- `POST /__gale/plugins/update`：请求体为 `{ "id": "插件 ID" }`。下载并校验市场版本后原地替换文件，保留 `options`、`enabled` 与 `auto_update`，成功返回更新后的插件列表。未知插件返回 404，无可下载版本或校验失败返回 502。
+- `POST /__gale/plugins` 额外接受 `auto_update`：`""`（跟随默认策略）、`"on"` 或 `"off"`，写入该插件的 `.gale-meta.json`，其他取值返回 422。插件列表因此新增 `version`、`source`、`official`、`auto_update`、`auto_update_effective`、`pinned`、`latest_version`、`update_available` 字段。默认策略为：`official` 或 `source == "gale"`、未 `pinned`、且插件已启用时才自动更新；显式 `on`/`off` 覆盖默认，`pinned` 永远优先。
+- **自动更新线程**：网关启动后每小时执行一次 `check-updates`（等价于 `apply_auto: true`），随 `stop()` 干净退出。设置 `GALE_NO_PLUGIN_AUTO_UPDATE` 可完全关闭该线程。
+- `POST /__gale/plugins/login/start`：以 `{ "provider": "插件 ID" }` 为启用的 OAuth 插件发起授权；Codex 专用插件沿用 `"codex"`。返回 `status: "pending"`、本地会话 `id`、授权 `url` 和预期的 `redirect_uri`。插件列表中的 `login` 和 `login_endpoints` 描述可用的授权方式和端点，不含凭据。
+- `POST /__gale/plugins/login/complete`：接受 `{ "id": "…", "callback": "完整回调 URL" }`，`status` 为 `connected`、`failed` 或 `expired`。`POST /__gale/plugins/login/cancel` 接受 `{ "id": "…" }`。同一时刻只允许一个授权会话，最多有效五分钟。登录接口沿用本地上传的鉴权与回环限制，不返回订阅凭据或账户标识。
+- `POST /__gale/plugins/action`：以 `{ "id": "插件 ID", "action": "操作 ID" }` 调用启用的 OAuth 插件所声明的管理操作。成功返回 `{ "values": {…} }`，只含声明的数值或布尔值。未知操作返回 404，无法取得凭据返回 409，上游失败返回 502。与登录相同的鉴权及回环限制；不接受目标地址、HTTP 方法或正文覆盖。
 
 ---

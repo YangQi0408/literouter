@@ -86,7 +86,7 @@ def reject_private_paths(checked: str, output: Path):
 
 def stage(cli: Path, desktop: Path, output: Path):
     output.mkdir(parents=True, exist_ok=True)
-    if (output / 'literouter').exists() or (output / 'literouter-desktop').exists():
+    if (output / 'gale').exists() or (output / 'gale-desktop').exists():
         raise RuntimeError('refusing to replace an already staged program')
     libraries = closure(desktop)
     runtime = output / 'lib/desktop'
@@ -111,33 +111,33 @@ def stage(cli: Path, desktop: Path, output: Path):
         for dependency in needed:
             if '/' in dependency:
                 raise RuntimeError(f'{name} has an absolute DT_NEEDED: {dependency}')
-    for source, name, rpath in [(cli, 'literouter', '$ORIGIN'),
-                                (desktop, 'lib/desktop/literouter-desktop.bin', '$ORIGIN')]:
+    for source, name, rpath in [(cli, 'gale', '$ORIGIN'),
+                                (desktop, 'lib/desktop/gale-desktop.bin', '$ORIGIN')]:
         target = output / name
         shutil.copy2(source, target)
         target.chmod(0o755)
         relocate(target, rpath)
         # Resolve using ONLY the relocatable search paths, not old registry
         # rpaths or LD_LIBRARY_PATH inherited from a developer shell.
-        checker = ['ldd', str(target)] if name == 'literouter' else [
+        checker = ['ldd', str(target)] if name == 'gale' else [
             str(runtime / 'ld-linux-x86-64.so.2'), '--library-path', str(runtime), '--list', str(target)]
         checked = subprocess.check_output(checker, text=True,
             env=os.environ | {'LD_LIBRARY_PATH': ''}, stderr=subprocess.STDOUT)
         if 'not found' in checked:
             raise RuntimeError('staged program is missing libraries:\n' + checked)
         reject_private_paths(checked, output)
-    launcher = output / 'literouter-desktop'
+    launcher = output / 'gale-desktop'
     launcher.write_text('''#!/bin/sh
 set -eu
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 runtime="$app_dir/lib/desktop"
 # HuxerUI resolves resources next to /proc/self/exe. The real executable here
-# is runtime/literouter-desktop.bin, while the staged resource package sits at
+# is runtime/gale-desktop.bin, while the staged resource package sits at
 # the launcher root; point the framework at it explicitly.
-HUXERUI_RESOURCES_DIR="$app_dir/literouter-desktop.resources"
+HUXERUI_RESOURCES_DIR="$app_dir/gale-desktop.resources"
 export HUXERUI_RESOURCES_DIR
 exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
-  --argv0 "$app_dir/literouter-desktop" "$runtime/literouter-desktop.bin" "$@"
+  --argv0 "$app_dir/gale-desktop" "$runtime/gale-desktop.bin" "$@"
 ''')
     launcher.chmod(0o755)
     # --list alone does not perform every relocation. Execute the actual entry
@@ -147,20 +147,20 @@ exec "$runtime/ld-linux-x86-64.so.2" --library-path "$runtime" \\
     # A tarball has no installer, so a freedesktop menu entry has to ship inside
     # it. Paths cannot be baked in: the archive is extracted wherever the user
     # wants it, so this is a template the install script fills from $PREFIX.
-    (output / 'literouter.desktop.in').write_text('''[Desktop Entry]
+    (output / 'gale.desktop.in').write_text('''[Desktop Entry]
 Type=Application
-Name=literouter
+Name=gale
 Comment=Local AI relay gateway
 Exec=@EXEC@ --serve
 Icon=@ICON@
 Terminal=false
 Categories=Development;
-StartupWMClass=literouter
+StartupWMClass=gale
 ''')
     root = Path(__file__).resolve().parents[1]
     assets = output / 'assets'
     assets.mkdir(exist_ok=True)
-    for name in ['literouter.png', 'literouter.ico']:
+    for name in ['gale.png', 'gale.ico']:
         shutil.copy2(root / 'desktop/assets' / name, assets / name)
     # HuxerUI looks up both its index (`huxerui/resources.bin`) and payload
     # files (`huxerui/huxerui/images/*.huxv`, notices, etc.) under

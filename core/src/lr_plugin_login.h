@@ -1,6 +1,6 @@
 #pragma once
 
-namespace literouter::detail {
+namespace gale::detail {
 
 inline constexpr std::string_view kCodexPlugin = "codex-subscription";
 inline constexpr std::string_view kCompactorPlugin = "context-compactor";
@@ -84,4 +84,4 @@ private:
     bool after_cr_ = false;
 };
 
-} // namespace literouter::detail
+} // namespace gale::detail

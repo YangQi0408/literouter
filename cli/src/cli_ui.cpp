@@ -8,7 +8,7 @@
 #  include <unistd.h>
 #endif
 
-import literouter.core;
+import gale.core;
 
 namespace lrcli {
 
@@ -288,11 +288,11 @@ void KeyValues::print(std::ostream &out) const {
 // ── diagnostics ──────────────────────────────────────────────────────────────
 
 void printError(const std::string &message) {
-    std::cerr << paint("literouter: error:", "31;1") << " " << message << "\n";
+    std::cerr << paint("gale: error:", "31;1") << " " << message << "\n";
 }
 
 void printWarn(const std::string &message) {
-    std::cerr << paint("literouter: warning:", "33;1") << " " << message << "\n";
+    std::cerr << paint("gale: warning:", "33;1") << " " << message << "\n";
 }
 
 void printHint(const std::string &message) {

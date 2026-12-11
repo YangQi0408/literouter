@@ -1,4 +1,4 @@
-// String, formatting and URL helpers from lr_util.cpp (literouter::trim and
+// String, formatting and URL helpers from lr_util.cpp (gale::trim and
 // friends). No sockets, no config: every check here is a pure function call.
 #include <cstdio>
 #include <filesystem>
@@ -6,7 +6,7 @@
 
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 
 namespace {
 
@@ -43,72 +43,72 @@ bool validUtf8(std::string_view text) {
 
 void testTrim() {
     LR_GROUP("trim");
-    LR_CHECK_EQ(literouter::trim("  hello  "), "hello");
-    LR_CHECK_EQ(literouter::trim("\t\n hi \r\n"), "hi");
-    LR_CHECK_EQ(literouter::trim(""), "");
-    LR_CHECK_EQ(literouter::trim("   "), "");
-    LR_CHECK_EQ(literouter::trim("nospace"), "nospace");
-    LR_CHECK_EQ(literouter::trim("  two words inside  "), "two words inside");
+    LR_CHECK_EQ(gale::trim("  hello  "), "hello");
+    LR_CHECK_EQ(gale::trim("\t\n hi \r\n"), "hi");
+    LR_CHECK_EQ(gale::trim(""), "");
+    LR_CHECK_EQ(gale::trim("   "), "");
+    LR_CHECK_EQ(gale::trim("nospace"), "nospace");
+    LR_CHECK_EQ(gale::trim("  two words inside  "), "two words inside");
 }
 
 void testCaseAndAffixes() {
     LR_GROUP("toLower / startsWith / endsWith");
-    LR_CHECK_EQ(literouter::toLower("AbC-123_xY"), "abc-123_xy");
-    LR_CHECK_EQ(literouter::toLower(""), "");
-    LR_CHECK_EQ(literouter::toLower("already lower"), "already lower");
+    LR_CHECK_EQ(gale::toLower("AbC-123_xY"), "abc-123_xy");
+    LR_CHECK_EQ(gale::toLower(""), "");
+    LR_CHECK_EQ(gale::toLower("already lower"), "already lower");
 
-    LR_CHECK(literouter::startsWith("https://api.x.com", "https://"));
-    LR_CHECK(!literouter::startsWith("https://api.x.com", "http://"));
-    LR_CHECK(literouter::startsWith("abc", "abc"));
-    LR_CHECK(literouter::startsWith("abc", ""));
-    LR_CHECK(!literouter::startsWith("ab", "abc"));
+    LR_CHECK(gale::startsWith("https://api.x.com", "https://"));
+    LR_CHECK(!gale::startsWith("https://api.x.com", "http://"));
+    LR_CHECK(gale::startsWith("abc", "abc"));
+    LR_CHECK(gale::startsWith("abc", ""));
+    LR_CHECK(!gale::startsWith("ab", "abc"));
 
-    LR_CHECK(literouter::endsWith("chunk.json", ".json"));
-    LR_CHECK(!literouter::endsWith("chunk.json", ".jsons"));
-    LR_CHECK(literouter::endsWith("abc", "abc"));
-    LR_CHECK(literouter::endsWith("abc", ""));
-    LR_CHECK(!literouter::endsWith("bc", "abc"));
+    LR_CHECK(gale::endsWith("chunk.json", ".json"));
+    LR_CHECK(!gale::endsWith("chunk.json", ".jsons"));
+    LR_CHECK(gale::endsWith("abc", "abc"));
+    LR_CHECK(gale::endsWith("abc", ""));
+    LR_CHECK(!gale::endsWith("bc", "abc"));
 }
 
 void testTruncateUtf8() {
     LR_GROUP("truncateUtf8");
 
     // Shorter than the limit: returned untouched, and no ellipsis is added.
-    LR_CHECK_EQ(literouter::truncateUtf8("short", 64), "short");
-    LR_CHECK_EQ(literouter::truncateUtf8("exactly-8", 9), "exactly-8");
+    LR_CHECK_EQ(gale::truncateUtf8("short", 64), "short");
+    LR_CHECK_EQ(gale::truncateUtf8("exactly-8", 9), "exactly-8");
 
     // "日本語テキスト" is seven three-byte characters. A limit of 7 lands inside
     // the third character, so only the first two may survive.
     const std::string japanese = "日本語テキスト";
     LR_CHECK_EQ(japanese.size(), std::size_t{21});
-    const std::string cut7 = literouter::truncateUtf8(japanese, 7);
+    const std::string cut7 = gale::truncateUtf8(japanese, 7);
     LR_CHECK_EQ(cut7, "日本…");
     LR_CHECK(validUtf8(cut7));
 
     // An accent split down the middle: "aé" cut at 2 bytes.
     const std::string accented = "aé";
-    const std::string cut2 = literouter::truncateUtf8(accented, 2);
+    const std::string cut2 = gale::truncateUtf8(accented, 2);
     LR_CHECK_EQ(cut2, "a…");
     LR_CHECK(validUtf8(cut2));
 
     // A four-byte emoji cannot fit in two bytes at all, so nothing of it is
     // kept — but the result is still decodable.
     const std::string emoji = "🦊🦊";
-    const std::string cut1 = literouter::truncateUtf8(emoji, 2);
+    const std::string cut1 = gale::truncateUtf8(emoji, 2);
     LR_CHECK_EQ(cut1, "…");
     LR_CHECK(validUtf8(cut1));
 
     // Every limit from 0 to the full width yields something decodable.
     bool allBoundariesClean = true;
     for (std::size_t limit = 0; limit <= japanese.size() + 2; ++limit) {
-        allBoundariesClean = allBoundariesClean && validUtf8(literouter::truncateUtf8(japanese, limit));
+        allBoundariesClean = allBoundariesClean && validUtf8(gale::truncateUtf8(japanese, limit));
     }
     LR_CHECK_MSG(allBoundariesClean, "a limit on any byte offset produced invalid UTF-8");
 
     // The ellipsis is U+2026, three bytes, not "...".
-    const std::string truncated = literouter::truncateUtf8(japanese, 3);
+    const std::string truncated = gale::truncateUtf8(japanese, 3);
     LR_CHECK_EQ(truncated, "日…");
-    LR_CHECK(literouter::endsWith(truncated, "\xE2\x80\xA6"));
+    LR_CHECK(gale::endsWith(truncated, "\xE2\x80\xA6"));
 }
 
 // The UTF-8 hygiene pass the JSON writers depend on. Before it existed, a path
@@ -119,31 +119,31 @@ void testTruncateUtf8() {
 void testUtf8Hygiene() {
     LR_GROUP("isValidUtf8 / toValidUtf8 / pathToUtf8");
 
-    LR_CHECK(literouter::isValidUtf8(""));
-    LR_CHECK(literouter::isValidUtf8("plain ascii"));
-    LR_CHECK(literouter::isValidUtf8("配置"));
-    LR_CHECK(literouter::isValidUtf8("\xE2\x80\xA6"));
-    LR_CHECK(literouter::isValidUtf8("\xF0\x9F\xA6\x8A"));
+    LR_CHECK(gale::isValidUtf8(""));
+    LR_CHECK(gale::isValidUtf8("plain ascii"));
+    LR_CHECK(gale::isValidUtf8("配置"));
+    LR_CHECK(gale::isValidUtf8("\xE2\x80\xA6"));
+    LR_CHECK(gale::isValidUtf8("\xF0\x9F\xA6\x8A"));
 
     // The four shapes a naive "is every byte < 0x80 or >= 0xC0" check lets
     // through, each of which nlohmann refuses.
-    LR_CHECK(!literouter::isValidUtf8("\xE9"));                 // a lone lead byte
-    LR_CHECK(!literouter::isValidUtf8("caf\xE9"));             // the byte a GBK path ends in
-    LR_CHECK(!literouter::isValidUtf8("\xE4\xBD"));            // truncated mid-sequence
-    LR_CHECK(!literouter::isValidUtf8("\xC0\xAF"));            // overlong for '/'
-    LR_CHECK(!literouter::isValidUtf8("\xED\xA0\x80"));       // a UTF-16 surrogate
-    LR_CHECK(!literouter::isValidUtf8("\xF5\x80\x80\x80"));  // past U+10FFFF
-    LR_CHECK(!literouter::isValidUtf8("\x80"));                 // a bare continuation byte
-    LR_CHECK(!literouter::isValidUtf8("\xE4\xBD\xA0\xE4"));  // good, then truncated
+    LR_CHECK(!gale::isValidUtf8("\xE9"));                 // a lone lead byte
+    LR_CHECK(!gale::isValidUtf8("caf\xE9"));             // the byte a GBK path ends in
+    LR_CHECK(!gale::isValidUtf8("\xE4\xBD"));            // truncated mid-sequence
+    LR_CHECK(!gale::isValidUtf8("\xC0\xAF"));            // overlong for '/'
+    LR_CHECK(!gale::isValidUtf8("\xED\xA0\x80"));       // a UTF-16 surrogate
+    LR_CHECK(!gale::isValidUtf8("\xF5\x80\x80\x80"));  // past U+10FFFF
+    LR_CHECK(!gale::isValidUtf8("\x80"));                 // a bare continuation byte
+    LR_CHECK(!gale::isValidUtf8("\xE4\xBD\xA0\xE4"));  // good, then truncated
 
     // A valid string comes back byte-identical, not re-encoded.
-    LR_CHECK_EQ(literouter::toValidUtf8("配置"), "配置");
-    LR_CHECK_EQ(literouter::toValidUtf8(""), "");
+    LR_CHECK_EQ(gale::toValidUtf8("配置"), "配置");
+    LR_CHECK_EQ(gale::toValidUtf8(""), "");
 
     // Every invalid byte becomes U+FFFD, and nothing else moves.
-    LR_CHECK_EQ(literouter::toValidUtf8("caf\xE9"), "caf\xEF\xBF\xBD");
-    LR_CHECK_EQ(literouter::toValidUtf8("\xE4\xBD"), "\xEF\xBF\xBD\xEF\xBF\xBD");
-    LR_CHECK_EQ(literouter::toValidUtf8("a\x80" "b"), "a\xEF\xBF\xBD" "b");
+    LR_CHECK_EQ(gale::toValidUtf8("caf\xE9"), "caf\xEF\xBF\xBD");
+    LR_CHECK_EQ(gale::toValidUtf8("\xE4\xBD"), "\xEF\xBF\xBD\xEF\xBF\xBD");
+    LR_CHECK_EQ(gale::toValidUtf8("a\x80" "b"), "a\xEF\xBF\xBD" "b");
 
     // The whole point: whatever goes in, what comes out is decodable, so the
     // strict dump on the other side cannot throw.
@@ -151,13 +151,13 @@ void testUtf8Hygiene() {
     for (int byte = 0; byte < 256; ++byte) {
         const std::string one(1, static_cast<char>(byte));
         alwaysRepairable =
-            alwaysRepairable && literouter::isValidUtf8(literouter::toValidUtf8(one));
+            alwaysRepairable && gale::isValidUtf8(gale::toValidUtf8(one));
     }
     LR_CHECK_MSG(alwaysRepairable, "some single byte survived toValidUtf8 as invalid UTF-8");
 
     // pathToUtf8 is the conversion the whole program uses instead of
     // `path::string()`. It never throws and never returns invalid UTF-8.
-    LR_CHECK_EQ(literouter::pathToUtf8(std::filesystem::path{"/tmp/plain.json"}),
+    LR_CHECK_EQ(gale::pathToUtf8(std::filesystem::path{"/tmp/plain.json"}),
                 "/tmp/plain.json");
     const auto unicodePath =
 #if defined(_WIN32)
@@ -165,11 +165,11 @@ void testUtf8Hygiene() {
 #else
         std::filesystem::path{"/tmp/配置/config.json"};
 #endif
-    LR_CHECK_EQ(literouter::pathToUtf8(unicodePath), "/tmp/配置/config.json");
+    LR_CHECK_EQ(gale::pathToUtf8(unicodePath), "/tmp/配置/config.json");
 #if !defined(_WIN32)
     const std::string gbk = std::string{"/tmp/"} + "\xC4\xE3\xBA\xC3" + "/config.json";
-    const std::string repaired = literouter::pathToUtf8(std::filesystem::path{gbk});
-    LR_CHECK(literouter::isValidUtf8(repaired));
+    const std::string repaired = gale::pathToUtf8(std::filesystem::path{gbk});
+    LR_CHECK(gale::isValidUtf8(repaired));
     LR_CHECK(repaired.find("config.json") != std::string::npos);
     LR_CHECK(repaired.find('\xEF') != std::string::npos);
 #endif
@@ -179,7 +179,7 @@ void testUtf8Hygiene() {
 // `userHome()` fell back to the throwing `current_path()` overload whenever HOME
 // was unset, and that call sits under `defaultConfigPath()` — a ConfigStore
 // member initializer, so every command that builds a store runs it. A shell
-// whose cwd had been deleted got `terminate` out of `literouter config path`,
+// whose cwd had been deleted got `terminate` out of `gale config path`,
 // i.e. the same abort P0 describes, without needing a single unusual byte in a
 // path.
 //
@@ -191,7 +191,7 @@ void testUserHomeWithoutHomeOrCwd() {
     LR_GROUP("userHome() answers with a path when there is no home and no cwd");
 
     const auto original = std::filesystem::current_path();
-    const auto scratch = std::filesystem::temp_directory_path() / "literouter-userhome-probe";
+    const auto scratch = std::filesystem::temp_directory_path() / "gale-userhome-probe";
     std::filesystem::remove_all(scratch);
     std::filesystem::create_directories(scratch);
     std::filesystem::current_path(scratch);
@@ -203,13 +203,13 @@ void testUserHomeWithoutHomeOrCwd() {
     // The property under test is that this returns at all: the throwing
     // overload turns the missing directory into a `filesystem_error`, and
     // nothing above here catches it.
-    const auto home = literouter::userHome();
+    const auto home = gale::userHome();
     LR_CHECK_MSG(home.empty(), "with no home and no cwd, userHome() invented a directory");
 
     // The callers that run above any handler have to survive it too.
-    const auto configPath = literouter::defaultConfigPath();
+    const auto configPath = gale::defaultConfigPath();
     LR_CHECK_MSG(!configPath.empty(), "the default config path resolved to nothing");
-    LR_CHECK_MSG(!literouter::defaultStateDir().empty(),
+    LR_CHECK_MSG(!gale::defaultStateDir().empty(),
                  "the default state dir resolved to nothing");
 
     std::filesystem::current_path(original);
@@ -219,130 +219,130 @@ void testUserHomeWithoutHomeOrCwd() {
 
 void testHumanCount() {
     LR_GROUP("humanCount");
-    LR_CHECK_EQ(literouter::humanCount(0), "0");
-    LR_CHECK_EQ(literouter::humanCount(1), "1");
-    LR_CHECK_EQ(literouter::humanCount(999), "999");
+    LR_CHECK_EQ(gale::humanCount(0), "0");
+    LR_CHECK_EQ(gale::humanCount(1), "1");
+    LR_CHECK_EQ(gale::humanCount(999), "999");
     // Band edge: 1000 is the first value the k band covers.
-    LR_CHECK_EQ(literouter::humanCount(1000), "1.0k");
-    LR_CHECK_EQ(literouter::humanCount(1200), "1.2k");
-    LR_CHECK_EQ(literouter::humanCount(1500), "1.5k");
-    LR_CHECK_EQ(literouter::humanCount(9500), "9.5k");
+    LR_CHECK_EQ(gale::humanCount(1000), "1.0k");
+    LR_CHECK_EQ(gale::humanCount(1200), "1.2k");
+    LR_CHECK_EQ(gale::humanCount(1500), "1.5k");
+    LR_CHECK_EQ(gale::humanCount(9500), "9.5k");
     // Two significant digits are dropped once the mantissa reaches 10.
-    LR_CHECK_EQ(literouter::humanCount(10000), "10k");
-    LR_CHECK_EQ(literouter::humanCount(15000), "15k");
+    LR_CHECK_EQ(gale::humanCount(10000), "10k");
+    LR_CHECK_EQ(gale::humanCount(15000), "15k");
     // Rounding boundaries, not accidents: the printer rounds, so a mantissa of
     // 999.5+ would have printed as "1000k"; the extra division keeps the label
     // the smallest one that renders correctly. Locked down so a future
     // "simplification" cannot reintroduce "1000k".
-    LR_CHECK_EQ(literouter::humanCount(999499), "999k");
-    LR_CHECK_EQ(literouter::humanCount(999999), "1.0M");
-    LR_CHECK_EQ(literouter::humanCount(1000000), "1.0M");
-    LR_CHECK_EQ(literouter::humanCount(2500000), "2.5M");
-    LR_CHECK_EQ(literouter::humanCount(1000000000ull), "1.0G");
-    LR_CHECK_EQ(literouter::humanCount(1000000000000ull), "1.0T");
+    LR_CHECK_EQ(gale::humanCount(999499), "999k");
+    LR_CHECK_EQ(gale::humanCount(999999), "1.0M");
+    LR_CHECK_EQ(gale::humanCount(1000000), "1.0M");
+    LR_CHECK_EQ(gale::humanCount(2500000), "2.5M");
+    LR_CHECK_EQ(gale::humanCount(1000000000ull), "1.0G");
+    LR_CHECK_EQ(gale::humanCount(1000000000000ull), "1.0T");
     // Past the largest unit the mantissa just keeps growing rather than
     // inventing a P band.
-    LR_CHECK_EQ(literouter::humanCount(1000000000000000ull), "1000T");
+    LR_CHECK_EQ(gale::humanCount(1000000000000000ull), "1000T");
 }
 
 void testHumanTokens() {
     LR_GROUP("humanTokens");
     // Keep these token display cases aligned with web/src/lib/format.test.ts.
-    LR_CHECK_EQ(literouter::humanTokens(0), "0");
-    LR_CHECK_EQ(literouter::humanTokens(999), "999");
-    LR_CHECK_EQ(literouter::humanTokens(1000), "1.0K");
-    LR_CHECK_EQ(literouter::humanTokens(1200), "1.2K");
-    LR_CHECK_EQ(literouter::humanTokens(1250), "1.3K");
-    LR_CHECK_EQ(literouter::humanTokens(2250), "2.3K");
-    LR_CHECK_EQ(literouter::humanTokens(10000), "10K");
-    LR_CHECK_EQ(literouter::humanTokens(10500), "11K");
-    LR_CHECK_EQ(literouter::humanTokens(1000000), "1.0M");
-    LR_CHECK_EQ(literouter::humanTokens(2500000), "2.5M");
+    LR_CHECK_EQ(gale::humanTokens(0), "0");
+    LR_CHECK_EQ(gale::humanTokens(999), "999");
+    LR_CHECK_EQ(gale::humanTokens(1000), "1.0K");
+    LR_CHECK_EQ(gale::humanTokens(1200), "1.2K");
+    LR_CHECK_EQ(gale::humanTokens(1250), "1.3K");
+    LR_CHECK_EQ(gale::humanTokens(2250), "2.3K");
+    LR_CHECK_EQ(gale::humanTokens(10000), "10K");
+    LR_CHECK_EQ(gale::humanTokens(10500), "11K");
+    LR_CHECK_EQ(gale::humanTokens(1000000), "1.0M");
+    LR_CHECK_EQ(gale::humanTokens(2500000), "2.5M");
     // 4,024,130,684 — the live figure that prompted this formatter.
-    LR_CHECK_EQ(literouter::humanTokens(4024130684ull), "4.0B");
-    LR_CHECK_EQ(literouter::humanTokens(1000000000ull), "1.0B");
-    LR_CHECK_EQ(literouter::humanTokens(1000000000000ull), "1.0T");
+    LR_CHECK_EQ(gale::humanTokens(4024130684ull), "4.0B");
+    LR_CHECK_EQ(gale::humanTokens(1000000000ull), "1.0B");
+    LR_CHECK_EQ(gale::humanTokens(1000000000000ull), "1.0T");
     // Same rounding boundary as humanCount, so the pair cannot disagree on
     // where a band starts.
-    LR_CHECK_EQ(literouter::humanTokens(999499), "999K");
-    LR_CHECK_EQ(literouter::humanTokens(999500), "1.0M");
-    LR_CHECK_EQ(literouter::humanTokens(999999), "1.0M");
-    LR_CHECK_EQ(literouter::humanTokens(999499999), "999M");
-    LR_CHECK_EQ(literouter::humanTokens(999500000), "1.0B");
-    LR_CHECK_EQ(literouter::humanTokens(999499999999ull), "999B");
-    LR_CHECK_EQ(literouter::humanTokens(999500000000ull), "1.0T");
-    LR_CHECK_EQ(literouter::humanTokens(1000000000000000ull), "1000T");
+    LR_CHECK_EQ(gale::humanTokens(999499), "999K");
+    LR_CHECK_EQ(gale::humanTokens(999500), "1.0M");
+    LR_CHECK_EQ(gale::humanTokens(999999), "1.0M");
+    LR_CHECK_EQ(gale::humanTokens(999499999), "999M");
+    LR_CHECK_EQ(gale::humanTokens(999500000), "1.0B");
+    LR_CHECK_EQ(gale::humanTokens(999499999999ull), "999B");
+    LR_CHECK_EQ(gale::humanTokens(999500000000ull), "1.0T");
+    LR_CHECK_EQ(gale::humanTokens(1000000000000000ull), "1000T");
     // General-purpose counts retain their existing SI notation.
-    LR_CHECK_EQ(literouter::humanCount(4024130684ull), "4.0G");
+    LR_CHECK_EQ(gale::humanCount(4024130684ull), "4.0G");
 }
 
 void testHumanMillis() {
     LR_GROUP("humanMillis");
-    LR_CHECK_EQ(literouter::humanMillis(0.0), "—");
-    LR_CHECK_EQ(literouter::humanMillis(-5.0), "—");
-    LR_CHECK_EQ(literouter::humanMillis(0.4), "0ms");
-    LR_CHECK_EQ(literouter::humanMillis(1.0), "1ms");
-    LR_CHECK_EQ(literouter::humanMillis(820.4), "820ms");
-    LR_CHECK_EQ(literouter::humanMillis(999.0), "999ms");
+    LR_CHECK_EQ(gale::humanMillis(0.0), "—");
+    LR_CHECK_EQ(gale::humanMillis(-5.0), "—");
+    LR_CHECK_EQ(gale::humanMillis(0.4), "0ms");
+    LR_CHECK_EQ(gale::humanMillis(1.0), "1ms");
+    LR_CHECK_EQ(gale::humanMillis(820.4), "820ms");
+    LR_CHECK_EQ(gale::humanMillis(999.0), "999ms");
     // Band edge: >= 1000ms switches to seconds with two decimals.
-    LR_CHECK_EQ(literouter::humanMillis(1000.0), "1.00s");
-    LR_CHECK_EQ(literouter::humanMillis(12400.0), "12.40s");
+    LR_CHECK_EQ(gale::humanMillis(1000.0), "1.00s");
+    LR_CHECK_EQ(gale::humanMillis(12400.0), "12.40s");
 }
 
 void testHumanBytes() {
     LR_GROUP("humanBytes");
-    LR_CHECK_EQ(literouter::humanBytes(0), "0B");
-    LR_CHECK_EQ(literouter::humanBytes(1023), "1023B");
-    LR_CHECK_EQ(literouter::humanBytes(1024), "1.0KB");
-    LR_CHECK_EQ(literouter::humanBytes(1536), "1.5KB");
-    LR_CHECK_EQ(literouter::humanBytes(2048), "2.0KB");
-    LR_CHECK_EQ(literouter::humanBytes(10 * 1024), "10KB");
+    LR_CHECK_EQ(gale::humanBytes(0), "0B");
+    LR_CHECK_EQ(gale::humanBytes(1023), "1023B");
+    LR_CHECK_EQ(gale::humanBytes(1024), "1.0KB");
+    LR_CHECK_EQ(gale::humanBytes(1536), "1.5KB");
+    LR_CHECK_EQ(gale::humanBytes(2048), "2.0KB");
+    LR_CHECK_EQ(gale::humanBytes(10 * 1024), "10KB");
     // Rounding boundaries, as in humanCount: 1048575 renders as "1.0MB" rather
     // than "1024KB" because that is what the printed value would have been.
-    LR_CHECK_EQ(literouter::humanBytes(1048575), "1.0MB");
-    LR_CHECK_EQ(literouter::humanBytes(1024ull * 1024), "1.0MB");
-    LR_CHECK_EQ(literouter::humanBytes(3670016), "3.5MB");
-    LR_CHECK_EQ(literouter::humanBytes(1024ull * 1024 * 1024), "1.0GB");
-    LR_CHECK_EQ(literouter::humanBytes(1099511627776ull), "1.0TB");
+    LR_CHECK_EQ(gale::humanBytes(1048575), "1.0MB");
+    LR_CHECK_EQ(gale::humanBytes(1024ull * 1024), "1.0MB");
+    LR_CHECK_EQ(gale::humanBytes(3670016), "3.5MB");
+    LR_CHECK_EQ(gale::humanBytes(1024ull * 1024 * 1024), "1.0GB");
+    LR_CHECK_EQ(gale::humanBytes(1099511627776ull), "1.0TB");
 }
 
 void testHumanDuration() {
     LR_GROUP("humanDuration");
-    LR_CHECK_EQ(literouter::humanDuration(-1.0), "—");
-    LR_CHECK_EQ(literouter::humanDuration(0.0), "0s");
-    LR_CHECK_EQ(literouter::humanDuration(0.9), "0s");
-    LR_CHECK_EQ(literouter::humanDuration(59.0), "59s");
-    LR_CHECK_EQ(literouter::humanDuration(60.0), "1m 0s");
-    LR_CHECK_EQ(literouter::humanDuration(192.0), "3m 12s");
-    LR_CHECK_EQ(literouter::humanDuration(3599.0), "59m 59s");
-    LR_CHECK_EQ(literouter::humanDuration(3600.0), "1h 0m");
-    LR_CHECK_EQ(literouter::humanDuration(3720.0), "1h 2m");
-    LR_CHECK_EQ(literouter::humanDuration(86399.0), "23h 59m");
-    LR_CHECK_EQ(literouter::humanDuration(86400.0), "1d 0h");
-    LR_CHECK_EQ(literouter::humanDuration(90061.0), "1d 1h");
+    LR_CHECK_EQ(gale::humanDuration(-1.0), "—");
+    LR_CHECK_EQ(gale::humanDuration(0.0), "0s");
+    LR_CHECK_EQ(gale::humanDuration(0.9), "0s");
+    LR_CHECK_EQ(gale::humanDuration(59.0), "59s");
+    LR_CHECK_EQ(gale::humanDuration(60.0), "1m 0s");
+    LR_CHECK_EQ(gale::humanDuration(192.0), "3m 12s");
+    LR_CHECK_EQ(gale::humanDuration(3599.0), "59m 59s");
+    LR_CHECK_EQ(gale::humanDuration(3600.0), "1h 0m");
+    LR_CHECK_EQ(gale::humanDuration(3720.0), "1h 2m");
+    LR_CHECK_EQ(gale::humanDuration(86399.0), "23h 59m");
+    LR_CHECK_EQ(gale::humanDuration(86400.0), "1d 0h");
+    LR_CHECK_EQ(gale::humanDuration(90061.0), "1d 1h");
 }
 
 void testHumanUptime() {
     LR_GROUP("humanUptime never drops the seconds");
-    LR_CHECK_EQ(literouter::humanUptime(-1.0), "—");
-    LR_CHECK_EQ(literouter::humanUptime(0.0), "0s");
-    LR_CHECK_EQ(literouter::humanUptime(0.9), "0s");
-    LR_CHECK_EQ(literouter::humanUptime(59.0), "59s");
-    LR_CHECK_EQ(literouter::humanUptime(60.0), "1m 0s");
-    LR_CHECK_EQ(literouter::humanUptime(192.0), "3m 12s");
+    LR_CHECK_EQ(gale::humanUptime(-1.0), "—");
+    LR_CHECK_EQ(gale::humanUptime(0.0), "0s");
+    LR_CHECK_EQ(gale::humanUptime(0.9), "0s");
+    LR_CHECK_EQ(gale::humanUptime(59.0), "59s");
+    LR_CHECK_EQ(gale::humanUptime(60.0), "1m 0s");
+    LR_CHECK_EQ(gale::humanUptime(192.0), "3m 12s");
     // Where humanDuration stops at "1h 2m", this keeps counting: a live tile
     // that only moves once a minute reads as a frozen one.
-    LR_CHECK_EQ(literouter::humanUptime(3599.0), "59m 59s");
-    LR_CHECK_EQ(literouter::humanUptime(3600.0), "1h 0m 0s");
-    LR_CHECK_EQ(literouter::humanUptime(3725.0), "1h 2m 5s");
-    LR_CHECK_EQ(literouter::humanUptime(86399.0), "23h 59m 59s");
-    LR_CHECK_EQ(literouter::humanUptime(86400.0), "1d 0h 0m 0s");
-    LR_CHECK_EQ(literouter::humanUptime(90061.0), "1d 1h 1m 1s");
+    LR_CHECK_EQ(gale::humanUptime(3599.0), "59m 59s");
+    LR_CHECK_EQ(gale::humanUptime(3600.0), "1h 0m 0s");
+    LR_CHECK_EQ(gale::humanUptime(3725.0), "1h 2m 5s");
+    LR_CHECK_EQ(gale::humanUptime(86399.0), "23h 59m 59s");
+    LR_CHECK_EQ(gale::humanUptime(86400.0), "1d 0h 0m 0s");
+    LR_CHECK_EQ(gale::humanUptime(90061.0), "1d 1h 1m 1s");
 }
 
 void testRedactSecrets() {
     LR_GROUP("redactSecrets masks credentials and leaves prose alone");
-    using literouter::redactSecrets;
+    using gale::redactSecrets;
 
     // The shapes people paste into prompts: a curl with a bearer token, a key
     // from a provider dashboard, a JWT, a labelled assignment, a PEM block.
@@ -369,10 +369,10 @@ void testRedactSecrets() {
 
 void testHexId() {
     LR_GROUP("hexId");
-    const std::string id = literouter::hexId();
+    const std::string id = gale::hexId();
     LR_CHECK_EQ(id.size(), std::size_t{16});
-    LR_CHECK_EQ(literouter::hexId(4).size(), std::size_t{8});
-    LR_CHECK_EQ(literouter::hexId(0).size(), std::size_t{0});
+    LR_CHECK_EQ(gale::hexId(4).size(), std::size_t{8});
+    LR_CHECK_EQ(gale::hexId(0).size(), std::size_t{0});
 
     const auto isHex = [](std::string_view value) {
         for (const char c : value) {
@@ -391,7 +391,7 @@ void testHexId() {
     std::unordered_set<std::string> seen;
     bool alphabetClean = true;
     for (int i = 0; i < 3000; ++i) {
-        const std::string candidate = literouter::hexId();
+        const std::string candidate = gale::hexId();
         alphabetClean = alphabetClean && isHex(candidate);
         seen.insert(candidate);
     }
@@ -401,14 +401,14 @@ void testHexId() {
 
 void testSecureEquals() {
     LR_GROUP("secureEquals");
-    LR_CHECK(literouter::secureEquals("sk-abc", "sk-abc"));
-    LR_CHECK(literouter::secureEquals("", ""));
-    LR_CHECK(!literouter::secureEquals("sk-abc", "sk-abd"));
-    LR_CHECK(!literouter::secureEquals("sk-abc", "sk-ab"));
-    LR_CHECK(!literouter::secureEquals("sk-ab", "sk-abc"));
-    LR_CHECK(!literouter::secureEquals("", "sk-abc"));
+    LR_CHECK(gale::secureEquals("sk-abc", "sk-abc"));
+    LR_CHECK(gale::secureEquals("", ""));
+    LR_CHECK(!gale::secureEquals("sk-abc", "sk-abd"));
+    LR_CHECK(!gale::secureEquals("sk-abc", "sk-ab"));
+    LR_CHECK(!gale::secureEquals("sk-ab", "sk-abc"));
+    LR_CHECK(!gale::secureEquals("", "sk-abc"));
     // A difference in the final byte must still be caught, not only a prefix.
-    LR_CHECK(!literouter::secureEquals("sk-abcx", "sk-abcy"));
+    LR_CHECK(!gale::secureEquals("sk-abcx", "sk-abcy"));
 }
 
 void testSplitBaseUrl() {
@@ -451,7 +451,7 @@ void testSplitBaseUrl() {
         std::string root;
         std::string prefix;
         std::string scheme;
-        const bool ok = literouter::splitBaseUrl(entry.input, root, prefix, scheme);
+        const bool ok = gale::splitBaseUrl(entry.input, root, prefix, scheme);
         LR_CHECK_MSG(ok == entry.ok,
                      std::string{"input ["} + entry.input + "] expected ok=" +
                          (entry.ok ? "true" : "false"));
@@ -471,7 +471,7 @@ void testSplitBaseUrl() {
     std::string root = "stale";
     std::string prefix = "stale";
     std::string scheme = "stale";
-    LR_CHECK(!literouter::splitBaseUrl("https://", root, prefix, scheme));
+    LR_CHECK(!gale::splitBaseUrl("https://", root, prefix, scheme));
     LR_CHECK_EQ(root, "");
     LR_CHECK_EQ(prefix, "");
 }
@@ -480,23 +480,23 @@ void testExtractApiKey() {
     LR_GROUP("extractApiKey");
     using Headers = std::map<std::string, std::string, std::less<>>;
 
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{}), "");
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"authorization", "Bearer sk-abc"}}), "sk-abc");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{}), "");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"authorization", "Bearer sk-abc"}}), "sk-abc");
     // The scheme is matched case-insensitively; the key itself is not touched.
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"authorization", "bearer sk-abc"}}), "sk-abc");
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"authorization", "BEARER   sk-abc  "}}),
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"authorization", "bearer sk-abc"}}), "sk-abc");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"authorization", "BEARER   sk-abc  "}}),
                 "sk-abc");
     // A relay that sends the key without a scheme still authenticates.
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"authorization", "  sk-abc  "}}), "sk-abc");
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"x-api-key", " sk-xyz "}}), "sk-xyz");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"authorization", "  sk-abc  "}}), "sk-abc");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"x-api-key", " sk-xyz "}}), "sk-xyz");
     // authorization wins when both are present, which is the order the proxy
     // documents and the order real clients rely on.
     LR_CHECK_EQ(
-        literouter::extractApiKey(Headers{{"authorization", "Bearer sk-first"},
+        gale::extractApiKey(Headers{{"authorization", "Bearer sk-first"},
                                          {"x-api-key", "sk-second"}}),
         "sk-first");
     // An unrelated header is not a key.
-    LR_CHECK_EQ(literouter::extractApiKey(Headers{{"accept", "application/json"}}), "");
+    LR_CHECK_EQ(gale::extractApiKey(Headers{{"accept", "application/json"}}), "");
 }
 
 // The pair that carries a path from JSON to a C API. The regression these
@@ -520,12 +520,12 @@ void testPathUtf8RoundTrip() {
     // point is not this particular string but that it survives the trip
     // unchanged on the platform the test runs on.
     const std::string utf8 = "/tmp/\u4e2d\u6587\u76ee\u5f55/cert.pem";
-    const std::filesystem::path restored = literouter::pathFromUtf8(utf8);
+    const std::filesystem::path restored = gale::pathFromUtf8(utf8);
 
     // pathToUtf8 is the documented inverse, so the round trip is the assertion:
     // whatever the platform does internally, the bytes a user wrote in the
     // config are the bytes a user reads back.
-    LR_CHECK_EQ(literouter::pathToUtf8(restored), utf8);
+    LR_CHECK_EQ(gale::pathToUtf8(restored), utf8);
 
     // pathForCApi must produce something OpenSSL can actually open, which is
     // the property the round trip above does not establish on its own. A real
@@ -533,7 +533,7 @@ void testPathUtf8RoundTrip() {
     std::error_code ec;
     const std::filesystem::path base =
         std::filesystem::temp_directory_path(ec) /
-        literouter::pathFromUtf8("literouter-tls-\u4e2d\u6587");
+        gale::pathFromUtf8("gale-tls-\u4e2d\u6587");
     if (ec) {
         LR_NOTE("no temp directory available; skipping the on-disk half");
         return;
@@ -551,8 +551,8 @@ void testPathUtf8RoundTrip() {
 
     // Native filesystem paths work across Windows code pages; TLS now opens
     // these paths in C++ and gives OpenSSL PEM bytes (test_tls covers that).
-    const std::string utf8Probe = literouter::pathToUtf8(probe);
-    const std::filesystem::path fromUtf8 = literouter::pathFromUtf8(utf8Probe);
+    const std::string utf8Probe = gale::pathToUtf8(probe);
+    const std::filesystem::path fromUtf8 = gale::pathFromUtf8(utf8Probe);
     LR_CHECK_MSG(std::filesystem::is_regular_file(fromUtf8, ec),
                  "the path reconstructed from UTF-8 does not name the file that was created");
 
@@ -561,11 +561,11 @@ void testPathUtf8RoundTrip() {
     native.close();
     // Retained public legacy helper is best-effort and may legitimately fail
     // for names the Windows ANSI code page cannot express. No TLS loader uses it.
-    const std::string forC = literouter::pathForCApi(fromUtf8);
+    const std::string forC = gale::pathForCApi(fromUtf8);
 #ifndef _WIN32
     LR_CHECK_MSG(!forC.empty(), "the POSIX C path was lost");
 #else
-    LR_CHECK_MSG(forC.empty() || literouter::pathToUtf8(fromUtf8) == utf8Probe,
+    LR_CHECK_MSG(forC.empty() || gale::pathToUtf8(fromUtf8) == utf8Probe,
                  "legacy helper modified the native path");
 #endif
 
@@ -574,33 +574,57 @@ void testPathUtf8RoundTrip() {
 
 void testJoinPath() {
     LR_GROUP("joinPath");
-    LR_CHECK_EQ(literouter::joinPath("", "/chat/completions"), "/chat/completions");
-    LR_CHECK_EQ(literouter::joinPath("/v1", "/chat/completions"), "/v1/chat/completions");
-    LR_CHECK_EQ(literouter::joinPath("/v1/", "/chat/completions"), "/v1/chat/completions");
-    LR_CHECK_EQ(literouter::joinPath("/v1", "chat/completions"), "/v1/chat/completions");
-    LR_CHECK_EQ(literouter::joinPath("", "chat/completions"), "/chat/completions");
-    LR_CHECK_EQ(literouter::joinPath("", ""), "/");
-    LR_CHECK_EQ(literouter::joinPath("/v1", ""), "/v1");
-    LR_CHECK_EQ(literouter::joinPath("/v1/", ""), "/v1");
+    LR_CHECK_EQ(gale::joinPath("", "/chat/completions"), "/chat/completions");
+    LR_CHECK_EQ(gale::joinPath("/v1", "/chat/completions"), "/v1/chat/completions");
+    LR_CHECK_EQ(gale::joinPath("/v1/", "/chat/completions"), "/v1/chat/completions");
+    LR_CHECK_EQ(gale::joinPath("/v1", "chat/completions"), "/v1/chat/completions");
+    LR_CHECK_EQ(gale::joinPath("", "chat/completions"), "/chat/completions");
+    LR_CHECK_EQ(gale::joinPath("", ""), "/");
+    LR_CHECK_EQ(gale::joinPath("/v1", ""), "/v1");
+    LR_CHECK_EQ(gale::joinPath("/v1/", ""), "/v1");
 
     // Segment deduplication: avoids "/v1/v1/messages" when base_url prefix is "/v1"
-    LR_CHECK_EQ(literouter::joinPath("/v1", "/v1/messages"), "/v1/messages");
-    LR_CHECK_EQ(literouter::joinPath("/v1/", "/v1/messages"), "/v1/messages");
-    LR_CHECK_EQ(literouter::joinPath("", "/v1/messages"), "/v1/messages");
-    LR_CHECK_EQ(literouter::joinPath("/v1beta", "/v1beta/models/gemini"), "/v1beta/models/gemini");
-    LR_CHECK_EQ(literouter::joinPath("/v1beta/", "/v1beta/models/gemini"), "/v1beta/models/gemini");
-    LR_CHECK_EQ(literouter::joinPath("/v1", "/v1"), "/v1");
+    LR_CHECK_EQ(gale::joinPath("/v1", "/v1/messages"), "/v1/messages");
+    LR_CHECK_EQ(gale::joinPath("/v1/", "/v1/messages"), "/v1/messages");
+    LR_CHECK_EQ(gale::joinPath("", "/v1/messages"), "/v1/messages");
+    LR_CHECK_EQ(gale::joinPath("/v1beta", "/v1beta/models/gemini"), "/v1beta/models/gemini");
+    LR_CHECK_EQ(gale::joinPath("/v1beta/", "/v1beta/models/gemini"), "/v1beta/models/gemini");
+    LR_CHECK_EQ(gale::joinPath("/v1", "/v1"), "/v1");
     // A Gemini relay is configured with a ".../v1" base_url while its endpoint
     // path is "/v1beta/models/...": only the version segment is dropped, and the
     // endpoint's version wins over the base_url's.
-    LR_CHECK_EQ(literouter::joinPath("/v1", "/v1beta/models/gemini"), "/v1beta/models/gemini");
-    LR_CHECK_EQ(literouter::joinPath("/v1beta", "/v1/messages"), "/v1/messages");
+    LR_CHECK_EQ(gale::joinPath("/v1", "/v1beta/models/gemini"), "/v1beta/models/gemini");
+    LR_CHECK_EQ(gale::joinPath("/v1beta", "/v1/messages"), "/v1/messages");
     // Nested prefixes like "/alpha/v1" keep their sub-path.
-    LR_CHECK_EQ(literouter::joinPath("/alpha/v1", "/v1beta/models/gemini"), "/alpha/v1beta/models/gemini");
-    LR_CHECK_EQ(literouter::joinPath("/alpha/v1", "/v1/messages"), "/alpha/v1/messages");
+    LR_CHECK_EQ(gale::joinPath("/alpha/v1", "/v1beta/models/gemini"), "/alpha/v1beta/models/gemini");
+    LR_CHECK_EQ(gale::joinPath("/alpha/v1", "/v1/messages"), "/alpha/v1/messages");
 }
 
 } // namespace
+
+
+// The rename must not strand an existing install: a shell that still exports
+// LITEROUTER_CONFIG has to reach the same file, and GALE_CONFIG wins when both
+// are set.
+void testLegacyEnvironmentFallback() {
+    LR_GROUP("the pre-rename environment names still resolve");
+    const lr_test::EnvGuard galeConfig{"GALE_CONFIG"};
+    const lr_test::EnvGuard legacyConfig{"LITEROUTER_CONFIG"};
+    const lr_test::EnvGuard galeState{"GALE_STATE_DIR"};
+    const lr_test::EnvGuard legacyState{"LITEROUTER_STATE_DIR"};
+
+    legacyConfig.assign("/tmp/gale-legacy-config.json");
+    galeConfig.clear();
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultConfigPath()), "/tmp/gale-legacy-config.json");
+
+    galeConfig.assign("/tmp/gale-current-config.json");
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultConfigPath()), "/tmp/gale-current-config.json");
+
+    legacyState.assign("/tmp/gale-legacy-state");
+    galeState.clear();
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultStateDir()), "/tmp/gale-legacy-state");
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultPidPath(8787)), "/tmp/gale-legacy-state/gale-8787.pid");
+}
 
 int main() {
     testTrim();
@@ -620,6 +644,7 @@ int main() {
     testHexId();
     testSecureEquals();
     testSplitBaseUrl();
+    testLegacyEnvironmentFallback();
     testPathUtf8RoundTrip();
     testJoinPath();
     testExtractApiKey();

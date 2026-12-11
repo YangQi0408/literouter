@@ -1,4 +1,4 @@
-; Inno Setup script for the literouter Windows installer.
+; Inno Setup script for the gale Windows installer.
 ;
 ; Why an installer when a bare .exe already runs: the bare binary cannot put
 ; itself on PATH, cannot register the logon task, and cannot be uninstalled
@@ -7,9 +7,9 @@
 ; anything — they have copied a file.
 ;
 ; Deliberately NOT done here:
-;   * No PATH edit by default. literouter is a service-shaped tool; putting it
+;   * No PATH edit by default. gale is a service-shaped tool; putting it
 ;     on PATH is opt-in (the checkbox), because silently shadowing an existing
-;     `literouter` on PATH is the kind of thing an installer should not do.
+;     `gale` on PATH is the kind of thing an installer should not do.
 ;   * No firewall rule. The gateway binds loopback by default, and opening a
 ;     port nobody asked to open is worse than the user clicking through the
 ;     Windows prompt on the day they bind 0.0.0.0.
@@ -23,21 +23,21 @@
   #define AppVersion "0.0.0"
 #endif
 #ifndef SourceBinary
-  #define SourceBinary "literouter.exe"
+  #define SourceBinary "gale.exe"
 #endif
 #ifndef ReleaseTag
   #define ReleaseTag AppVersion
 #endif
 
-#define AppName        "literouter"
+#define AppName        "gale"
 ; The desktop app is the primary install target; the CLI ships beside it as the
 ; headless/scripting front end. Both are the same product, so both go in.
 #ifndef SourceApp
   #define SourceApp ""
 #endif
-#define AppPublisher   "literouter contributors"
-#define AppUrl         "https://github.com/YangQi0408/literouter"
-#define AppExeName     "literouter.exe"
+#define AppPublisher   "gale contributors"
+#define AppUrl         "https://github.com/YangQi0408/gale"
+#define AppExeName     "gale.exe"
 #define AppId          "{{8F3C2A16-5B7E-4D9A-9E41-2C6B7A0D3F58}"
 
 [Setup]
@@ -59,7 +59,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist-release
-OutputBaseFilename=literouter-{#ReleaseTag}-windows-x86_64-setup
+OutputBaseFilename=gale-{#ReleaseTag}-windows-x86_64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -67,7 +67,7 @@ WizardStyle=modern
 ; data. An uninstall that removed them would delete relays the user typed in by
 ; hand; the [UninstallDelete] section below is explicit about what it touches.
 #if SourceApp != ""
-UninstallDisplayIcon={app}\literouter-desktop.exe
+UninstallDisplayIcon={app}\gale-desktop.exe
 #else
 UninstallDisplayIcon={app}\{#AppExeName}
 #endif
@@ -91,14 +91,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 ; autostart moved to the desktop app's own --autostart flag, and a checkbox no
 ; [Code] section reads is a switch that does nothing — worse than not offering
 ; it.
-Name: "addtopath"; Description: "Add literouter to PATH / 添加到 PATH"; GroupDescription: "Optional / 可选:"; Flags: unchecked
+Name: "addtopath"; Description: "Add gale to PATH / 添加到 PATH"; GroupDescription: "Optional / 可选:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceBinary}"; DestDir: "{app}"; DestName: "{#AppExeName}"; Flags: ignoreversion
 ; Optional for a manually assembled CLI-only installer; required by the release
 ; workflow. When passed, a missing app fails packaging rather than being hidden.
 #if SourceApp != ""
-Source: "{#SourceApp}"; DestDir: "{app}"; DestName: "literouter-desktop.exe"; Flags: ignoreversion
+Source: "{#SourceApp}"; DestDir: "{app}"; DestName: "gale-desktop.exe"; Flags: ignoreversion
 Source: "assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs
 #endif
 Source: "..\README.md";      DestDir: "{app}"; Flags: ignoreversion isreadme
@@ -111,12 +111,12 @@ Source: "licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion recursesub
 [Icons]
 ; The app first, because that is what most users want to click.
 #if SourceApp != ""
-Name: "{group}\literouter";                 Filename: "{app}\literouter-desktop.exe"; WorkingDir: "{app}"
+Name: "{group}\gale";                 Filename: "{app}\gale-desktop.exe"; WorkingDir: "{app}"
 #endif
-Name: "{group}\literouter (headless gateway)"; Filename: "{app}\{#AppExeName}"; Parameters: "serve"; WorkingDir: "{app}"
-Name: "{group}\literouter (status)";           Filename: "{app}\{#AppExeName}"; Parameters: "status"; WorkingDir: "{app}"
-Name: "{group}\literouter documentation";      Filename: "{app}\README.md"
-Name: "{group}\Uninstall literouter";          Filename: "{uninstallexe}"
+Name: "{group}\gale (headless gateway)"; Filename: "{app}\{#AppExeName}"; Parameters: "serve"; WorkingDir: "{app}"
+Name: "{group}\gale (status)";           Filename: "{app}\{#AppExeName}"; Parameters: "status"; WorkingDir: "{app}"
+Name: "{group}\gale documentation";      Filename: "{app}\README.md"
+Name: "{group}\Uninstall gale";          Filename: "{uninstallexe}"
 
 [Run]
 ; The gateway is not started by the installer. `serve` blocks in the
@@ -128,7 +128,7 @@ Filename: "{app}\README.md"; Description: "Open the README"; Flags: postinstall 
 ; Inno removes files recorded by [Files] itself. Never recursively delete the
 ; application directory: untracked files there may also belong to the user.
 ; This marker is created only when this installation actually adds PATH.
-Type: files; Name: "{app}\.literouter-path-added"
+Type: files; Name: "{app}\.gale-path-added"
 
 [Code]
 // PATH is edited through the registry, not through `setx`, because setx
@@ -168,7 +168,7 @@ begin
     Current := Current + ';';
   if RegWriteExpandStringValue(EnvironmentRoot, EnvironmentPath, 'Path', Current + Dir) then
   begin
-    if not SaveStringToFile(ExpandConstant('{app}\.literouter-path-added'), Dir, False) then
+    if not SaveStringToFile(ExpandConstant('{app}\.gale-path-added'), Dir, False) then
       MsgBox('Could not record PATH ownership. Uninstall will preserve this PATH entry.', mbInformation, MB_OK);
   end
   else
@@ -208,7 +208,7 @@ begin
     // Inno Setup's Restart Manager owns files of THIS install. Never POST to a
     // guessed port or taskkill by image name: another installation can be the
     // operator's active gateway and is not this uninstaller's to stop.
-    if FileExists(ExpandConstant('{app}\.literouter-path-added')) then
+    if FileExists(ExpandConstant('{app}\.gale-path-added')) then
       RemoveFromPath(ExpandConstant('{app}'));
   end;
 end;

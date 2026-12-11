@@ -2,7 +2,7 @@ module;
 
 #include <quickjs.h>
 
-module literouter.core;
+module gale.core;
 import std;
 import nlohmann.json;
 
@@ -10,7 +10,7 @@ import nlohmann.json;
 #include "lr_js_plugins.h"
 #include "lr_plugin_login.h"
 
-namespace literouter::detail {
+namespace gale::detail {
 namespace {
 using json = nlohmann::json;
 constexpr std::size_t kMaxSource = 512 * 1024;
@@ -347,7 +347,7 @@ void JsPlugins::reloadLocked() {
         if (next.size() >= 16) break;
         auto id = pathToUtf8(root.filename());
         if (!isPluginProtocolName(id) || id.size() > 45) continue;
-        const auto settings = readObject(root / "literouter.json");
+        const auto settings = readObject(pluginManifestPath(root));
         if (!settings.is_object()) continue;
         const auto opt = settings.find("options");
         auto p = std::make_shared<JsPlugin>(id, opt != settings.end() && opt->is_object() ? *opt : json::object());
@@ -419,7 +419,7 @@ json JsPlugins::describe(PluginLogins *logins) const {
         out.push_back({{"id", p->id}, {"enabled", p->enabled}, {"provider", p->declares_provider},
                        {"error", p->error}, {"failures", p->failures()}, {"options", p->options},
                        {"strategies", p->strategies()}, {"providers", p->presets}});
-        // Provenance lives in .literouter-meta.json, written by the marketplace.
+        // Provenance lives in .gale-meta.json, written by the marketplace.
         // A locally installed plugin has none, and says so with empty strings
         // rather than pretending to be official.
         auto meta = readPluginMeta(directory_.empty() ? std::filesystem::path{} : directory_ / pathFromUtf8(p->id));
@@ -449,7 +449,7 @@ std::expected<void, std::string> JsPlugins::edit(std::string_view id, const json
     if (!isPluginProtocolName(id) || !std::ranges::any_of(snapshot(), [&](const auto &p) { return p->id == id; })) {
         return std::unexpected("Unknown plugin");
     }
-    const auto path = directory_ / pathFromUtf8(id) / "literouter.json";
+    const auto path = pluginManifestPath(directory_ / pathFromUtf8(id));
     auto doc = readObject(path);
     if (!doc.is_object()) return std::unexpected("Cannot read plugin settings");
     // auto_update is provenance, not plugin settings: it lives in the meta file
@@ -689,4 +689,4 @@ std::string JsRequest::events(std::string_view chunk, const json &context) {
 
 std::string JsRequest::flushEvents() { return std::exchange(carry_, {}); }
 
-} // namespace literouter::detail
+} // namespace gale::detail

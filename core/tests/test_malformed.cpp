@@ -24,7 +24,7 @@
 
 #include "lr_test_check.h"
 
-import literouter.core;
+import gale.core;
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -201,7 +201,7 @@ bool stillServing(const std::string &host, int port) {
 
 // `requests == successes + failures + aborted` for every relay. Cheap, and it
 // catches an accounting bug the moment a new path forgets one of the three.
-bool accountingHolds(const literouter::Snapshot &snapshot, std::string &detail) {
+bool accountingHolds(const gale::Snapshot &snapshot, std::string &detail) {
     for (const auto &stat : snapshot.providers) {
         const auto total = stat.successes + stat.failures + stat.aborted;
         if (stat.requests != total) {
@@ -213,7 +213,7 @@ bool accountingHolds(const literouter::Snapshot &snapshot, std::string &detail) 
     return true;
 }
 
-const literouter::ProviderStat *statOf(const literouter::Snapshot &snapshot,
+const gale::ProviderStat *statOf(const gale::Snapshot &snapshot,
                                        std::string_view id) {
     for (const auto &stat : snapshot.providers) {
         if (stat.provider == id) {
@@ -229,11 +229,11 @@ const literouter::ProviderStat *statOf(const literouter::Snapshot &snapshot,
 // healthy fallback so a failover is observable rather than merely survivable.
 struct Fixture {
     HealthyRelay healthy;
-    literouter::ProxyServer proxy;
+    gale::ProxyServer proxy;
     std::unique_ptr<httplib::Client> client;
 
     bool start(const std::string &relay_one_base_url) {
-        literouter::AppConfig config;
+        gale::AppConfig config;
         config.server.host = "127.0.0.1";
         config.server.port = 0;
         config.server.pass_through_unknown = false;
@@ -244,23 +244,23 @@ struct Fixture {
         // next one and inflate them.
         config.server.persist_telemetry = false;
 
-        literouter::ProviderConfig one;
+        gale::ProviderConfig one;
         one.id = "one";
         one.base_url = relay_one_base_url;
         one.timeout_sec = 4;
         one.connect_timeout_sec = 2;
 
-        literouter::ProviderConfig two;
+        gale::ProviderConfig two;
         two.id = "two";
         two.base_url = healthy.baseUrl();
         two.timeout_sec = 4;
         two.connect_timeout_sec = 2;
 
         config.providers = {one, two};
-        literouter::RouteConfig route;
+        gale::RouteConfig route;
         route.model = "m";
-        route.targets = {literouter::RouteTarget{.provider = "one", .model = {}},
-                         literouter::RouteTarget{.provider = "two", .model = {}}};
+        route.targets = {gale::RouteTarget{.provider = "one", .model = {}},
+                         gale::RouteTarget{.provider = "two", .model = {}}};
         config.routes = {route};
 
         if (auto started = proxy.start(config); !started) {
@@ -273,7 +273,7 @@ struct Fixture {
         return true;
     }
 
-    literouter::Snapshot finish(const char *scenario) {
+    gale::Snapshot finish(const char *scenario) {
         auto snapshot = proxy.snapshot();
         for (int i = 0; i < 30 && snapshot.active_requests > 0; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -311,7 +311,7 @@ void testTruncatedBodyFailsOver() {
     LR_CHECK_MSG(exchange.status == 200, "the caller got no answer at all");
     LR_CHECK_MSG(exchange.body.find("healthy") != std::string::npos,
                  std::format("the caller got something other than the second relay's body: [{}]",
-                             literouter::truncateUtf8(exchange.body, 120)));
+                             gale::truncateUtf8(exchange.body, 120)));
 
     const auto snapshot = fixture.finish("truncated body");
     if (const auto *one = statOf(snapshot, "one"); one != nullptr) {
@@ -344,7 +344,7 @@ void testHeadersThenCloseFailsOver() {
     LR_CHECK_MSG(exchange.status == 200, "the caller got no answer at all");
     LR_CHECK_MSG(exchange.body.find("healthy") != std::string::npos,
                  std::format("expected the fallback relay's body, got [{}]",
-                             literouter::truncateUtf8(exchange.body, 120)));
+                             gale::truncateUtf8(exchange.body, 120)));
     fixture.finish("headers then close");
     raw.stop();
 #endif
@@ -375,7 +375,7 @@ void testEmpty200IsPassedThrough() {
         LR_CHECK_MSG(exchange.status == 200, "an empty 200 did not stay a 200");
         LR_CHECK_MSG(exchange.body.empty(),
                      std::format("body was not empty: [{}]",
-                                 literouter::truncateUtf8(exchange.body, 80)));
+                                 gale::truncateUtf8(exchange.body, 80)));
     }
 
     const auto snapshot = fixture.finish("empty 200");
@@ -412,7 +412,7 @@ void testGarbageBodyIsPassedThrough() {
     LR_CHECK_MSG(exchange.status == 200, "a garbage body changed the status");
     LR_CHECK_MSG(exchange.body == "this is not JSON at all\x01\x02",
                  std::format("the body was rewritten: [{}]",
-                             literouter::truncateUtf8(exchange.body, 80)));
+                             gale::truncateUtf8(exchange.body, 80)));
     fixture.finish("garbage body");
 
     garbage.stop();
@@ -472,8 +472,8 @@ void testCommittedErrorOnStreamSurvives() {
     // Single-hop effective route: the 503 is retryable, so the proxy will try
     // relay `two` — but `two` is healthy, so this exercises the retry rather
     // than the commit. To commit, aim at a model only relay `one` serves.
-    literouter::AppConfig single = fixture.proxy.config();
-    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    gale::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {gale::RouteTarget{.provider = "one", .model = {}}};
     fixture.proxy.updateConfig(single);
 
     const Exchange exchange = post(*fixture.client, /*stream=*/true);
@@ -483,7 +483,7 @@ void testCommittedErrorOnStreamSurvives() {
                  std::format("a committed error was mislabelled as [{}]", exchange.content_type));
     LR_CHECK_MSG(exchange.body.find("upstream is down") != std::string::npos,
                  std::format("the relay's error text was lost: [{}]",
-                             literouter::truncateUtf8(exchange.body, 120)));
+                             gale::truncateUtf8(exchange.body, 120)));
     fixture.finish("committed error on a stream");
 
     failing.stop();
@@ -560,8 +560,8 @@ void testCloudflareFrontedJson503IsNotWaf() {
         return;
     }
 
-    literouter::AppConfig single = fixture.proxy.config();
-    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    gale::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {gale::RouteTarget{.provider = "one", .model = {}}};
     fixture.proxy.updateConfig(single);
 
     const Exchange exchange = post(*fixture.client, /*stream=*/false);
@@ -572,7 +572,7 @@ void testCloudflareFrontedJson503IsNotWaf() {
 
     const auto snapshot = fixture.finish("Cloudflare-fronted JSON 503");
     const auto logs = fixture.proxy.logsSince(0, 64);
-    const auto false_waf = std::ranges::find_if(logs, [](const literouter::LogEntry &entry) {
+    const auto false_waf = std::ranges::find_if(logs, [](const gale::LogEntry &entry) {
         return entry.message.find("Cloudflare WAF blocked") != std::string::npos;
     });
     LR_CHECK_MSG(false_waf == logs.end(), "a JSON capacity 503 was labelled as a WAF block");
@@ -610,8 +610,8 @@ void testCloudflareFrontedHtml503IsNotWaf() {
         return;
     }
 
-    literouter::AppConfig single = fixture.proxy.config();
-    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    gale::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {gale::RouteTarget{.provider = "one", .model = {}}};
     fixture.proxy.updateConfig(single);
 
     const Exchange exchange = post(*fixture.client, /*stream=*/false);
@@ -656,8 +656,8 @@ void testCloudflareBlockedTerminalConvertsToJson() {
     }
 
     // Aim strictly at relay `one` so it commits as terminal.
-    literouter::AppConfig single = fixture.proxy.config();
-    single.routes[0].targets = {literouter::RouteTarget{.provider = "one", .model = {}}};
+    gale::AppConfig single = fixture.proxy.config();
+    single.routes[0].targets = {gale::RouteTarget{.provider = "one", .model = {}}};
     fixture.proxy.updateConfig(single);
 
     const Exchange exchange = post(*fixture.client, /*stream=*/false);
@@ -709,9 +709,9 @@ void testStillWorksAfterwards() {
 int main() {
     // The fixtures below switch persistence off; the guard means a regression
     // still cannot write into the developer's own state directory.
-    const lr_test::EnvGuard stateEnv{"LITEROUTER_STATE_DIR"};
+    const lr_test::EnvGuard stateEnv{"GALE_STATE_DIR"};
     stateEnv.assign(
-        (std::filesystem::temp_directory_path() / "literouter-test-malformed").string());
+        (std::filesystem::temp_directory_path() / "gale-test-malformed").string());
     // The fixture relays are reached through core's own upstream client, so an
     // exported HTTPS_PROXY in the developer's shell would tunnel them.
     const lr_test::ProxyEnvironment proxy_env;

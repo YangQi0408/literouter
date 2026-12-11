@@ -2,7 +2,7 @@
 
 #include "lr_plugin_login.h"
 
-namespace literouter::detail {
+namespace gale::detail {
 
 // Recognize the reserved namespace, including invalid or legacy names, so
 // unrecognized plugin protocols can never fall back to OpenAI transport.
@@ -38,15 +38,24 @@ nlohmann::json pluginMarketEntry(std::string_view id, bool china_mirror, bool fo
 // True when `dist_path` is exactly `files/<id>/<file>` with a portable name.
 bool validMarketDistPath(std::string_view dist_path);
 
-// `.literouter-meta.json`, the per-plugin provenance file the marketplace writes
-// next to the manifest. Missing or unreadable yields an empty object.
-inline constexpr std::string_view kPluginMetaFile = ".literouter-meta.json";
+// `.gale-meta.json`, the per-plugin provenance file the marketplace writes
+// next to the manifest. Missing or unreadable yields an empty object. The
+// pre-rename `.literouter-meta.json` is still read, so a plugin installed by an
+// older build keeps its version and auto-update choice.
+inline constexpr std::string_view kPluginMetaFile = ".gale-meta.json";
+inline constexpr std::string_view kLegacyPluginMetaFile = ".literouter-meta.json";
 nlohmann::json readPluginMeta(const std::filesystem::path &dir);
+// The plugin manifest in `dir`: `gale.json`, or the pre-rename
+// `literouter.json` when that is the only one present. Empty when neither
+// exists. Writes always use `gale.json`.
+inline constexpr std::string_view kPluginManifestFile = "gale.json";
+inline constexpr std::string_view kLegacyPluginManifestFile = "literouter.json";
+std::filesystem::path pluginManifestPath(const std::filesystem::path &dir);
 inline std::filesystem::path pluginDirectory(const std::filesystem::path &root, std::string_view id) {
     return root.empty() ? std::filesystem::path{} : root / pathFromUtf8(id);
 }
 bool writePluginMeta(const std::filesystem::path &dir, const nlohmann::json &meta);
-// auto_update defaults to on only for official/`literouter` plugins that are
+// auto_update defaults to on only for official/`gale` plugins that are
 // neither pinned nor disabled; an explicit "on"/"off" wins unless pinned.
 bool pluginAutoUpdateEffective(const nlohmann::json &meta);
 std::expected<nlohmann::json, std::string> pluginUi(const nlohmann::json &settings, std::string_view id);
@@ -152,4 +161,4 @@ private:
     bool passthrough_ = false;
 };
 
-} // namespace literouter::detail
+} // namespace gale::detail

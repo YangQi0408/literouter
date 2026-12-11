@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Windows installer from an already-built literouter.exe.
+# Build the Windows installer from an already-built gale.exe.
 #
 # This runs on the Windows runner under bash (the release workflow's default
 # shell), so it is a shell script rather than PowerShell: Inno Setup's compiler
@@ -21,10 +21,10 @@ VERSION=""
 
 usage() {
     cat <<'EOF'
-Build literouter-<version>-windows-x86_64-setup.exe.
+Build gale-<version>-windows-x86_64-setup.exe.
 
-  --binary PATH      the built literouter.exe (required)
-  --app PATH         the built literouter-desktop.exe (optional; the desktop app)
+  --binary PATH      the built gale.exe (required)
+  --app PATH         the built gale-desktop.exe (optional; the desktop app)
   --version VERSION  version string for the installer (required)
   -h, --help         show this message
 EOF
@@ -79,14 +79,14 @@ echo "using $ISCC"
 STAGE="$REPO_ROOT/scripts/.installer-stage"
 test ! -e "$STAGE" || { echo 'error: installer stage already exists' >&2; exit 1; }
 mkdir -p "$STAGE"
-cp "$BINARY" "$STAGE/literouter.exe"
+cp "$BINARY" "$STAGE/gale.exe"
 trap 'rm -rf "$STAGE"' EXIT
 if [ -n "$APP_BINARY" ]; then
     [ -f "$APP_BINARY" ] || { echo "error: $APP_BINARY does not exist" >&2; exit 1; }
-    cp "$APP_BINARY" "$STAGE/literouter-desktop.exe"
+    cp "$APP_BINARY" "$STAGE/gale-desktop.exe"
     mkdir -p "$STAGE/assets"
-    cp "$REPO_ROOT/desktop/assets/literouter.png" "$STAGE/assets/"
-    cp "$REPO_ROOT/desktop/assets/literouter.ico" "$STAGE/assets/"
+    cp "$REPO_ROOT/desktop/assets/gale.png" "$STAGE/assets/"
+    cp "$REPO_ROOT/desktop/assets/gale.ico" "$STAGE/assets/"
 fi
 for doc in README.md README_en.md LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
     [ -f "$REPO_ROOT/$doc" ] && cp "$REPO_ROOT/$doc" "$STAGE/"
@@ -96,7 +96,7 @@ python3 "$SCRIPT_DIR/stage_licenses.py" --output "$STAGE/licenses"
 # A copy of the .iss next to the staged files, so both its `Source:` paths and
 # its `OutputDir` resolve without the caller having to reason about where ISCC
 # was invoked from.
-sed -e "s|^  #define SourceBinary .*|  #define SourceBinary \"literouter.exe\"|" \
+sed -e "s|^  #define SourceBinary .*|  #define SourceBinary \"gale.exe\"|" \
     "$SCRIPT_DIR/make_windows_installer.iss" > "$STAGE/installer.iss"
 # The [Files] entries point at "..\README.md" because the .iss normally lives in
 # scripts/. Staged, the documents are siblings, so drop the parent hop.
@@ -107,11 +107,11 @@ sed -i 's|^OutputDir=\.\.\\dist-release|OutputDir=dist-release|' "$STAGE/install
 mkdir -p "$STAGE/dist-release"
 iscc_args=(//Q //DAppVersion="${VERSION#v}" //DReleaseTag="$VERSION")
 if [ -n "$APP_BINARY" ]; then
-    iscc_args+=(//DSourceApp="literouter-desktop.exe")
+    iscc_args+=(//DSourceApp="gale-desktop.exe")
 fi
 "$ISCC" "${iscc_args[@]}" "$STAGE/installer.iss"
 
-OUTPUT="$STAGE/dist-release/literouter-$VERSION-windows-x86_64-setup.exe"
+OUTPUT="$STAGE/dist-release/gale-$VERSION-windows-x86_64-setup.exe"
 [ -f "$OUTPUT" ] || { echo "error: ISCC produced no installer at $OUTPUT" >&2; exit 1; }
 
 mkdir -p "$REPO_ROOT/dist-release"

@@ -142,7 +142,7 @@ std::expected<MediaRequest, std::string> readMediaMultipart(const h::ContentRead
     }
     // A random boundary must not accidentally delimit binary file contents.
     do {
-        media.boundary = "literouter-" + hexId(24);
+        media.boundary = "gale-" + hexId(24);
     } while (std::ranges::any_of(media.parts, [&](const auto &part) {
         return part.content.find(media.boundary) != std::string::npos;
     }));

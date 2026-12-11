@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# literouter in a container.
+# gale in a container.
 #
 # Two stages, because the build needs a toolchain this image must not ship: the
 # builder installs mcpp and compiles the CLI, and the runtime stage carries one
@@ -13,7 +13,7 @@
 # application can report. Debian 13 (trixie) is glibc 2.41, so it runs. Check
 # the requirement before changing this default:
 #
-#     objdump -T cli/target/*/*/bin/literouter | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+#     objdump -T cli/target/*/*/bin/gale | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
 
 ARG RUNTIME_BASE=debian:trixie-slim
 
@@ -31,7 +31,7 @@ ARG BINARY_SOURCE=builder
 #
 # That job downloads the Linux binary it just published as a release asset — the
 # same artifact users get from the Releases page — and drops it at
-# `prebuilt/literouter` in the build context. Packaging a file that already
+# `prebuilt/gale` in the build context. Packaging a file that already
 # exists beats recompiling it, and the file is already relocatable: release.yml
 # runs patch_elf_interp.py and `patchelf --set-rpath '$ORIGIN'` over it before
 # packaging, so its interpreter is the standard /lib64/ld-linux-x86-64.so.2 and
@@ -41,8 +41,8 @@ ARG BINARY_SOURCE=builder
 # BINARY_SOURCE is `builder`. The directory therefore does not have to exist in
 # the repository — only the release workflow creates it.
 FROM ${RUNTIME_BASE} AS prebuilt
-COPY prebuilt/literouter /out/literouter
-RUN chmod 0755 /out/literouter
+COPY prebuilt/gale /out/gale
+RUN chmod 0755 /out/gale
 
 # ── builder ──────────────────────────────────────────────────────────────────
 FROM ${RUNTIME_BASE} AS builder
@@ -99,14 +99,14 @@ RUN --mount=type=cache,target=/root/.mcpp/registry/data \
 # should be exactly one; newest-first keeps the stage honest if that ever stops
 # being true.
 RUN set -eu; \
-    bin="$(find target -type f -name literouter -path '*/bin/*' \
+    bin="$(find target -type f -name gale -path '*/bin/*' \
             -printf '%T@ %p\n' \
             | sort -nr | head -1 | cut -d' ' -f2-)"; \
     test -n "$bin"; \
     python3 scripts/patch_elf_interp.py "$bin"; \
     mkdir -p /out; \
-    cp "$bin" /out/literouter; \
-    chmod 0755 /out/literouter
+    cp "$bin" /out/gale; \
+    chmod 0755 /out/gale
 
 # ── binary ───────────────────────────────────────────────────────────────────
 # Resolves to whichever stage BINARY_SOURCE named, so the runtime stage can copy
@@ -125,30 +125,30 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system --gid 8787 literouter \
+ && groupadd --system --gid 8787 gale \
  && useradd --system --uid 8787 --gid 8787 --no-create-home \
-      --home-dir /var/lib/literouter --shell /usr/sbin/nologin literouter \
- && mkdir -p /etc/literouter /var/lib/literouter \
- && chown -R literouter:literouter /etc/literouter /var/lib/literouter
+      --home-dir /var/lib/gale --shell /usr/sbin/nologin gale \
+ && mkdir -p /etc/gale /var/lib/gale \
+ && chown -R gale:gale /etc/gale /var/lib/gale
 
-COPY --from=binary /out/literouter /usr/local/bin/literouter
-COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/literouter/
+COPY --from=binary /out/gale /usr/local/bin/gale
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md /usr/share/licenses/gale/
 
 # Config and state are separate mounts on purpose. The config holds keys and is
 # meant to be edited and backed up; the state directory holds the telemetry file,
 # which must survive a container replacement — telemetry on an anonymous volume
 # is a history that resets when the container does.
-ENV LITEROUTER_CONFIG=/etc/literouter/config.json
-ENV LITEROUTER_STATE_DIR=/var/lib/literouter
+ENV GALE_CONFIG=/etc/gale/config.json
+ENV GALE_STATE_DIR=/var/lib/gale
 
 # Loopback by default would make the published port useless, so the container
 # listens on every interface and relies on the operator to publish it to the
-# host's loopback (`-p 127.0.0.1:8787:8787`). `literouter serve` refuses nothing
+# host's loopback (`-p 127.0.0.1:8787:8787`). `gale serve` refuses nothing
 # here, but validate() warns when a non-loopback host has no api_key, which is
 # the check that matters.
-VOLUME ["/etc/literouter", "/var/lib/literouter"]
+VOLUME ["/etc/gale", "/var/lib/gale"]
 
-USER literouter
+USER gale
 EXPOSE 8787
 
 # `--host` is pinned and `--port` deliberately is not. Pinning the host is what
@@ -165,11 +165,11 @@ EXPOSE 8787
 # a process exists. It exits non-zero when nothing answers. It reads the port
 # from the same config the server does, so it follows a changed `server.port`.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["literouter", "status", "--json", "--quiet"]
+  CMD ["gale", "status", "--json", "--quiet"]
 
 # `exec` form so the binary is PID 1 and receives SIGTERM directly: the server
 # installs no signal handler and relies on stop() being reached, so an
 # intermediate shell that ignores the signal would leave the container hanging
 # until the kill timeout.
-ENTRYPOINT ["literouter"]
+ENTRYPOINT ["gale"]
 CMD ["serve", "--host", "0.0.0.0"]

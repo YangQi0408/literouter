@@ -1,9 +1,9 @@
-# literouter — one local AI endpoint that fans out to every relay you configured.
+# gale — one local AI endpoint that fans out to every relay you configured.
 #
 # Virtual workspace: the root produces no artifact. Three members:
-#   core/     literouter.core     — config, routing, proxy engine (library)
-#   cli/      literouter.cli      — the `literouter` command (binary, headless)
-#   desktop/  literouter.desktop  — the GUI: tray icon, embedded gateway, console
+#   core/     gale.core     — config, routing, proxy engine (library)
+#   cli/      gale.cli      — the `gale` command (binary, headless)
+#   desktop/  gale.desktop  — the GUI: tray icon, embedded gateway, console
 #
 # `mcpp build` at the root builds all three; `mcpp test` runs every member's
 # tests; `mcpp run -p cli -- serve` drives the headless front end on a machine
@@ -16,7 +16,7 @@
 # core -p cli` therefore builds the headless pair alone.
 #
 # `desktop` is a member rather than a standalone project because it links
-# literouter.core to run the gateway in its own process — and core's manifest
+# gale.core to run the gateway in its own process — and core's manifest
 # uses `workspace = true` for its dependency pins, which mcpp only resolves for
 # packages inside the workspace that declares them.
 [workspace]
@@ -29,12 +29,12 @@ members = ["core", "cli", "desktop"]
 default = "llvm@22.1.8"
 
 [indices]
-literouter-js = { path = "build-support/js-index" }
+gale-js = { path = "build-support/js-index" }
 
 [workspace.package]
 version = "0.7.0"
 license = "Apache-2.0"
-authors = ["literouter contributors"]
+authors = ["gale contributors"]
 
 # Declared once here; members opt in with `.workspace = true`, so a security
 # bump to httplib is one edit rather than two.

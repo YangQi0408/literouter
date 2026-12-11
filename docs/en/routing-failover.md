@@ -1,6 +1,6 @@
 # Routing & Failover Mechanics
 
-This document explains the core decision engine of `literouter`: candidate chain generation, the "Header Gate" principle for streaming failover, and the circuit breaker state machine.
+This document explains the core decision engine of `gale`: candidate chain generation, the "Header Gate" principle for streaming failover, and the circuit breaker state machine.
 
 ---
 
@@ -25,7 +25,7 @@ This document explains the core decision engine of `literouter`: candidate chain
 
 ## Architectural Separation
 
-In `literouter`, **decision logic is strictly decoupled from network I/O**:
+In `gale`, **decision logic is strictly decoupled from network I/O**:
 
 - The `Router` class (in `core/src/lr_router.cpp`) is a pure deterministic state machine holding no network sockets or thread handles.
 - Given a requested model name and provider health states, it produces an ordered array of `Candidate` targets.
@@ -92,7 +92,7 @@ When a `route` matches the requested model (either literally or via `*` wildcard
 
 1. **Wildcard & Specificity**: Exact route names always take precedence over `*` patterns (`claude-3-5-*` outranks `claude-*`, which outranks `*`). Any `*` in `target.model` expands to the matched wildcard capture text.
 2. **Physical Model Mapping**: If `model` is specified on a target (e.g. `gpt-4o-2024-08-06` or `claude-*-azure`), the request payload model name (or Gemini URL path) is rewritten before dispatch. If omitted, the client's logical model name (`gpt-4o`) is forwarded.
-3. **Group Selection (`group`)**: Targets a `providers[].groups` pool. Enabled members whose `models` array contains the target physical model are selected; only if *none* of the group's enabled members declare `models` does LiteRouter fall back to all enabled members in the group.
+3. **Group Selection (`group`)**: Targets a `providers[].groups` pool. Enabled members whose `models` array contains the target physical model are selected; only if *none* of the group's enabled members declare `models` does Gale fall back to all enabled members in the group.
 4. **Route Forwarding (`route`)**: Reuses another enabled route's candidate chain (keeping any outer target `model` override, guarded against cycles and excessive depth).
 5. **Cross-Group Failover Tiers & Policy Overrides (`policy`)**: Each top-level target forms a distinct failover tier. Ordering policies (`priority`, `round_robin`, `fastest`, `cheapest`) reorder candidates **within each tier only**, preserving your declared cross-group/cross-target fallback sequence (`target.policy` overrides `route.policy`, which overrides `server.routing_policy`).
 
@@ -113,7 +113,7 @@ When a model is unlisted in `routes` and `pass_through_unknown: true`:
 
 ### Phase 3: 404 Fallback
 
-If neither phase produces candidates, `literouter` returns a standard OpenAI-compatible 404 response:
+If neither phase produces candidates, `gale` returns a standard OpenAI-compatible 404 response:
 
 ```json
 {
@@ -136,7 +136,7 @@ In Server-Sent Events (SSE) streaming, uncoordinated failover leads to severe co
 
 > **Traditional Proxy Pitfall**: An upstream provider streams a partial answer (e.g. `"The capital of France is"`) and then disconnects. If the proxy fails over to a backup provider, the backup starts an entirely new generation from scratch (`"Hello! I am an AI assistant..."`), creating an interleaved, hallucinated mess in the client.
 
-To solve this, `literouter` enforces the **Header Gate**:
+To solve this, `gale` enforces the **Header Gate**:
 
 ```text
 Client initiates SSE streaming request
@@ -256,7 +256,7 @@ Four rules keep it from becoming "random order":
 3. **a relay with no measurement sorts after the measured ones** — it has not earned the front, and it is not disqualified either;
 4. **session affinity outranks both**: a relay that has already answered this conversation still moves to the front, because a prompt-cache hit is the more specific and more certain benefit (see above).
 
-`literouter bench --model <m>` shows what each relay's latency and price actually are before you pick a policy.
+`gale bench --model <m>` shows what each relay's latency and price actually are before you pick a policy.
 
 ### Session Affinity (`session_affinity_sec`)
 
@@ -288,7 +288,7 @@ Configured via `server.max_attempts`:
 
 ## Relay-side Limits
 
-`providers[].max_concurrent` / `requests_per_minute` answer "how much is literouter itself sending to this relay".
+`providers[].max_concurrent` / `requests_per_minute` answer "how much is gale itself sending to this relay".
 
 **A full relay is not a broken relay.** A candidate at its limit is therefore **skipped and the next one tried**, with no breaker failure counted and no breaker opened — a relay serving at full capacity with no headroom left should not be judged as failing. The log says `skipping a full relay` and names the reason ("already has N request(s) in flight" or "has taken N request(s) in the last minute").
 
@@ -301,7 +301,7 @@ Two implementation details worth knowing:
 
 ## Local Response Cache
 
-With `server.response_cache_ttl_sec` on (`0`, the default, disables it), an **identical** non-streaming request is answered from memory until the TTL expires instead of being sent upstream. A hit carries `X-Literouter-Cache: hit` (a store carries `miss`), the log records `cache` in the `provider` column, and the request total still goes up — but **no relay statistic moves and no tokens are charged**.
+With `server.response_cache_ttl_sec` on (`0`, the default, disables it), an **identical** non-streaming request is answered from memory until the TTL expires instead of being sent upstream. A hit carries `X-Gale-Cache: hit` (a store carries `miss`), the log records `cache` in the `provider` column, and the request total still goes up — but **no relay statistic moves and no tokens are charged**.
 
 The key is the SHA-256 of ingress protocol + logical model + the normalised request body, joined with length prefixes so that moving a character across a field boundary is a different key.
 

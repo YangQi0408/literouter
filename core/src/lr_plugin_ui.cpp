@@ -1,10 +1,10 @@
-module literouter.core;
+module gale.core;
 import std;
 import nlohmann.json;
 
 #include "lr_js_plugins.h"
 
-namespace literouter::detail {
+namespace gale::detail {
 namespace {
 using json = nlohmann::json;
 
@@ -106,4 +106,4 @@ bool validPluginOptions(const json &ui, const json &options) {
     }
     return true;
 }
-} // namespace literouter::detail
+} // namespace gale::detail

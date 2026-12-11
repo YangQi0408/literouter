@@ -3,7 +3,7 @@
 #include "cli_context.hpp"
 #include "cli_ui.hpp"
 
-import literouter.core;
+import gale.core;
 import nlohmann.json;
 
 #include "cli_core.hpp"
@@ -14,8 +14,8 @@ namespace {
 
 using json = nlohmann::json;
 
-json snapshotJson(const literouter::AdminStatus &status, const std::string &url) {
-    json root = json::parse(literouter::toJsonString(status.snapshot), nullptr, false);
+json snapshotJson(const gale::AdminStatus &status, const std::string &url) {
+    json root = json::parse(gale::toJsonString(status.snapshot), nullptr, false);
     if (root.is_discarded()) {
         root = json::object();
     }
@@ -24,41 +24,41 @@ json snapshotJson(const literouter::AdminStatus &status, const std::string &url)
     return root;
 }
 
-void printMetrics(const literouter::Snapshot &s) {
+void printMetrics(const gale::Snapshot &s) {
     KeyValues metrics;
-    metrics.add(std::string(literouter::i18n::tr("requests")),
+    metrics.add(std::string(gale::i18n::tr("requests")),
                 std::format("{}  (successes {}  failures {}  in-flight {})",
                             s.total_requests, s.total_success, s.total_failure,
                             s.active_requests));
-    metrics.add(std::string(literouter::i18n::tr("avg latency")),
-                s.total_requests == 0 ? "—" : literouter::humanMillis(s.latency_ms_avg));
-    metrics.add(std::string(literouter::i18n::tr("tokens")),
+    metrics.add(std::string(gale::i18n::tr("avg latency")),
+                s.total_requests == 0 ? "—" : gale::humanMillis(s.latency_ms_avg));
+    metrics.add(std::string(gale::i18n::tr("tokens")),
                 std::format("{} prompt + {} completion",
-                            literouter::humanTokens(s.tokens_prompt),
-                            literouter::humanTokens(s.tokens_completion)));
-    metrics.add(std::string(literouter::i18n::tr("bytes out")), literouter::humanBytes(s.bytes_out));
-    metrics.add(std::string(literouter::i18n::tr("breakers")),
-                std::format("{} {}", s.breakers_open, literouter::i18n::tr("open")));
+                            gale::humanTokens(s.tokens_prompt),
+                            gale::humanTokens(s.tokens_completion)));
+    metrics.add(std::string(gale::i18n::tr("bytes out")), gale::humanBytes(s.bytes_out));
+    metrics.add(std::string(gale::i18n::tr("breakers")),
+                std::format("{} {}", s.breakers_open, gale::i18n::tr("open")));
     metrics.print();
 }
 
-void printRelays(const literouter::Snapshot &s) {
+void printRelays(const gale::Snapshot &s) {
     if (s.providers.empty() && s.health.empty()) {
         printNote("  no relay has served a request yet.", false);
         return;
     }
-    std::map<std::string, const literouter::ProviderHealth *> health;
+    std::map<std::string, const gale::ProviderHealth *> health;
     for (const auto &entry : s.health) {
         health.emplace(entry.provider, &entry);
     }
 
     Table table;
-    table.column(std::string(literouter::i18n::tr("RELAY")));
-    table.column(std::string(literouter::i18n::tr("STATE")));
-    table.column(std::string(literouter::i18n::tr("REQUESTS")), Align::Right);
-    table.column(std::string(literouter::i18n::tr("SUCCESS")), Align::Right);
-    table.column(std::string(literouter::i18n::tr("AVG")), Align::Right);
-    table.column(std::string(literouter::i18n::tr("FAILOVER")), Align::Right);
+    table.column(std::string(gale::i18n::tr("RELAY")));
+    table.column(std::string(gale::i18n::tr("STATE")));
+    table.column(std::string(gale::i18n::tr("REQUESTS")), Align::Right);
+    table.column(std::string(gale::i18n::tr("SUCCESS")), Align::Right);
+    table.column(std::string(gale::i18n::tr("AVG")), Align::Right);
+    table.column(std::string(gale::i18n::tr("FAILOVER")), Align::Right);
 
     // Union of both vectors, ordered as the server reported them.
     std::vector<std::string> ids;
@@ -71,7 +71,7 @@ void printRelays(const literouter::Snapshot &s) {
         }
     }
     for (const auto &id : ids) {
-        const literouter::ProviderStat *stat = nullptr;
+        const gale::ProviderStat *stat = nullptr;
         for (const auto &candidate : s.providers) {
             if (candidate.provider == id) {
                 stat = &candidate;
@@ -85,10 +85,10 @@ void printRelays(const literouter::Snapshot &s) {
             requests == 0 ? "—" : std::format("{:.0f}%", 100.0 * static_cast<double>(successes) /
                                                           static_cast<double>(requests));
         const std::string avg = (stat && stat->requests > 0)
-                                    ? literouter::humanMillis(stat->latency_ms_avg)
+                                    ? gale::humanMillis(stat->latency_ms_avg)
                                     : "—";
-        table.row({id, colorHealth(state, state), literouter::humanCount(requests), success, avg,
-                   stat ? literouter::humanCount(stat->retries_in) : "0"});
+        table.row({id, colorHealth(state, state), gale::humanCount(requests), success, avg,
+                   stat ? gale::humanCount(stat->retries_in) : "0"});
     }
     table.print();
 }
@@ -100,10 +100,10 @@ void runStatus(Context &ctx) {
         ctx.exitCode = kExitConfig;
         return;
     }
-    const literouter::AppConfig &config = storeOpt->config();
+    const gale::AppConfig &config = storeOpt->config();
     const std::string url = adminBaseUrlOf(*storeOpt);
 
-    const literouter::AdminStatus status = literouter::fetchStatus(url, config.server.api_key);
+    const gale::AdminStatus status = gale::fetchStatus(url, config.server.api_key);
 
     if (ctx.json) {
         json root = snapshotJson(status, url);
@@ -118,25 +118,25 @@ void runStatus(Context &ctx) {
     }
 
     if (!status.reachable) {
-        printError(std::format("no literouter instance answered at {} ({})", url, status.error));
-        printHint(std::format("start one with `literouter serve`, or pass --config pointing at "
+        printError(std::format("no gale instance answered at {} ({})", url, status.error));
+        printHint(std::format("start one with `gale serve`, or pass --config pointing at "
                               "the file it uses (currently `{}`)",
-                              literouter::pathToUtf8(storeOpt->path())));
+                              gale::pathToUtf8(storeOpt->path())));
         ctx.exitCode = kExitUnreachable;
         return;
     }
 
-    const literouter::Snapshot &s = status.snapshot;
+    const gale::Snapshot &s = status.snapshot;
     KeyValues header;
     header.add("address", url);
     header.add("version", s.version.empty() ? "—" : s.version);
-    header.add("uptime", literouter::humanUptime(s.uptime_sec));
+    header.add("uptime", gale::humanUptime(s.uptime_sec));
     {
         std::string config_line = s.config_path.empty() ? "—" : s.config_path;
         // A read-only deployment cannot save. Flag it next to the path so an
         // operator running `status` sees the same fact the console does.
         if (!s.config_path.empty() && !s.config_writable) {
-            config_line += " " + std::string(literouter::i18n::tr("(read-only)"));
+            config_line += " " + std::string(gale::i18n::tr("(read-only)"));
         }
         header.add("config", config_line);
     }
@@ -152,7 +152,7 @@ void runStatus(Context &ctx) {
 
 void register_status(CLI::App &root, Context &ctx) {
     CLI::App *sub = root.add_subcommand(
-        "status", std::string(literouter::i18n::tr("Query a running instance for its telemetry")));
+        "status", std::string(gale::i18n::tr("Query a running instance for its telemetry")));
     sub->fallthrough();
     sub->callback([&ctx] { runStatus(ctx); });
 }
