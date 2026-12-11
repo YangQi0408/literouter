@@ -5,6 +5,21 @@
 
 ---
 
+## [0.8.0] - 2026-12-11
+
+详细说明见 [docs/release-notes/v0.8.0.md](docs/release-notes/v0.8.0.md)。
+
+### Changed
+- **品牌与工程正式更名为 `gale`（Gale）**：可执行文件更名为 `gale` / `gale-desktop`，核心模块更名为 `gale.core`（`gale::`），管理端点更名为 `/__gale/*`，配置与状态目录默认使用 `~/.config/gale/config.json` 与 `~/.local/state/gale`，环境变量统一使用 `GALE_*`，仓库迁移至 `YangQi0408/gale` 与 `YangQi0408/gale-plugins`。
+
+### Added
+- **内置自更新引擎（CLI + Desktop）**：新增 `gale update`（`--check`、`--channel`、`--source`、`--mirror`、`--china-mirror`、`--version`、`--force`、`--json`）与桌面端 Settings → Updates 面板，支持原位安全升级与重启。
+- **双重密码学发布校验**：发布流水线自动生成统一 `SHA256SUMS`、Ed25519 签名 `SHA256SUMS.sig` 与 GitHub SLSA Build Attestation（`actions/attest-build-provenance`）；客户端内置公钥与 Sigstore Fulcio 信任根，严格校验后才允许安装。
+- **更新通道、国内镜像与 504 回退**：新增 `server.china_mirror`、`update_channel`（`every` / `stable` / `daily`，通过 `channels` 分支驱动）、`update_source`（`auto` / `github`）与 `update_mirror`（自定义 GitHub 下载代理前缀）；GitHub Releases 下载遇 502/503/504 时自动切至 GitHub Asset API。
+- **独立插件仓库与按插件粒度自动更新**：动态拉取 `YangQi0408/gale-plugins` `dist` 分支的 `index.json` / `tagged.json`（开启 `china_mirror` 时优先走 jsDelivr，离线回退内置目录），逐文件校验 SHA-256 与路径白名单；支持 `.gale-meta.json`、`auto_update`（`""` / `"on"` / `"off"`）按插件开关、后台每小时检查、以及 `POST /__gale/plugins/check-updates` 与 `POST /__gale/plugins/update`。
+
+---
+
 ## [0.7.0] - 2026-12-10
 
 详细说明见 [docs/release-notes/v0.7.0.md](docs/release-notes/v0.7.0.md)。

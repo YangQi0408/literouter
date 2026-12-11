@@ -18,8 +18,8 @@ export namespace gale {
 // Identity
 // ─────────────────────────────────────────────────────────────────────────────
 
-inline constexpr std::string_view kVersion = "0.7.0";
-inline constexpr std::string_view kUserAgent = "gale/0.7.0";
+inline constexpr std::string_view kVersion = "0.8.0";
+inline constexpr std::string_view kUserAgent = "gale/0.8.0";
 
 // The config schema this build reads and writes. Bumping it is what gives a
 // breaking rename somewhere to live: `migrateConfigJson` walks an older document

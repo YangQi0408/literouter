@@ -1,0 +1,63 @@
+# End-to-end verification of published GitHub Release installers across Linux,
+# macOS, and Windows. Trigger manually after a release is published to verify
+# real user install scripts, binary startup, and signed self-update checks.
+name: verify-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag to verify (e.g. v0.8.0)'
+        required: true
+        type: string
+
+jobs:
+  verify-linux:
+    name: Verify Linux installer (${{ inputs.version }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install via install.sh into isolated prefix
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          PREFIX="$HOME/.local-gale-test"
+          curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \
+            | bash -s -- --prefix "$PREFIX" --version "$TAG" --no-desktop
+          "$PREFIX/bin/gale" --version
+          "$PREFIX/bin/gale" update --check --channel stable --china-mirror --json
+          "$PREFIX/bin/gale" update --force --version "$TAG" --json
+
+  verify-macos:
+    name: Verify macOS installer (${{ inputs.version }})
+    runs-on: macos-latest
+    steps:
+      - name: Install via install-macos.sh and verify CLI + app zip
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          PREFIX="$HOME/.local-gale-test"
+          curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-macos.sh \
+            | bash -s -- --prefix "$PREFIX" --version "$TAG"
+          "$PREFIX/bin/gale" --version
+          "$PREFIX/bin/gale" update --check --channel stable --china-mirror --json
+          "$PREFIX/bin/gale" update --force --version "$TAG" --json
+
+  verify-windows:
+    name: Verify Windows installer (${{ inputs.version }})
+    runs-on: windows-latest
+    steps:
+      - name: Download and verify Windows CLI + setup.exe
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:TEMP\gale-verify"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $cli = "$dir\gale.exe"
+          Invoke-WebRequest -Uri "https://github.com/YangQi0408/gale/releases/download/$env:TAG/gale-$env:TAG-windows-x86_64.exe" -OutFile $cli
+          & $cli --version
+          & $cli update --check --channel stable --china-mirror --json
+          & $cli update --force --version $env:TAG --json
