@@ -614,7 +614,8 @@ void testEnvironmentOverrides() {
 
     galeState.assign("/tmp/gale-current-state");
     LR_CHECK_EQ(gale::pathToUtf8(gale::defaultStateDir()), "/tmp/gale-current-state");
-    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultPidPath(8787)), "/tmp/gale-current-state/gale-8787.pid");
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultPidPath(8787)),
+                gale::pathToUtf8(std::filesystem::path{"/tmp/gale-current-state"} / "gale-8787.pid"));
 }
 
 int main() {
