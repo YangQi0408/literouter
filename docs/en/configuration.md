@@ -32,7 +32,7 @@ Numeric integer fields must be JSON integers within the signed 32-bit range. Fra
 | **macOS** | `~/.config/gale/config.json` | Same as Linux (`$XDG_CONFIG_HOME` honored) |
 | **Windows** | `%APPDATA%\gale\config.json` | e.g. `C:\Users\<User>\AppData\Roaming\gale\config.json` |
 
-If no config exists at the `gale` path yet and the pre-rename `~/.config/literouter/config.json` does (or the platform equivalent), that file is used instead, so an in-place upgrade keeps its relays. Setting `GALE_CONFIG` or `LITEROUTER_CONFIG` skips this fallback entirely.
+Setting `GALE_CONFIG` overrides this path entirely.
 
 ### Explicit Path Overrides
 

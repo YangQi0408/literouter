@@ -26,8 +26,6 @@
 | `GALE_PLUGIN_DIST_BASE` | 覆盖 `dist_path` 的拼接基址（主要用于自建镜像与测试） | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/` | 核心 |
 | `GALE_NO_PLUGIN_AUTO_UPDATE` | 设为任意值时，网关不再启动每小时一次的插件自动更新线程 | 未设置 (按插件策略自动更新) | 核心 |
 
-上表中每个 `GALE_*` 变量也接受改名前的 `LITEROUTER_*` 拼写（`LITEROUTER_CONFIG`、`LITEROUTER_STATE_DIR`、`LITEROUTER_CA_BUNDLE`、`LITEROUTER_PROXY`、`LITEROUTER_LANG`、`LITEROUTER_UPDATE_API`、`LITEROUTER_RELEASE_BASE`、`LITEROUTER_MIRRORS`、`LITEROUTER_GITHUB_MIRROR`、`LITEROUTER_NO_UPDATE_CHECK`、`LITEROUTER_PLUGIN_INDEX_URL`、`LITEROUTER_PLUGIN_TAGGED_URL`、`LITEROUTER_NO_PLUGIN_AUTO_UPDATE`），旧的 shell 配置或 unit 文件无需改动即可继续工作；两者同时存在时 `GALE_*` 优先。
-
 ---
 
 ## 详细说明与平台差异

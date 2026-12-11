@@ -52,7 +52,7 @@ inline constexpr std::array pages{
 // Resolved from the environment at startup, then owned by the window so the
 // sidebar can switch language without a restart.
 inline bool chinese() {
-    for (const char *var : {"GALE_LANG", "LITEROUTER_LANG", "LC_ALL", "LC_MESSAGES", "LANG"}) {
+    for (const char *var : {"GALE_LANG", "LC_ALL", "LC_MESSAGES", "LANG"}) {
         const char *value = std::getenv(var);
         if (value != nullptr && *value != '\0' && std::string_view{value} != "auto") {
             return std::string_view{value}.starts_with("zh");

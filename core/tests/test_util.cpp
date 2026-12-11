@@ -603,27 +603,18 @@ void testJoinPath() {
 } // namespace
 
 
-// The rename must not strand an existing install: a shell that still exports
-// LITEROUTER_CONFIG has to reach the same file, and GALE_CONFIG wins when both
-// are set.
-void testLegacyEnvironmentFallback() {
-    LR_GROUP("the pre-rename environment names still resolve");
+// GALE_CONFIG and GALE_STATE_DIR override the platform defaults.
+void testEnvironmentOverrides() {
+    LR_GROUP("GALE_CONFIG and GALE_STATE_DIR override the default paths");
     const lr_test::EnvGuard galeConfig{"GALE_CONFIG"};
-    const lr_test::EnvGuard legacyConfig{"LITEROUTER_CONFIG"};
     const lr_test::EnvGuard galeState{"GALE_STATE_DIR"};
-    const lr_test::EnvGuard legacyState{"LITEROUTER_STATE_DIR"};
-
-    legacyConfig.assign("/tmp/gale-legacy-config.json");
-    galeConfig.clear();
-    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultConfigPath()), "/tmp/gale-legacy-config.json");
 
     galeConfig.assign("/tmp/gale-current-config.json");
     LR_CHECK_EQ(gale::pathToUtf8(gale::defaultConfigPath()), "/tmp/gale-current-config.json");
 
-    legacyState.assign("/tmp/gale-legacy-state");
-    galeState.clear();
-    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultStateDir()), "/tmp/gale-legacy-state");
-    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultPidPath(8787)), "/tmp/gale-legacy-state/gale-8787.pid");
+    galeState.assign("/tmp/gale-current-state");
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultStateDir()), "/tmp/gale-current-state");
+    LR_CHECK_EQ(gale::pathToUtf8(gale::defaultPidPath(8787)), "/tmp/gale-current-state/gale-8787.pid");
 }
 
 int main() {
@@ -644,7 +635,7 @@ int main() {
     testHexId();
     testSecureEquals();
     testSplitBaseUrl();
-    testLegacyEnvironmentFallback();
+    testEnvironmentOverrides();
     testPathUtf8RoundTrip();
     testJoinPath();
     testExtractApiKey();

@@ -6,9 +6,6 @@ module gale.core;
 
 import std;
 
-#include "lr_env.h"
-
-
 namespace gale {
 
 std::string serverBaseUrl(const ServerConfig &server, std::string_view path) {
@@ -69,24 +66,6 @@ std::filesystem::path userHome() {
     return ec ? std::filesystem::path{} : cwd;
 }
 
-namespace {
-
-// The pre-rename config directory. Only consulted by defaultConfigPath(), and
-// only when no override is set and no gale config exists yet.
-std::filesystem::path legacyConfigDir() {
-    if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && *xdg != '\0') {
-        return pathFromUtf8(xdg) / "literouter";
-    }
-#ifdef _WIN32
-    if (const char *appdata = std::getenv("APPDATA"); appdata != nullptr && *appdata != '\0') {
-        return pathFromUtf8(appdata) / "literouter";
-    }
-#endif
-    return userHome() / ".config" / "literouter";
-}
-
-} // namespace
-
 std::filesystem::path defaultConfigDir() {
     if (const char *xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && *xdg != '\0') {
         return pathFromUtf8(xdg) / "gale";
@@ -108,26 +87,14 @@ std::filesystem::path defaultConfigDir() {
 }
 
 std::filesystem::path defaultConfigPath() {
-    if (const char *env = envCompat("GALE_CONFIG", "LITEROUTER_CONFIG"); env != nullptr) {
+    if (const char *env = std::getenv("GALE_CONFIG"); env != nullptr) {
         return pathFromUtf8(env);
     }
-    auto current = defaultConfigDir() / "config.json";
-    // An install that upgrades in place still has its config under the old
-    // directory. Follow it rather than starting from an empty seed, which would
-    // look like every relay had been deleted. An explicit override never
-    // reaches here, so this can only pick a path the user really has.
-    if (!std::filesystem::exists(current)) {
-        auto legacy = legacyConfigDir() / "config.json";
-        std::error_code ec;
-        if (std::filesystem::is_regular_file(legacy, ec)) {
-            return legacy;
-        }
-    }
-    return current;
+    return defaultConfigDir() / "config.json";
 }
 
 std::filesystem::path defaultStateDir() {
-    if (const char *env = envCompat("GALE_STATE_DIR", "LITEROUTER_STATE_DIR"); env != nullptr) {
+    if (const char *env = std::getenv("GALE_STATE_DIR"); env != nullptr) {
         return pathFromUtf8(env);
     }
     if (const char *xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && *xdg != '\0') {
@@ -164,8 +131,7 @@ std::filesystem::path resolveCaBundle() {
         return {};
     };
 
-    for (const char *name : {"GALE_CA_BUNDLE", "LITEROUTER_CA_BUNDLE", "SSL_CERT_FILE",
-                             "CURL_CA_BUNDLE"}) {
+    for (const char *name : {"GALE_CA_BUNDLE", "SSL_CERT_FILE", "CURL_CA_BUNDLE"}) {
         if (auto path = fromEnv(name); !path.empty()) {
             return path;
         }
@@ -300,7 +266,7 @@ bool isApiVersionSegment(std::string_view segment) {
 UpstreamProxy resolveUpstreamProxy() {
     UpstreamProxy proxy;
 
-    const char *raw = firstSetEnv({"GALE_PROXY", "LITEROUTER_PROXY", "HTTPS_PROXY", "https_proxy",
+    const char *raw = firstSetEnv({"GALE_PROXY", "HTTPS_PROXY", "https_proxy",
                                    "HTTP_PROXY", "http_proxy"});
     if (raw == nullptr) {
         return proxy;

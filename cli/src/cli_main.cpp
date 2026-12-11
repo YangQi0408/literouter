@@ -27,12 +27,8 @@ int main(int argc, char **argv) {
         }
     }
     if (explicitLang.empty()) {
-        // GALE_LANG first, then the pre-rename LITEROUTER_LANG.
-        for (const char *name : {"GALE_LANG", "LITEROUTER_LANG"}) {
-            if (const char *envLang = std::getenv(name); envLang != nullptr && *envLang != '\0') {
-                explicitLang = envLang;
-                break;
-            }
+        if (const char *envLang = std::getenv("GALE_LANG"); envLang != nullptr && *envLang != '\0') {
+            explicitLang = envLang;
         }
     }
     if (!explicitLang.empty()) {

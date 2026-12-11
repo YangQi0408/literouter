@@ -26,8 +26,6 @@ This document lists all environment variables supported by `gale`, their default
 | `GALE_PLUGIN_DIST_BASE` | Overrides the base a `dist_path` is joined onto (self-hosted mirrors and tests) | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/` | Core |
 | `GALE_NO_PLUGIN_AUTO_UPDATE` | Set to any value to skip the gateway's hourly plugin auto-update thread | Unset (per-plugin policy applies) | Core |
 
-Every `GALE_*` variable above also accepts its pre-rename `LITEROUTER_*` spelling (`LITEROUTER_CONFIG`, `LITEROUTER_STATE_DIR`, `LITEROUTER_CA_BUNDLE`, `LITEROUTER_PROXY`, `LITEROUTER_LANG`, `LITEROUTER_UPDATE_API`, `LITEROUTER_RELEASE_BASE`, `LITEROUTER_MIRRORS`, `LITEROUTER_GITHUB_MIRROR`, `LITEROUTER_NO_UPDATE_CHECK`, `LITEROUTER_PLUGIN_INDEX_URL`, `LITEROUTER_PLUGIN_TAGGED_URL`, `LITEROUTER_NO_PLUGIN_AUTO_UPDATE`), so an existing shell profile or unit file keeps working. `GALE_*` wins when both are set.
-
 ---
 
 ## Detailed Explanations & Platform Conventions

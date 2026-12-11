@@ -32,7 +32,7 @@
 | **macOS** | `~/.config/gale/config.json` | 与 Linux 一致（同样优先读取 `$XDG_CONFIG_HOME`） |
 | **Windows** | `%APPDATA%\gale\config.json` | 如 `C:\Users\<User>\AppData\Roaming\gale\config.json` |
 
-若 `gale` 路径下尚无配置文件、而改名前的 `~/.config/literouter/config.json`（或对应平台路径）存在，则沿用后者，原地升级不会丢失已配置的中转站。显式设置 `GALE_CONFIG` 或 `LITEROUTER_CONFIG` 时不做此回退。
+设置 `GALE_CONFIG` 会完全覆盖该路径。
 
 ### 显式指定配置路径
 

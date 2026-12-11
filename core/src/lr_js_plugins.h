@@ -39,17 +39,11 @@ nlohmann::json pluginMarketEntry(std::string_view id, bool china_mirror, bool fo
 bool validMarketDistPath(std::string_view dist_path);
 
 // `.gale-meta.json`, the per-plugin provenance file the marketplace writes
-// next to the manifest. Missing or unreadable yields an empty object. The
-// pre-rename `.literouter-meta.json` is still read, so a plugin installed by an
-// older build keeps its version and auto-update choice.
+// next to the manifest. Missing or unreadable yields an empty object.
 inline constexpr std::string_view kPluginMetaFile = ".gale-meta.json";
-inline constexpr std::string_view kLegacyPluginMetaFile = ".literouter-meta.json";
 nlohmann::json readPluginMeta(const std::filesystem::path &dir);
-// The plugin manifest in `dir`: `gale.json`, or the pre-rename
-// `literouter.json` when that is the only one present. Empty when neither
-// exists. Writes always use `gale.json`.
+// The plugin manifest in `dir`: `gale.json`. Empty when it does not exist.
 inline constexpr std::string_view kPluginManifestFile = "gale.json";
-inline constexpr std::string_view kLegacyPluginManifestFile = "literouter.json";
 std::filesystem::path pluginManifestPath(const std::filesystem::path &dir);
 inline std::filesystem::path pluginDirectory(const std::filesystem::path &root, std::string_view id) {
     return root.empty() ? std::filesystem::path{} : root / pathFromUtf8(id);

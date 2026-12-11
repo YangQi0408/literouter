@@ -27,7 +27,6 @@ import nlohmann.json;
 #include "lr_http_tls.h"
 #include "lr_js_plugins.h"
 #include "lr_plugin_login.h"
-#include "lr_env.h"
 
 namespace gale {
 
@@ -1190,7 +1189,7 @@ struct ProxyServer::Impl {
 
     void startPluginUpdates() {
         if (plugin_update_worker.joinable()) return;
-        if (envCompat("GALE_NO_PLUGIN_AUTO_UPDATE", "LITEROUTER_NO_PLUGIN_AUTO_UPDATE") != nullptr) return;
+        if (std::getenv("GALE_NO_PLUGIN_AUTO_UPDATE") != nullptr) return;
         plugin_update_stop.store(false, std::memory_order_relaxed);
         plugin_update_worker = std::thread([this] {
             std::unique_lock lock{plugin_update_mutex};

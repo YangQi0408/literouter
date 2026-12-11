@@ -96,8 +96,6 @@ gale plugin remove alias
 
 在 **插件 → 已安装** 点垃圾桶并确认，即可删除安装文件和插件设置。若还有启用的中转站引用它，先禁用这些中转站并应用配置。卸载不会删除中转站或路由，也不会从市场下架插件。删除 `codex-subscription` 会清除本进程中的订阅凭据。
 
-改名之前安装的插件仍可工作：清单文件可能仍叫 `literouter.json`，来源文件可能仍叫 `.literouter-meta.json`。两者都会被读取，而写入一律使用当前的 `gale.json` / `.gale-meta.json`。
-
 插件位于配置文件同级的 `plugins/<id>/`。在「已安装」点参数按钮可编辑插件的 `options`，也可使用 `gale plugin options <id> '<JSON 对象>'`。加载变更对新请求生效；执行中的请求保留原插件版本。包入口来自 `gale.json` 的 `entry`，或 Magpie 包 `package.json` 的 `magpie.middleware` / `magpie.gateway`；支持包内相对 ES 模块导入，不支持 CommonJS、Node/Bun API 或直接安装 npm/GitHub 地址。可用 `plugin add <本地包目录>` 安装社区中间件，例如 `@magpie-community/middleware-model-map` 的源码目录；这不是对整个 Magpie/OpenCode 插件生态的兼容承诺。
 
 ### 配置表单与页面面板

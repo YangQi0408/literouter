@@ -14,7 +14,6 @@ module;
 module gale.core;
 
 import std;
-#include "lr_env.h"
 
 namespace gale {
 namespace {
@@ -91,7 +90,7 @@ bool isGithubHost(std::string_view host) {
 }
 
 bool envMirrorsEnabled() {
-    const char *raw = envCompat("GALE_MIRRORS", "LITEROUTER_MIRRORS");
+    const char *raw = std::getenv("GALE_MIRRORS");
     if (raw == nullptr || *raw == '\0') {
         return false;
     }
@@ -100,7 +99,7 @@ bool envMirrorsEnabled() {
 }
 
 std::string envGithubMirrorBase() {
-    const char *raw = envCompat("GALE_GITHUB_MIRROR", "LITEROUTER_GITHUB_MIRROR");
+    const char *raw = std::getenv("GALE_GITHUB_MIRROR");
     std::string base = (raw != nullptr && *raw != '\0') ? trim(raw) : std::string{kDefaultGithubMirror};
     while (!base.empty() && base.back() == '/') {
         base.pop_back();

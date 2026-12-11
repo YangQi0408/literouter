@@ -41,7 +41,6 @@ import nlohmann.json;
 
 #include "lr_tls.h"
 #include "lr_http_tls.h"
-#include "lr_env.h"
 
 namespace gale {
 
@@ -517,10 +516,7 @@ std::string resolveRedirectUrl(const ParsedUrl &current, std::string_view locati
 }
 
 std::string envString(const char *name) {
-    // The pre-rename spelling of the same variable, derived rather than passed:
-    // every caller here has a GALE_* name.
-    const std::string legacy = "LITEROUTER_" + std::string{name}.substr(5);
-    if (const char *raw = envCompat(name, legacy.c_str()); raw != nullptr) {
+    if (const char *raw = std::getenv(name); raw != nullptr) {
         return std::string{raw};
     }
     return {};

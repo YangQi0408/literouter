@@ -253,18 +253,6 @@ export function stream(ctx) {
             })}});
             LR_CHECK_MSG(single && single->status == 201 && single->body.contains("\"installed\":\"single\""), desc(single));
 
-            // A package published before the rename carries literouter.json.
-            // It must install, and the installed manifest is rewritten under
-            // the current name so nothing has two spellings to read.
-            const auto legacy_upload = post(install_path, {{"folder", "legacy-demo"}, {"files", json::array({
-                {{"path", "literouter.json"}, {"source", R"({"entry":"index.mjs","enabled":true,"providers":[{"id":"legacy","base_url":"http://127.0.0.1:9"}]})"}},
-                {{"path", "index.mjs"}, {"source", "export function onRequest(body) { return body; }"}},
-            })}});
-            const auto legacy_dir = temp.dir / "plugins" / "legacy-demo";
-            LR_CHECK_MSG(legacy_upload && legacy_upload->status == 201 &&
-                         std::filesystem::is_regular_file(legacy_dir / "gale.json") &&
-                         !std::filesystem::exists(legacy_dir / "literouter.json"), desc(legacy_upload));
-
             LR_GROUP("plugin removal checks authorization and removes only the installed package");
             const json remove_upload{{"id", "upload-demo"}};
             const auto anonymous_remove = client.Post(remove_path, remove_upload.dump(), "application/json");

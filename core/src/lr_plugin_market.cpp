@@ -6,7 +6,6 @@ module gale.core;
 
 import std;
 import nlohmann.json;
-#include "lr_env.h"
 
 #include "lr_dump.h"
 #include "lr_js_plugins.h"
@@ -123,9 +122,7 @@ bool hex64(std::string_view text) {
 }
 
 std::string envOr(std::string_view name, std::string_view fallback) {
-    // GALE_* first, then the pre-rename LITEROUTER_* spelling of the same name.
-    const std::string legacy = "LITEROUTER_" + std::string{name.substr(5)};
-    const char *raw = envCompat(std::string{name}.c_str(), legacy.c_str());
+    const char *raw = std::getenv(std::string{name}.c_str());
     return raw != nullptr ? trim(raw) : std::string{fallback};
 }
 
@@ -332,9 +329,6 @@ std::expected<fs::path, std::string> stageFiles(const fs::path &parent, const js
             return std::unexpected("Marketplace plugin integrity check failed");
         }
         auto target = staging / pathFromUtf8(path->get<std::string>());
-        // A dist index published before the rename still names literouter.json.
-        // Install it under the current name so the package is uniform.
-        if (target.filename() == kLegacyPluginManifestFile) target.replace_filename(kPluginManifestFile);
         fs::create_directories(target.parent_path(), ec);
         std::ofstream out(target, std::ios::binary);
         out.write(body->data(), static_cast<std::streamsize>(body->size()));
@@ -401,13 +395,7 @@ bool validMarketDistPath(std::string_view path) {
 }
 
 std::filesystem::path pluginManifestPath(const std::filesystem::path &dir) {
-    if (dir.empty()) return {};
-    std::error_code ec;
-    const auto current = dir / kPluginManifestFile;
-    if (fs::is_regular_file(current, ec) && !ec) return current;
-    const auto legacy = dir / kLegacyPluginManifestFile;
-    if (fs::is_regular_file(legacy, ec) && !ec) return legacy;
-    return current;
+    return dir.empty() ? std::filesystem::path{} : dir / kPluginManifestFile;
 }
 
 namespace {
@@ -426,12 +414,7 @@ json readPluginManifest(const fs::path &dir) {
 json readPluginMeta(const fs::path &dir) {
     std::error_code ec;
     if (dir.empty()) return json::object();
-    // Prefer the current name; a plugin installed before the rename still has
-    // the old one beside its manifest.
-    auto path = dir / kPluginMetaFile;
-    if (!fs::is_regular_file(path, ec) || ec) {
-        path = dir / kLegacyPluginMetaFile;
-    }
+    const auto path = dir / kPluginMetaFile;
     if (!fs::is_regular_file(path, ec) || ec) return json::object();
     const auto size = fs::file_size(path, ec);
     if (ec || size > 64 * 1024) return json::object();

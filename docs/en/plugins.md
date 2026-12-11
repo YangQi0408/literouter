@@ -96,8 +96,6 @@ gale plugin remove alias
 
 In **Plugins → Installed**, select the trash icon and confirm to delete the installed files and plugin settings. Disable any relays still using the plugin and apply the configuration first. Removal does not delete relays or routes, or delist the plugin from the marketplace. Removing `codex-subscription` clears its subscription credentials from process memory.
 
-A plugin installed before the rename keeps working: its manifest may still be named `literouter.json` and its provenance file `.literouter-meta.json`. Both are read, and any write uses the current `gale.json` / `.gale-meta.json` names.
-
 Plugins live in `plugins/<id>/` next to the configuration file. The desktop console can reload, toggle, and edit installed plugins. New requests see changes; in-flight requests keep their plugin snapshot. Package entry points come from `entry` in `gale.json` or `magpie.middleware` / `magpie.gateway` in `package.json`. Relative ES module imports inside the package are supported; CommonJS, Node/Bun APIs, and direct npm/GitHub installs are not. You can install community middleware such as `@magpie-community/middleware-model-map` from its source directory; this is not full Magpie/OpenCode ABI compatibility.
 
 ### Configuration forms and page panels

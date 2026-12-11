@@ -23,8 +23,7 @@ struct Installed {
 bool scriptPath(std::string_view path) { return path.ends_with(".js") || path.ends_with(".mjs"); }
 
 bool packageFile(std::string_view path) {
-    return scriptPath(path) || path == "package.json" || path == detail::kPluginManifestFile ||
-           path == detail::kLegacyPluginManifestFile;
+    return scriptPath(path) || path == "package.json" || path == detail::kPluginManifestFile;
 }
 
 bool portablePath(std::string_view path) {
@@ -58,10 +57,8 @@ std::expected<Installed, std::string> installPackage(const fs::path &directory, 
 
     json doc = json::object();
     std::string entry;
-    // A package published before the rename still carries literouter.json; it
-    // installs unchanged and is rewritten under the current name below.
+    // The manifest the package ships as `gale.json`.
     auto local = files.find(detail::kPluginManifestFile);
-    if (local == files.end()) local = files.find(detail::kLegacyPluginManifestFile);
     if (local != files.end()) {
         doc = json::parse(local->second, nullptr, false);
         if (!doc.is_object()) return std::unexpected("Invalid plugin settings");

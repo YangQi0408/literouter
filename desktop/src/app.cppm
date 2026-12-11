@@ -6879,7 +6879,6 @@ View Console(State<bool> dark, State<bool> chinese) {
     // Silent background update check once on startup when enabled.
     Lifecycle([=] {
         const char *no_check = std::getenv("GALE_NO_UPDATE_CHECK");
-        if (no_check == nullptr) no_check = std::getenv("LITEROUTER_NO_UPDATE_CHECK");
         if (shouldAutoCheckUpdates(no_check, options.auto_check_updates)) {
             triggerCheck(true);
         }
