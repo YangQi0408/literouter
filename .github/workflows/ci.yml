@@ -48,6 +48,16 @@ jobs:
             | MCPP_NO_PATH=1 bash
           echo "$HOME/.mcpp/bin" >> "$GITHUB_PATH"
 
+      - name: Exclude build directories from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.mcpp", "$env:USERPROFILE\.xlings", "$env:TEMP"
+          } catch {
+            Write-Host "Skipping Defender exclusion: $_"
+          }
+
       - name: Install xlings and mcpp (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

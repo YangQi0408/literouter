@@ -140,6 +140,16 @@ jobs:
             | MCPP_NO_PATH=1 bash
           echo "$HOME/.mcpp/bin" >> "$GITHUB_PATH"
 
+      - name: Exclude build directories from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.mcpp", "$env:USERPROFILE\.xlings", "$env:TEMP"
+          } catch {
+            Write-Host "Skipping Defender exclusion: $_"
+          }
+
       - name: Install xlings and mcpp (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -159,6 +169,22 @@ jobs:
           key: mcpp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcpp.toml', '**/mcpp.toml', '**/mcpp.lock') }}
           restore-keys: |
             mcpp-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache release build tree
+        id: build-tree
+        uses: actions/cache@v4
+        with:
+          path: target
+          key: target-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcpp.toml', '**/mcpp.toml', '**/mcpp.lock', 'core/src/**', 'cli/src/**', 'desktop/src/**') }}
+          restore-keys: |
+            target-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mcpp.toml', '**/mcpp.toml', '**/mcpp.lock') }}
+            target-release-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Age sources below the restored build tree
+        if: steps.build-tree.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          git ls-files -z | xargs -0 touch -h -d '2020-01-01T00:00:00Z'
 
       - name: Build release binaries
         run: |
