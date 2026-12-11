@@ -23,7 +23,7 @@ jobs:
           set -euo pipefail
           PREFIX="$HOME/.local-gale-test"
           curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \
-            | bash -s -- --prefix "$PREFIX" --version "$TAG" --no-desktop
+            | bash -s -- --prefix "$PREFIX" --version "$TAG" --cli-only
           "$PREFIX/bin/gale" --version
           "$PREFIX/bin/gale" update --check --channel stable --china-mirror --json
           "$PREFIX/bin/gale" update --force --version "$TAG" --json
