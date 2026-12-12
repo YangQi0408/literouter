@@ -276,7 +276,7 @@ struct Reply {
     std::string transport_error;
 
     bool reachable() const { return transport_error.empty(); }
-    bool ok() const { return reachable() && status == 200; }
+    bool ok() const { return reachable() && status >= 200 && status < 300; }
     bool unauthorized() const { return reachable() && (status == 401 || status == 403); }
 };
 
@@ -2332,9 +2332,7 @@ View ProviderCard(const Provider &provider, std::size_t index, PageData data,
             }.With(Spacing(1.0F), CrossAlign(CrossAxisAlignment::Stretch), Grow()),
             Switch(tr({"Enabled", "启用"}), provider.enabled).OnChanged(toggle),
         }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Center)),
-        Row {
-            std::move(tags),
-        }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+        Flow { std::move(tags) }.With(Spacing(6.0F)),
         Row {
             Mono(provider.base_url, 12.0F, theme.colors.on_surface_variant)
                 .With(Grow(), Padding(EdgeInsets{9.0F, 7.0F, 9.0F, 7.0F}),
@@ -5910,8 +5908,10 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                     // across the page and reading as a different kind of row.
                     pair.Add(Spacer().With(Grow()));
                 }
+                // Start alignment avoids measuring Grow cards at full row width to
+                // lock a stretch height before Flow chips wrap at half width.
                 wall.Add(Row { std::move(pair) }.With(Spacing(14.0F),
-                                                     CrossAlign(CrossAxisAlignment::Stretch)));
+                                                     CrossAlign(CrossAxisAlignment::Start)));
             }
             body = Column {
                 ProviderToolbar(provider_filter, provider_status, provider_group, data->providers,
