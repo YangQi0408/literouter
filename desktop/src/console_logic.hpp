@@ -2344,18 +2344,44 @@ inline std::vector<std::string> probeModels(std::string_view body) {
 }
 
 // A probe can also test a draft that is not in the config yet: `/probe` accepts
-// the whole provider object in place of an id, so an unsaved relay can be
-// checked before it is added. An entry that already wraps itself is passed
-// through untouched.
+// the flat provider object directly in place of `{"provider": "<id>"}`, so an
+// unsaved relay can be checked before it is added.
 inline std::string inlineProbeRequest(const Json &providerEntry) {
-    if (providerEntry.is_object() && providerEntry.contains("provider")) {
+    if (providerEntry.is_object()) {
         return providerEntry.dump();
     }
-    return Json{{"provider", providerEntry}}.dump();
+    return Json::object().dump();
 }
 
 inline std::string formatProbe(int status, std::string_view body) {
     if (status != 200) {
+        const Json root = Json::parse(body, nullptr, false);
+        if (!root.is_discarded() && root.is_object()) {
+            std::string detail_msg;
+            if (const auto issues = root.find("issues");
+                issues != root.end() && issues->is_array() && !issues->empty()) {
+                for (const auto &issue : *issues) {
+                    if (detail::text(issue, "level") == "error") {
+                        detail_msg = detail::text(issue, "message");
+                        if (!detail_msg.empty()) break;
+                    }
+                }
+                if (detail_msg.empty()) {
+                    detail_msg = detail::text(issues->front(), "message");
+                }
+            }
+            if (detail_msg.empty()) {
+                if (const auto err = root.find("error"); err != root.end() && err->is_object()) {
+                    detail_msg = detail::text(*err, "message");
+                }
+            }
+            if (detail_msg.empty()) {
+                detail_msg = detail::text(root, "message");
+            }
+            if (!detail_msg.empty()) {
+                return std::format("HTTP {} · {}", status, detail_msg);
+            }
+        }
         return std::format("HTTP {}", status);
     }
     const Json root = Json::parse(body, nullptr, false);

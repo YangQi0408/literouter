@@ -13,6 +13,8 @@ from pathlib import Path
 import shutil
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 
@@ -50,8 +52,15 @@ def stage(output: Path):
             if installed.get('version') != expected:
                 raise RuntimeError(f'cannot identify installed {name} source')
             destination = root / url.rsplit('/', 1)[-1]
-            with urllib.request.urlopen(url, timeout=90) as response, destination.open('wb') as file:
-                shutil.copyfileobj(response, file)
+            for attempt in range(1, 4):
+                try:
+                    with urllib.request.urlopen(url, timeout=90) as response, destination.open('wb') as file:
+                        shutil.copyfileobj(response, file)
+                    break
+                except (urllib.error.URLError, OSError, TimeoutError):
+                    if attempt == 3:
+                        raise
+                    time.sleep(attempt * 2)
             digest = hashlib.sha256(destination.read_bytes()).hexdigest()
             if digest != SOURCE_DIGESTS[name]:
                 raise RuntimeError(f'{name} corresponding source checksum mismatch')

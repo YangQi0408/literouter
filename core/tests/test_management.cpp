@@ -27,6 +27,12 @@ int main() {
         probeHeader = request.get_header_value("x-goog-api-key");
         reply.set_content(R"({"models":[{"name":"models/gemini-fixture"}]})", "application/json");
     });
+    relay.Get("/models", [&](const auto &request, auto &reply) {
+        std::scoped_lock lock{probeMutex};
+        probePath = request.path;
+        probeHeader = request.get_header_value("authorization");
+        reply.set_content(R"({"data":[{"id":"gpt-fixture"}]})", "application/json");
+    });
     const int upstreamPort = relay.bind_to_any_port("127.0.0.1");
     LR_CHECK_MSG(upstreamPort > 0, "relay did not bind");
     std::thread worker([&] { relay.listen_after_bind(); });
@@ -39,7 +45,8 @@ int main() {
         config.server.traffic_bucket_sec = 60;
         config.server.traffic_bucket_count = 10;
         config.providers = {{.id = "priced", .base_url = std::format("http://127.0.0.1:{}", upstreamPort),
-                             .price_in_per_million = 2, .price_out_per_million = 3}};
+                             .api_key = "stored-secret", .price_in_per_million = 2,
+                             .price_out_per_million = 3}};
         config.routes = {{.model = "m", .targets = {{.provider = "priced"}}}};
         gale::ProxyServer proxy;
         const auto started = proxy.start(config);
@@ -79,6 +86,43 @@ int main() {
                 LR_CHECK_MSG(probePath == "/v1beta/models" && probeHeader == "fake-gemini-key",
                              "inline probe used OpenAI's path or credential");
             }
+            const auto wrapped = client.Post(
+                "/__gale/probe",
+                json{{"provider", {{"id", "wrapped"}, {"protocol", "gemini"},
+                                   {"api_key", "wrapped-gemini-key"},
+                                   {"base_url", config.providers.front().base_url}}}}.dump(),
+                "application/json");
+            LR_CHECK_MSG(wrapped && wrapped->status == 200, wrapped ? wrapped->body : "wrapped probe failed");
+            {
+                std::scoped_lock lock{probeMutex};
+                LR_CHECK_MSG(probePath == "/v1beta/models" && probeHeader == "wrapped-gemini-key",
+                             "wrapped inline probe lost protocol or credential");
+            }
+            const auto redacted = client.Post(
+                "/__gale/probe",
+                json{{"id", "priced"}, {"protocol", "openai"}, {"api_key", ""},
+                     {"base_url", config.providers.front().base_url}}.dump(),
+                "application/json");
+            LR_CHECK_MSG(redacted && redacted->status == 200, redacted ? redacted->body : "redacted probe failed");
+            {
+                std::scoped_lock lock{probeMutex};
+                LR_CHECK_MSG(probePath == "/models" && probeHeader == "Bearer stored-secret",
+                             "inline probe for existing provider dropped stored secret");
+            }
+            const auto cleared = client.Post(
+                "/__gale/probe",
+                json{{"id", "priced"}, {"protocol", "openai"}, {"api_key", ""},
+                     {"api_key_clear", true},
+                     {"base_url", config.providers.front().base_url}}.dump(),
+                "application/json");
+            LR_CHECK_MSG(cleared && cleared->status == 200, cleared ? cleared->body : "cleared probe failed");
+            {
+                std::scoped_lock lock{probeMutex};
+                LR_CHECK_MSG(probePath == "/models" && probeHeader.empty(),
+                             "api_key_clear did not clear stored secret on inline probe");
+            }
+            const auto badWrapper = client.Post("/__gale/probe", R"({"provider":123})", "application/json");
+            LR_CHECK_MSG(badWrapper && badWrapper->status == 422, "non-object wrapped probe was not rejected");
             const auto invalid = client.Post("/__gale/probe",
                 R"({"base_url":"http://127.0.0.1:0","protocol":"gemini"})", "application/json");
             LR_CHECK_MSG(invalid && invalid->status == 422, "invalid inline probe was not rejected");

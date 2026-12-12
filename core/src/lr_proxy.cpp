@@ -326,6 +326,33 @@ void hideConfigSecret(json &entry, const std::string &field) {
     }
 }
 
+void inheritStoredProviderSecrets(ProviderConfig &provider, const json &entry,
+                                  const ProviderConfig *stored) {
+    for (const auto &[field, member] : kProviderSecrets) {
+        if (entry.value(std::string{field} + "_clear", false)) {
+            (provider.*member).clear();
+        } else if ((provider.*member).empty() && stored != nullptr) {
+            provider.*member = stored->*member;
+        }
+    }
+    for (auto &[name, value] : provider.headers) {
+        bool clearing = false;
+        if (const auto flags = entry.find("headers_clear");
+            flags != entry.end() && flags->is_array()) {
+            for (const auto &flag : *flags) {
+                if (flag.is_string() && ciEqual(name, flag.get<std::string>())) clearing = true;
+            }
+        }
+        if (!value.empty() || clearing || stored == nullptr) continue;
+        for (const auto &[old_name, old_value] : stored->headers) {
+            if (ciEqual(name, old_name) && isSensitiveHeader(old_name, old_value)) {
+                value = old_value;
+                break;
+            }
+        }
+    }
+}
+
 bool safeAdminWrite(const h::Request &req) {
     if (req.method == "GET" || req.method == "HEAD" || req.method == "OPTIONS") return true;
     if (toLower(req.get_header_value("Sec-Fetch-Site")) == "cross-site") return false;
@@ -5038,30 +5065,7 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         for (std::size_t i = 0; i < parsed->providers.size(); ++i) {
             auto &provider = parsed->providers[i];
             const auto &entry = doc.at("providers").at(i);
-            const ProviderConfig *stored = current.provider(provider.id);
-            for (const auto &[field, member] : kProviderSecrets) {
-                if (entry.value(std::string{field} + "_clear", false)) {
-                    (provider.*member).clear();
-                } else if ((provider.*member).empty() && stored != nullptr) {
-                    provider.*member = stored->*member;
-                }
-            }
-            for (auto &[name, value] : provider.headers) {
-                bool clearing = false;
-                if (const auto flags = entry.find("headers_clear");
-                    flags != entry.end() && flags->is_array()) {
-                    for (const auto &flag : *flags) {
-                        if (flag.is_string() && ciEqual(name, flag.get<std::string>())) clearing = true;
-                    }
-                }
-                if (!value.empty() || clearing || stored == nullptr) continue;
-                for (const auto &[old_name, old_value] : stored->headers) {
-                    if (ciEqual(name, old_name) && isSensitiveHeader(old_name, old_value)) {
-                        value = old_value;
-                        break;
-                    }
-                }
-            }
+            inheritStoredProviderSecrets(provider, entry, current.provider(provider.id));
         }
 
         const bool clear_server = doc.contains("server") && doc.at("server").value("api_key_clear", false);
@@ -5238,13 +5242,26 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
                             "application/json");
             return;
         }
-        // Reuse the full configuration codec, not an OpenAI-only field subset.
-        json entry = body;
-        if (!entry.contains("id")) entry["id"] = "inline-probe";
+        // Accept both the documented flat provider object and a `{"provider": {...}}`
+        // envelope so older console requests keep working too.
+        const auto wrapped = body.find("provider");
+        if (wrapped != body.end() && !wrapped->is_object()) {
+            sendError(res, 422, R"(expected a provider object, or {"provider": "<id>"})");
+            return;
+        }
+        json entry = wrapped != body.end() ? *wrapped : body;
+        const bool had_explicit_id = entry.contains("id") && entry["id"].is_string() &&
+                                     !entry["id"].get<std::string>().empty();
+        if (!had_explicit_id) entry["id"] = "inline-probe";
         auto parsed = appConfigFromJson(dumpJson(json{{"providers", json::array({entry})}}));
         if (!parsed || parsed->providers.empty()) {
             sendError(res, 422, parsed ? "expected a provider object" : parsed.error());
             return;
+        }
+        if (had_explicit_id) {
+            const AppConfig current = impl_->snapshotConfig();
+            inheritStoredProviderSecrets(parsed->providers.front(), entry,
+                                         current.provider(parsed->providers.front().id));
         }
         const auto report = impl_->validateActiveConfig(*parsed);
         if (!report.ok()) {

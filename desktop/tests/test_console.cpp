@@ -476,6 +476,11 @@ int main() {
     {
         LR_CHECK_EQ(probeRequest("primary"), std::string{R"({"provider":"primary"})"});
         LR_CHECK_EQ(probeRequest(R"(a"b)"), std::string{R"({"provider":"a\"b"})"});
+        const Json inlineEntry = Json::parse(inlineProbeRequest(Json{
+            {"id", "draft"}, {"base_url", "https://api.example/v1"}, {"protocol", "openai"}}));
+        LR_CHECK(inlineEntry.is_object() && !inlineEntry.contains("provider"));
+        LR_CHECK_EQ(inlineEntry.value("base_url", std::string{}),
+                    std::string{"https://api.example/v1"});
 
         LR_CHECK_EQ(formatProbe(200, R"({"reachable":true,"status":200,"latency_ms":123.4,
                                         "models":["a","b"]})"),
@@ -483,6 +488,10 @@ int main() {
         LR_CHECK_EQ(formatProbe(200, R"({"reachable":false,"status":401,"latency_ms":8.2,"models":[]})"),
                     std::string{"Unreachable · HTTP 401 · 8 ms · 0 models"});
         LR_CHECK_EQ(formatProbe(502, "{}"), std::string{"HTTP 502"});
+        LR_CHECK_EQ(formatProbe(422, R"({"issues":[{"level":"warning","message":"minor"},{"level":"error","message":"base_url is required"}]})"),
+                    std::string{"HTTP 422 · base_url is required"});
+        LR_CHECK_EQ(formatProbe(422, R"({"error":{"message":"expected a provider object"}})"),
+                    std::string{"HTTP 422 · expected a provider object"});
         LR_CHECK_EQ(formatProbe(200, R"({"reachable":true})"),
                     std::string{"Invalid probe response"});
     }
