@@ -404,7 +404,8 @@ jobs:
               | base64 -w0 > release-assets/SHA256SUMS.sig
             echo >> release-assets/SHA256SUMS.sig
           else
-            echo "::warning::RELEASE_SIGNING_KEY secret is not configured; skipping SHA256SUMS.sig"
+            echo "::error::RELEASE_SIGNING_KEY secret is not configured; refusing to publish an unsigned release"
+            exit 1
           fi
 
       - name: Generate SLSA build provenance attestations

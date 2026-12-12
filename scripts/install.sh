@@ -73,14 +73,22 @@ sha256_of() {
 }
 
 if [ "$UNINSTALL" -eq 1 ]; then
-    need_root "--uninstall"
-    if command -v systemctl >/dev/null 2>&1; then
+    # Same writability test the install path uses: a --prefix under $HOME needs
+    # no root to remove, and asking for sudo anyway is the friction this avoids.
+    parent="$PREFIX"
+    while [ ! -d "$parent" ] && [ "$parent" != "/" ]; do
+        parent="$(dirname "$parent")"
+    done
+    if [ ! -w "$PREFIX" ] 2>/dev/null && [ ! -w "$parent" ] 2>/dev/null; then
+        need_root "--uninstall"
+    fi
+    if [ "$(id -u)" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
         systemctl disable --now gale 2>/dev/null || true
         systemctl daemon-reload 2>/dev/null || true
     fi
     rm -f "$UNIT_PATH" "$TARGET" "$MENU_ENTRY"
     rm -rf "$APP_DIR"
-    note "files removed; configuration, state and the desktop menu entry are kept"
+    note "files removed; configuration and state are kept"
     exit 0
 fi
 

@@ -492,6 +492,22 @@ std::expected<std::string, std::string> JsPlugins::installFromMarket(std::string
     if (std::ranges::any_of(snapshot(), [id](const auto &p) { return p->id == id; })) {
         return std::unexpected("Plugin is already installed");
     }
+    // Both built-in fallbacks must leave the same .gale-meta.json the live path
+    // writes, otherwise the console cannot show source/version for them and
+    // auto-update policy silently falls back to its defaults.
+    const auto installBuiltinWithMeta = [&](const json &entry) {
+        auto installed = installBuiltin(*this, id);
+        if (!installed) return installed;
+        writePluginMeta(pluginDirectory(directory_, *installed),
+                        {{"source", entry.value("source", "")},
+                         {"official", entry.value("official", false)},
+                         {"version", entry.value("version", "")},
+                         {"auto_update", ""},
+                         {"pinned", false},
+                         {"latest_version", entry.value("version", "")},
+                         {"update_available", false}});
+        return installed;
+    };
     const auto entry = pluginMarketEntry(id, china_mirror);
     if (!entry.is_object()) {
         // A live index that simply does not carry the id is a real 404; only an
@@ -499,10 +515,17 @@ std::expected<std::string, std::string> JsPlugins::installFromMarket(std::string
         if (!pluginMarketCatalog(china_mirror).value("offline", false)) {
             return std::unexpected("Unknown marketplace plugin");
         }
-        return installBuiltin(*this, id);
+        json builtin = json::object();
+        for (const auto &candidate : builtinEntries()) {
+            if (candidate.value("id", "") == id) {
+                builtin = candidate;
+                break;
+            }
+        }
+        return installBuiltinWithMeta(builtin);
     }
     if (!entry.contains("files") || !entry["files"].is_array() || entry["files"].empty()) {
-        return installBuiltin(*this, id);
+        return installBuiltinWithMeta(entry);
     }
     // `install()` takes the bytes in one request-shaped object; the staging step
     // is what turns the index into that shape, digest-checked file by file.
@@ -602,7 +625,9 @@ std::expected<void, std::string> JsPlugins::updatePlugin(std::string_view id, bo
     meta["update_available"] = false;
     if (!meta.contains("auto_update")) meta["auto_update"] = "";
     if (!meta.contains("pinned")) meta["pinned"] = false;
-    writePluginMeta(dir, meta);
+    if (!writePluginMeta(dir, meta)) {
+        return std::unexpected("Cannot save plugin metadata");
+    }
     reloadLocked();
     return {};
 }

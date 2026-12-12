@@ -90,10 +90,7 @@ jobs:
             write_channel daily
           fi
           if [ "$TARGET_CHANNEL" = "both" ] || [ "$TARGET_CHANNEL" = "stable" ]; then
-            # On scheduled runs, keep stable updated when missing or explicitly requested.
-            if [ "${{ github.event_name }}" != "schedule" ] || [ ! -f stable.json ]; then
-              write_channel stable
-            fi
+            write_channel stable
           fi
 
           git add -A

@@ -2176,8 +2176,9 @@ View LogDetailCard(const LogLine &line, std::function<void()> on_close,
 
 // ── providers: full field editing, add, remove, probe ──────────────────────
 
-// `index` is only meaningful when `creating` is false; a new relay has no row
-// to point at yet. One struct covers both so the dialog has one shape.
+// The relay being edited is identified by `id`, not by its position in
+// `providers[]`: a malformed entry in that array must never make an edit land
+// on a different relay. `index` is only a paint-time hint for the card.
 struct ProviderEditor {
     bool open = false;
     bool creating = false;
@@ -2452,23 +2453,23 @@ View RemoveProviderCard(ProviderRemoval target, PageData data, State<std::string
 // the question they answer — who is this, what can it serve, how fast may it
 // be, and the rest — so each tab is short enough to read at once.
 
-using ModelPriceRows = std::vector<std::array<std::string, 3>>;
+using ModelPriceRows = std::vector<detail::ModelPriceRow>;
 
 // One per-model price. Three fields and a delete, so a wrong price is fixed
 // where it is shown instead of in a `model, in, out` line the operator has to
 // re-read to find the field they mistyped.
 [[huxerui::composable]]
-View ModelPriceRow(std::size_t index, State<ModelPriceRows> rows, std::function<void()> on_change) {
+View ModelPriceRowWidget(std::size_t index, State<ModelPriceRows> rows, std::function<void()> on_change) {
     auto model = UseState(TextEditingValue::FromText(
-        index < rows->size() ? rows->at(index)[0] : std::string{}));
+        index < rows->size() ? rows->at(index).fields[0] : std::string{}));
     auto price_in = UseState(TextEditingValue::FromText(
-        index < rows->size() ? rows->at(index)[1] : std::string{}));
+        index < rows->size() ? rows->at(index).fields[1] : std::string{}));
     auto price_out = UseState(TextEditingValue::FromText(
-        index < rows->size() ? rows->at(index)[2] : std::string{}));
+        index < rows->size() ? rows->at(index).fields[2] : std::string{}));
     const auto commit = [=] {
         rows.Update([=](ModelPriceRows &state) {
             if (index < state.size()) {
-                state[index] = {model->text, price_in->text, price_out->text};
+                state[index].fields = {model->text, price_in->text, price_out->text};
             }
         });
         on_change();
@@ -2515,7 +2516,7 @@ struct ProviderDiscovery {
 };
 
 [[huxerui::composable]]
-View EditProviderCard(std::size_t index, bool creating, PageData data, State<std::string> key,
+View EditProviderCard(bool creating, PageData data, State<std::string> key,
                       State<ProviderEditor> editor, std::function<void()> on_saved) {
     auto http = UseService<HttpClient>();
     auto picker = UseService<FilePicker>();
@@ -2533,9 +2534,11 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
     // false because a row the server never sent cannot be serving, but a relay
     // somebody is adding right now is meant to start serving. Seeding it off
     // would let the operator add a relay, save, and watch it never be tried.
-    Provider seed = creating || index >= data.providers.size() ? Provider{}
-                                                              : data.providers[index];
-    if (creating || index >= data.providers.size()) {
+    const std::size_t seed_index =
+        creating ? data.providers.size() : providerIndexById(data.config_json, editor->id);
+    Provider seed = creating || seed_index >= data.providers.size() ? Provider{}
+                                                                   : data.providers[seed_index];
+    if (creating || seed_index >= data.providers.size()) {
         seed.enabled = true;
         // A preset carries an id the gateway already knows how to route; a
         // duplicate is renamed on the way in, so the dialog opens on a usable
@@ -2546,7 +2549,10 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
         }
     }
     const ProviderDraft initial = draftOf(seed);
-    const Json existing = creating ? Json::object() : providerEntryAt(data.config_json, index);
+    const std::string editing_id = creating ? std::string{} : editor->id;
+    const Json existing =
+        creating ? Json::object()
+                 : providerEntryAt(data.config_json, providerIndexById(data.config_json, editing_id));
 
     auto id = UseState(TextEditingValue::FromText(initial.id));
     auto name = UseState(TextEditingValue::FromText(initial.name));
@@ -2900,11 +2906,13 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
                      tr({"Only the models that differ from the relay default",
                          "只填与中转站默认价不同的模型"})),
         ForEach(std::views::iota(std::size_t{0}, price_rows->size()), [=](std::size_t row) {
-            return ModelPriceRow(row, price_rows, [=] {}).Key(std::to_string(row));
+            return ModelPriceRowWidget(row, price_rows, [=] {}).Key(price_rows->at(row).id);
         }),
         Row {
             TonalBtn(Button(tr({"Add model price", "新增模型价格"})).OnClick([=] {
-                price_rows.Update([](ModelPriceRows &state) { state.push_back({}); });
+                price_rows.Update([](ModelPriceRows &state) {
+                    state.push_back({.id = detail::nextRowId(), .fields = {}});
+                });
             }), true),
         }.With(MainAlign(MainAxisAlignment::Start)),
     }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)));
@@ -3007,7 +3015,7 @@ View EditProviderCard(std::size_t index, bool creating, PageData data, State<std
                         std::string problem;
                         const std::string document =
                             creating ? addProvider(data.config_json, pending, problem)
-                                     : editProvider(data.config_json, index, pending, problem);
+                                     : editProvider(data.config_json, editing_id, pending, problem);
                         if (!problem.empty()) {
                             busy = false;
                             error = problem;
@@ -3196,6 +3204,7 @@ View MappingCard(PageData data, State<std::string> key, State<MappingPreview> ma
                  State<bool> mapping_open, std::function<void()> on_saved) {
     auto http = UseService<HttpClient>();
     auto busy = UseState(false);
+    auto error = UseState(std::string{});
     auto tasks = UseTaskScope();
     auto probing = UseState(false);
     auto probe_note = UseState(std::string{});
@@ -3332,21 +3341,29 @@ View MappingCard(PageData data, State<std::string> key, State<MappingPreview> ma
                         return;
                     }
                     busy = true;
+                    error = std::string{};
                     tasks.Launch([=]() -> Task<void> {
-                        std::string error;
+                        std::string problem;
                         const std::string document =
-                            applyMapping(data.config_json, mapping.Get(), error);
-                        if (!error.empty()) {
+                            applyMapping(data.config_json, mapping.Get(), problem);
+                        if (!problem.empty()) {
                             busy = false;
+                            error = problem;
                             co_return;
                         }
-                        co_await saveConfig(*http, credential, document);
+                        Reply reply = co_await saveConfig(*http, credential, document);
                         busy = false;
+                        if (!reply.ok()) {
+                            error = reply.reachable() ? formatSaveReply(reply.status, reply.body)
+                                                      : reply.transport_error;
+                            co_return;
+                        }
                         mapping_open = false;
                         on_saved();
                     });
                 }),
         }.With(Spacing(10.0F)),
+        error->empty() ? View{} : ErrorText(error.Get()),
     }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)));
 }
 
@@ -4266,15 +4283,15 @@ View MappingPreviewRow(State<TextEditingValue> options) {
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
-using PluginMapRows = std::vector<std::pair<std::string, std::string>>;
+using PluginMapRows = std::vector<PluginMapRowData>;
 
 [[huxerui::composable]]
-View PluginMapRow(std::size_t index, State<PluginMapRows> rows,
-                  std::function<void()> on_change) {
+View PluginMapRowWidget(std::size_t index, State<PluginMapRows> rows,
+                        std::function<void()> on_change) {
     auto key = UseState(TextEditingValue::FromText(
-        index < rows->size() ? rows->at(index).first : std::string{}));
+        index < rows->size() ? rows->at(index).fields.first : std::string{}));
     auto value = UseState(TextEditingValue::FromText(
-        index < rows->size() ? rows->at(index).second : std::string{}));
+        index < rows->size() ? rows->at(index).fields.second : std::string{}));
     return Row {
         TextField(key)
             .Label(tr({"Key", "键"}))
@@ -4282,7 +4299,7 @@ View PluginMapRow(std::size_t index, State<PluginMapRows> rows,
             .OnChanged([=](const TextEditingValue &next) {
                 key = next;
                 rows.Update([=](PluginMapRows &state) {
-                    if (index < state.size()) state[index].first = next.text;
+                    if (index < state.size()) state[index].fields.first = next.text;
                 });
                 on_change();
             }),
@@ -4292,7 +4309,7 @@ View PluginMapRow(std::size_t index, State<PluginMapRows> rows,
             .OnChanged([=](const TextEditingValue &next) {
                 value = next;
                 rows.Update([=](PluginMapRows &state) {
-                    if (index < state.size()) state[index].second = next.text;
+                    if (index < state.size()) state[index].fields.second = next.text;
                 });
                 on_change();
             }),
@@ -4320,11 +4337,13 @@ View PluginMapField(const PluginField &field, std::string value,
     return Column {
         SectionTitle(field.label.empty() ? field.key : field.label),
         ForEach(std::views::iota(std::size_t{0}, rows->size()), [=](std::size_t row) {
-            return PluginMapRow(row, rows, commit).Key(std::to_string(row));
+            return PluginMapRowWidget(row, rows, commit).Key(rows->at(row).id);
         }),
         TonalBtn(
             Button(tr({"Add row", "添加一行"})).OnClick([=] {
-                rows.Update([](PluginMapRows &state) { state.emplace_back(); });
+                rows.Update([](PluginMapRows &state) {
+                    state.push_back({.id = detail::nextRowId(), .fields = {}});
+                });
                 commit();
             }),
             true),
@@ -4724,9 +4743,20 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
     // race on the same settings file, and the gateway serialises them anyway.
     const auto post = [=](std::string path, std::string body) {
         busy = true;
+        run.Update([](PluginActionRun &state) { state.error.clear(); });
         tasks.Launch([=]() -> Task<void> {
-            co_await send(*http, credential, HttpMethod::Post, std::move(path), std::move(body));
+            Reply reply = co_await send(*http, credential, HttpMethod::Post, std::move(path),
+                                        std::move(body));
             busy = false;
+            if (!reply.ok()) {
+                // A failed toggle used to leave the switch where it was with no
+                // explanation; show what the gateway said instead.
+                const std::string problem =
+                    reply.reachable() ? formatSaveReply(reply.status, reply.body)
+                                      : reply.transport_error;
+                run.Update([&](PluginActionRun &state) { state.error = problem; });
+                co_return;
+            }
             on_changed();
         });
     };
@@ -4805,7 +4835,12 @@ View PluginRow(const Plugin &plugin, State<std::string> key, State<LoginFlow> fl
                             return;
                         }
                         busy = true;
-                        flow = LoginFlow{.open = true, .provider = plugin.id,
+                        // Start the flow with a placeholder id so the keyed card is
+                        // already remounted for this plugin; a stale callback URL
+                        // from the previous login must not survive into it.
+                        flow = LoginFlow{.open = true,
+                                         .provider = plugin.id,
+                                         .id = "starting-" + plugin.id,
                                          .endpoints = plugin.login_endpoints};
                         tasks.Launch([=]() -> Task<void> {
                             Reply reply = co_await send(*http, credential, HttpMethod::Post,
@@ -4930,6 +4965,15 @@ View LogFilters(State<std::string> query, State<std::string> level, State<std::s
                 State<std::string> outcome, bool live, bool offline, LogTotals totals) {
     const ThemeSpec &theme = UseTheme();
     auto input = UseState(TextEditingValue::FromText(query.Get()));
+    // The page can clear the query from outside ("Reset filters"), so the box
+    // follows it; without this the filters reset while the old text stays put.
+    auto synced = UseState(query.Get());
+    if (synced.Get() != query.Get()) {
+        synced = query.Get();
+        if (input->text != query.Get()) {
+            input = TextEditingValue::FromText(query.Get());
+        }
+    }
 
     // Three states, because "nothing new for a while" and "the gateway stopped
     // answering" are different problems and only one of them is the operator's.
@@ -5137,6 +5181,7 @@ View SettingRow(const Setting &setting, State<PageData> data, State<SettingDraft
                 State<std::string> key, std::function<void()> on_committed) {
     auto http = UseService<HttpClient>();
     auto busy = UseState(false);
+    auto error = UseState(std::string{});
     auto tasks = UseTaskScope();
     const std::string credential = key;
 
@@ -5147,20 +5192,25 @@ View SettingRow(const Setting &setting, State<PageData> data, State<SettingDraft
             return;
         }
         busy = true;
+        error = std::string{};
         const std::string field = setting.key;
         const std::string document = data->config_json;
         tasks.Launch([=]() -> Task<void> {
-            std::string error;
-            const std::string body = setSetting(document, field, value, error);
-            if (!error.empty()) {
+            std::string problem;
+            const std::string body = setSetting(document, field, value, problem);
+            if (!problem.empty()) {
                 busy = false;
+                error = problem;
                 co_return;
             }
             Reply reply = co_await saveConfig(*http, credential, body);
             busy = false;
-            if (reply.ok()) {
-                on_committed();
+            if (!reply.ok()) {
+                error = reply.reachable() ? formatSaveReply(reply.status, reply.body)
+                                          : reply.transport_error;
+                co_return;
             }
+            on_committed();
         });
     };
 
@@ -5227,6 +5277,9 @@ View SettingRow(const Setting &setting, State<PageData> data, State<SettingDraft
     if (!setting.hint.empty() || edited) {
         rows.Add(Text(edited ? std::string{tr({"unsaved", "未保存"})} : setting.hint,
                       TextRole::Label));
+    }
+    if (!error->empty()) {
+        rows.Add(ErrorText(error.Get()));
     }
     return Column { std::move(rows) }
         .With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
@@ -5414,6 +5467,7 @@ View MarketRow(const MarketEntry &entry, State<std::string> key, std::function<v
     auto http = UseService<HttpClient>();
     auto clipboard = UseApplication().Clipboard();
     auto busy = UseState(false);
+    auto error = UseState(std::string{});
     auto tasks = UseTaskScope();
     const std::string credential = key;
     const Label description = marketSummary(entry);
@@ -5444,16 +5498,24 @@ View MarketRow(const MarketEntry &entry, State<std::string> key, std::function<v
                                   return;
                               }
                               busy = true;
+                              error = std::string{};
                               tasks.Launch([=]() -> Task<void> {
-                                  co_await send(*http, credential, HttpMethod::Post,
-                                                "/plugins/market/install",
-                                                marketInstallRequest(entry.id));
+                                  Reply reply = co_await send(*http, credential, HttpMethod::Post,
+                                                              "/plugins/market/install",
+                                                              marketInstallRequest(entry.id));
                                   busy = false;
+                                  if (!reply.ok()) {
+                                      error = reply.reachable()
+                                                  ? formatSaveReply(reply.status, reply.body)
+                                                  : reply.transport_error;
+                                      co_return;
+                                  }
                                   on_changed();
                               });
                           }),
                       true)},
         }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
+        error->empty() ? View{} : ErrorText(error.Get()),
         entry.url.empty()
             ? View{}
             : Row {
@@ -6476,11 +6538,12 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
                     return View{};
                 }
                 return LogDetailCard(*found, [=] { log_detail = LogDetail{}; }, [=] {
+                    // "Turn on body logging" is a settings change, so it goes
+                    // there; resetting the log filters left the user looking at
+                    // the same page with the same entry.
                     log_detail = LogDetail{};
-                    level = std::string{"all"};
-                    kind = std::string{"all"};
-                    outcome = std::string{"all"};
-                    query = std::string{};
+                    settings_section = static_cast<std::size_t>(SettingsSection::Telemetry);
+                    on_navigate(5);
                 });
             },
             .on_dismiss_request = [=] { log_detail = LogDetail{}; },
@@ -6494,12 +6557,16 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
         })
         .With(Dialog{
             .visible = edit.Get().open &&
-                       (edit->creating || edit->index < data->providers.size()),
+                       (edit->creating ||
+                        providerIndexById(data->config_json, edit->id) !=
+                            std::numeric_limits<std::size_t>::max()),
             .content = [=]() -> View {
-                if (!edit->creating && edit->index >= data->providers.size()) {
+                if (!edit->creating &&
+                    providerIndexById(data->config_json, edit->id) ==
+                        std::numeric_limits<std::size_t>::max()) {
                     return View{};
                 }
-                return EditProviderCard(edit->index, edit->creating, data.Get(), key, edit, saved);
+                return EditProviderCard(edit->creating, data.Get(), key, edit, saved);
             },
             .on_dismiss_request = [=] {
                 edit.Update([](ProviderEditor &state) { state.open = false; });
@@ -6560,7 +6627,12 @@ View PageView(std::size_t index, State<std::string> key, State<std::array<std::s
         })
         .With(Dialog{
             .visible = flow.Get().open,
-            .content = [=]() -> View { return LoginCard(flow, key, refresh); },
+            .content = [=]() -> View {
+                // Keyed by plugin and login id: a new flow mounts a fresh card,
+                // so a callback URL pasted for another plugin cannot leak into
+                // this one's login.
+                return LoginCard(flow, key, refresh).Key(flow->provider + ":" + flow->id);
+            },
             .on_dismiss_request = [=] { flow.Update([](LoginFlow &state) { state.open = false; }); },
         });
 }

@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <ranges>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <ctime>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <random>
 #include <regex>
@@ -2420,6 +2422,15 @@ struct ProviderDraft {
 
 namespace detail {
 
+// Rows of the per-model price editor and the plugin key/value editor are edited
+// in place, so each one needs an identity that survives a delete in the middle.
+// A stable id (never the vector index) is what lets a row keep its own widget
+// state instead of inheriting the deleted row's.
+inline std::string nextRowId() {
+    static std::atomic<std::uint64_t> counter{0};
+    return std::format("row-{}", counter.fetch_add(1, std::memory_order_relaxed));
+}
+
 inline std::vector<std::string> lines(std::string_view text) {
     std::vector<std::string> out;
     for (const auto part : std::views::split(text, '\n')) {
@@ -2481,21 +2492,28 @@ inline bool amount(std::string_view text, double &out) {
 // `model, in, out`; a half-typed row is kept as written rather than dropped,
 // because the editor commits on every keystroke and losing one would look like
 // a rejected edit. `parseModelPrices` is what refuses an incomplete row on save.
-inline std::vector<std::array<std::string, 3>> modelPriceRows(std::string_view text) {
-    std::vector<std::array<std::string, 3>> out;
+struct ModelPriceRow {
+    std::string id;
+    std::array<std::string, 3> fields{};
+
+    bool operator==(const ModelPriceRow &) const = default;
+};
+
+inline std::vector<ModelPriceRow> modelPriceRows(std::string_view text) {
+    std::vector<ModelPriceRow> out;
     for (const auto &line : lines(text)) {
-        std::array<std::string, 3> row{};
+        ModelPriceRow row{.id = nextRowId()};
         std::size_t slot = 0;
         for (const auto part : std::views::split(line, ',')) {
-            if (slot >= row.size()) {
+            if (slot >= row.fields.size()) {
                 break;
             }
             std::string item{part.begin(), part.end()};
             const auto first = item.find_first_not_of(" \t");
             const auto last = item.find_last_not_of(" \t");
-            row[slot++] = first == std::string::npos
-                              ? std::string{}
-                              : item.substr(first, last - first + 1);
+            row.fields[slot++] = first == std::string::npos
+                                     ? std::string{}
+                                     : item.substr(first, last - first + 1);
         }
         out.push_back(std::move(row));
     }
@@ -2504,9 +2522,10 @@ inline std::vector<std::array<std::string, 3>> modelPriceRows(std::string_view t
 
 // A row with no model is dropped: an empty row is what "+ Add model price"
 // creates, and it must not turn into a config entry named "".
-inline std::string joinModelPriceRows(const std::vector<std::array<std::string, 3>> &rows) {
+inline std::string joinModelPriceRows(const std::vector<ModelPriceRow> &rows) {
     std::string out;
-    for (const auto &row : rows) {
+    for (const auto &entry : rows) {
+        const auto &row = entry.fields;
         if (row[0].empty()) {
             continue;
         }
@@ -2722,11 +2741,36 @@ inline std::string joinStringList(const std::vector<std::string> &items) {
     return out;
 }
 
+// Index of the provider whose `id` matches, or npos. Editing by id rather than by
+// array position means a malformed (non-object) entry in `providers[]` can never
+// make an edit land on the wrong relay.
+inline std::size_t providerIndexById(std::string_view json, std::string_view id) {
+    constexpr auto kNone = std::numeric_limits<std::size_t>::max();
+    if (id.empty()) {
+        return kNone;
+    }
+    const Json root = Json::parse(json, nullptr, false);
+    if (root.is_discarded() || !root.is_object()) {
+        return kNone;
+    }
+    const Json &target = root.contains("config") && root["config"].is_object() ? root["config"] : root;
+    const auto providers = target.find("providers");
+    if (providers == target.end() || !providers->is_array()) {
+        return kNone;
+    }
+    for (std::size_t i = 0; i < providers->size(); ++i) {
+        if ((*providers)[i].is_object() && detail::text((*providers)[i], "id") == id) {
+            return i;
+        }
+    }
+    return kNone;
+}
+
 // Replaces one provider's editable fields in the redacted document. The `id`
 // stays as it was: it is the key the server matches a stored secret against, so
 // renaming the id would orphan the key. Every field the editor does not own is
 // left untouched.
-inline std::string editProvider(std::string_view json, std::size_t index,
+inline std::string editProvider(std::string_view json, std::string_view id,
                                 const ProviderDraft &edit, std::string &error) {
     error.clear();
     const Json root = Json::parse(json, nullptr, false);
@@ -2737,7 +2781,9 @@ inline std::string editProvider(std::string_view json, std::size_t index,
     Json out = root;
     Json &target = out.contains("config") ? out["config"] : out;
     auto providers = target.find("providers");
-    if (providers == target.end() || !providers->is_array() || index >= providers->size()) {
+    const std::size_t index = providerIndexById(json, id);
+    if (providers == target.end() || !providers->is_array() ||
+        index >= providers->size()) {
         error = tr({"No such provider", "没有这个中转站"});
         return std::string{json};
     }
@@ -2871,7 +2917,8 @@ inline std::string removeProvider(std::string_view json, std::string_view id, st
 }
 
 // One relay's raw entry, for the editor that wants the untouched object rather
-// than the parsed struct. Empty when the index is past the end.
+// than the parsed struct. Empty when the index is past the end or the entry is
+// not an object.
 inline Json providerEntryAt(std::string_view json, std::size_t index) {
     const Json root = Json::parse(json, nullptr, false);
     if (root.is_discarded() || !root.is_object()) {
@@ -2879,7 +2926,8 @@ inline Json providerEntryAt(std::string_view json, std::size_t index) {
     }
     const Json &target = root.contains("config") && root["config"].is_object() ? root["config"] : root;
     const auto providers = target.find("providers");
-    if (providers == target.end() || !providers->is_array() || index >= providers->size()) {
+    if (providers == target.end() || !providers->is_array() || index >= providers->size() ||
+        !(*providers)[index].is_object()) {
         return Json::object();
     }
     return (*providers)[index];
@@ -4198,27 +4246,33 @@ inline std::vector<std::string> pluginFormValues(const std::vector<PluginField> 
     return out;
 }
 
-inline std::vector<std::pair<std::string, std::string>> pluginMapRows(
-    std::string_view text) {
-    std::vector<std::pair<std::string, std::string>> rows;
+struct PluginMapRowData {
+    std::string id;
+    std::pair<std::string, std::string> fields;
+
+    bool operator==(const PluginMapRowData &) const = default;
+};
+
+inline std::vector<PluginMapRowData> pluginMapRows(std::string_view text) {
+    std::vector<PluginMapRowData> rows;
     for (const std::string &line : detail::lines(text)) {
         const auto equals = line.find('=');
         if (equals == std::string::npos) {
-            rows.emplace_back(line, std::string{});
+            rows.push_back({detail::nextRowId(), {line, std::string{}}});
         } else {
-            rows.emplace_back(detail::trim(std::string_view{line}.substr(0, equals)),
-                              detail::trim(std::string_view{line}.substr(equals + 1)));
+            rows.push_back({detail::nextRowId(),
+                            {detail::trim(std::string_view{line}.substr(0, equals)),
+                             detail::trim(std::string_view{line}.substr(equals + 1))}});
         }
     }
     return rows;
 }
 
-inline std::string joinPluginMapRows(
-    const std::vector<std::pair<std::string, std::string>> &rows) {
+inline std::string joinPluginMapRows(const std::vector<PluginMapRowData> &rows) {
     std::string out;
-    for (const auto &[key, value] : rows) {
+    for (const auto &row : rows) {
         if (!out.empty()) out += "\n";
-        out += key + "=" + value;
+        out += row.fields.first + "=" + row.fields.second;
     }
     return out;
 }

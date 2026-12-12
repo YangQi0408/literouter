@@ -253,6 +253,19 @@ int main() {
             if (entry.value("id", "") == "model-map") curated = true;
         }
         LR_CHECK_MSG(curated, "the pinned Magpie entries survive offline");
+
+        // A built-in install has to leave the same .gale-meta.json the live path
+        // writes, or the console cannot show its provenance and the update
+        // policy falls back to defaults.
+        const auto builtin = post("/__gale/plugins/market/install", {{"id", "example-provider"}});
+        LR_CHECK_MSG(builtin && builtin->status == 201, desc(builtin));
+        if (builtin && builtin->status == 201) {
+            const auto stored = meta("example-provider");
+            LR_CHECK_MSG(stored.is_object() && !stored.empty(), "a built-in install writes meta");
+            LR_CHECK_EQ(stored.value("official", false), true);
+            LR_CHECK_MSG(!stored.value("version", "").empty(), "meta records a version");
+            LR_CHECK_EQ(stored.value("pinned", true), false);
+        }
         index_url.assign(base + "/dist/index.json");
         tagged_url.assign(base + "/dist/tagged.json");
     }

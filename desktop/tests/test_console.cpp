@@ -334,7 +334,7 @@ int main() {
         const auto before = parsePage(1, 200, providerDocument());
         ProviderDraft draft = draftOf(before.providers[0]);
         draft.name = "Renamed";
-        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        const std::string edited = editProvider(providerDocument(), "primary", draft, error);
         LR_CHECK_MSG(error.empty(), "the edit succeeds");
         const auto page = parsePage(1, 200, edited);
         LR_CHECK_MSG(page.valid, "the edited document is still a config");
@@ -367,13 +367,74 @@ int main() {
         std::string error;
         ProviderDraft draft;
         draft.name = "Nope";
-        const std::string unchanged = editProvider(providerDocument(), 9, draft, error);
-        LR_CHECK_MSG(!error.empty(), "an out-of-range index is an error");
+        const std::string unchanged = editProvider(providerDocument(), "nope", draft, error);
+        LR_CHECK_MSG(!error.empty(), "an unknown id is an error");
         LR_CHECK_EQ(unchanged, providerDocument());
 
-        const std::string not_a_config = editProvider(R"({"plugins":[]})", 0, draft, error);
+        const std::string not_a_config = editProvider(R"({"plugins":[]})", "primary", draft, error);
         LR_CHECK_MSG(!error.empty(), "a document with no providers is an error");
         LR_CHECK_EQ(not_a_config, std::string{R"({"plugins":[]})"});
+    }
+
+    LR_GROUP("a provider is matched by id, so a malformed entry cannot mis-target an edit");
+    {
+        // A non-object first entry used to shift every index by one. Editing by
+        // id keeps the target correct and leaves the malformed entry alone.
+        const std::string document = R"({
+  "config": {
+    "providers": [
+      "not-an-object",
+      {"id": "primary", "name": "Primary", "base_url": "https://relay.example/v1"},
+      {"id": "backup", "name": "Backup", "base_url": "https://backup.example/v1"}
+    ]
+  }
+})";
+        LR_CHECK_EQ(providerIndexById(document, "primary"), std::size_t{1});
+        LR_CHECK_EQ(providerIndexById(document, "backup"), std::size_t{2});
+        LR_CHECK_EQ(providerIndexById(document, "missing"),
+                    std::numeric_limits<std::size_t>::max());
+        LR_CHECK_EQ(providerIndexById(document, ""), std::numeric_limits<std::size_t>::max());
+
+        std::string error;
+        ProviderDraft draft;
+        draft.name = "Renamed";
+        draft.base_url = "https://backup.example/v1";
+        const std::string edited = editProvider(document, "backup", draft, error);
+        LR_CHECK_MSG(error.empty(), error);
+        const auto after = Json::parse(edited);
+        LR_CHECK_EQ(after["config"]["providers"][2]["name"].get<std::string>(),
+                    std::string{"Renamed"});
+        LR_CHECK_EQ(after["config"]["providers"][1]["name"].get<std::string>(),
+                    std::string{"Primary"});
+        LR_CHECK_MSG(after["config"]["providers"][0].is_string(),
+                     "the malformed entry is carried through untouched");
+    }
+
+    LR_GROUP("editor rows keep a stable id so deleting one does not shift widget state");
+    {
+        // The row id is the HuxerUI key. It must survive the delete of another
+        // row, and two rows must never share one.
+        auto prices = detail::modelPriceRows("a, 1, 2\nb, 3, 4\nc, 5, 6");
+        LR_CHECK_EQ(prices.size(), std::size_t{3});
+        if (prices.size() == 3) {
+            const std::string kept = prices[2].id;
+            LR_CHECK_MSG(!kept.empty(), "every row has an id");
+            LR_CHECK(prices[0].id != prices[1].id);
+            LR_CHECK(prices[1].id != prices[2].id);
+            prices.erase(prices.begin());
+            LR_CHECK_EQ(prices[1].id, kept);
+            LR_CHECK_EQ(detail::joinModelPriceRows(prices), std::string{"b, 3, 4\nc, 5, 6"});
+        }
+
+        auto maps = pluginMapRows("a=b\nc=d");
+        LR_CHECK_EQ(maps.size(), std::size_t{2});
+        if (maps.size() == 2) {
+            LR_CHECK(maps[0].id != maps[1].id);
+            const std::string kept = maps[1].id;
+            maps.erase(maps.begin());
+            LR_CHECK_EQ(maps[0].id, kept);
+            LR_CHECK_EQ(joinPluginMapRows(maps), std::string{"c=d"});
+        }
     }
 
     // ── 8. save replies ────────────────────────────────────────────────────
@@ -1044,7 +1105,7 @@ int main() {
         LR_CHECK_EQ(draft.models, std::string{"openai/gpt-4o\ngpt-4o-mini"});
         // Saving the draft back unchanged must not invent or drop anything.
         std::string error;
-        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        const std::string edited = editProvider(providerDocument(), "primary", draft, error);
         LR_CHECK_MSG(error.empty(), "an untouched draft saves");
         const auto after = parsePage(1, 200, edited);
         LR_CHECK_EQ(after.providers[0].models.size(), std::size_t{2});
@@ -1076,7 +1137,7 @@ int main() {
         draft.note = "primary relay";
         draft.chat_path = "/v1/messages";
         std::string error;
-        const std::string edited = editProvider(providerDocument(), 0, draft, error);
+        const std::string edited = editProvider(providerDocument(), "primary", draft, error);
         LR_CHECK_MSG(error.empty(), "a full draft saves");
         const auto document = Json::parse(edited)["config"]["providers"][0];
         LR_CHECK_EQ(document["name"].get<std::string>(), std::string{"Edited"});
@@ -1102,7 +1163,7 @@ int main() {
         ProviderDraft cleared = draft;
         cleared.chat_path.clear();
         cleared.note.clear();
-        const std::string cleared_doc = editProvider(providerDocument(), 0, cleared, error);
+        const std::string cleared_doc = editProvider(providerDocument(), "primary", cleared, error);
         LR_CHECK_MSG(error.empty(), "clearing optional fields saves");
         const auto after = Json::parse(cleared_doc)["config"]["providers"][0];
         LR_CHECK_MSG(!after.contains("chat_path"), "an emptied path is removed");
@@ -1116,32 +1177,32 @@ int main() {
         std::string error;
 
         draft.weight = "0";
-        LR_CHECK_EQ(editProvider(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_EQ(editProvider(providerDocument(), "primary", draft, error), providerDocument());
         LR_CHECK_MSG(!error.empty(), "a zero weight is refused");
         LR_CHECK_MSG(error.contains("weight"), "the message names the field");
 
         draft = draftOf(page.providers[0]);
         draft.base_url = "relay.example/v1";
-        LR_CHECK_EQ(editProvider(providerDocument(), 0, draft, error), providerDocument());
+        LR_CHECK_EQ(editProvider(providerDocument(), "primary", draft, error), providerDocument());
         LR_CHECK_MSG(error.find("http") != std::string::npos, "the message says what is missing");
 
         draft = draftOf(page.providers[0]);
         draft.protocol = "openaii";
-        const std::string refused = editProvider(providerDocument(), 0, draft, error);
+        const std::string refused = editProvider(providerDocument(), "primary", draft, error);
         LR_CHECK_EQ(refused, providerDocument());
         LR_CHECK_MSG(error.contains("openaii"), "an unknown protocol is named");
         // A plugin protocol is legitimate and must not be rejected by the
         // closed-set check: relays backed by a JS plugin use this prefix.
         draft.protocol = "plugin:js-my-plugin";
         error.clear();
-        const std::string plugin_doc = editProvider(providerDocument(), 0, draft, error);
+        const std::string plugin_doc = editProvider(providerDocument(), "primary", draft, error);
         LR_CHECK_MSG(error.empty(), "a plugin protocol passes the check");
         LR_CHECK_EQ(Json::parse(plugin_doc)["config"]["providers"][0]["protocol"]
                         .get<std::string>(),
                     std::string{"plugin:js-my-plugin"});
         draft = draftOf(page.providers[0]);
         draft.headers = "not a header line";
-        LR_CHECK_MSG(!editProvider(providerDocument(), 0, draft, error).empty(), "returns a document");
+        LR_CHECK_MSG(!editProvider(providerDocument(), "primary", draft, error).empty(), "returns a document");
         LR_CHECK_MSG(!error.empty(), "a header without a colon is refused");
     }
 
@@ -1659,14 +1720,17 @@ int main() {
         LR_CHECK(!validPluginId("Bad"));
         LR_CHECK(!validPluginId("bad.id"));
 
-        const std::vector<std::pair<std::string, std::string>> rows{
-            {"gpt-4o", "big"}, {"claude", "sonnet"}};
+        const std::vector<PluginMapRowData> rows{
+            {.id = "r1", .fields = {"gpt-4o", "big"}},
+            {.id = "r2", .fields = {"claude", "sonnet"}}};
         const std::string joined = joinPluginMapRows(rows);
         LR_CHECK_EQ(joined, std::string{"gpt-4o=big\nclaude=sonnet"});
-        LR_CHECK(pluginMapRows(joined) == rows);
+        LR_CHECK(pluginMapRows(joined).size() == rows.size());
+        LR_CHECK(pluginMapRows(joined)[0].fields == rows[0].fields);
+        LR_CHECK(pluginMapRows(joined)[1].fields == rows[1].fields);
         LR_CHECK_EQ(pluginMapRows("  a = b  \nc \n").size(), std::size_t{2});
-        LR_CHECK_EQ(pluginMapRows("  a = b  \n")[0].first, std::string{"a"});
-        LR_CHECK_EQ(pluginMapRows("  a = b  ")[0].second, std::string{"b"});
+        LR_CHECK_EQ(pluginMapRows("  a = b  \n")[0].fields.first, std::string{"a"});
+        LR_CHECK_EQ(pluginMapRows("  a = b  ")[0].fields.second, std::string{"b"});
 
         const std::string flat = R"({"gpt-4o":"big","keep_upstream_name":false})";
         const auto normalized = Json::parse(normalizeModelMapOptions(flat));
@@ -1680,11 +1744,12 @@ int main() {
         // config entry named "". The save path is what refuses a real mistake.
         const auto price_rows = detail::modelPriceRows("gpt-4o, 2.5, 10\nclaude, , 3");
         LR_CHECK_EQ(price_rows.size(), std::size_t{2});
-        LR_CHECK_EQ(price_rows[0][0], std::string{"gpt-4o"});
-        LR_CHECK_EQ(price_rows[0][1], std::string{"2.5"});
-        LR_CHECK_EQ(price_rows[1][1], std::string{});
+        LR_CHECK_EQ(price_rows[0].fields[0], std::string{"gpt-4o"});
+        LR_CHECK_EQ(price_rows[0].fields[1], std::string{"2.5"});
+        LR_CHECK_EQ(price_rows[1].fields[1], std::string{});
         LR_CHECK_EQ(detail::joinModelPriceRows(price_rows), std::string{"gpt-4o, 2.5, 10\nclaude, 0, 3"});
-        LR_CHECK_EQ(detail::joinModelPriceRows({{"", "1", "2"}}), std::string{});
+        LR_CHECK_EQ(detail::joinModelPriceRows({{.id = "x", .fields = {"", "1", "2"}}}),
+                    std::string{});
         LR_CHECK_EQ(detail::joinModelPriceRows({}), std::string{});
         LR_CHECK_EQ(detail::modelPriceRows("").size(), std::size_t{0});
         // The mapping dialog's search box: a proposal is found by its route

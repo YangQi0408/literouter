@@ -4322,6 +4322,10 @@ ProxyServer::ProxyServer() : impl_(std::make_unique<Impl>()) {}
 
 ProxyServer::~ProxyServer() {
     stop();
+    // Belt and braces: stop() returns early when it already ran, so join the
+    // plugin update worker here too — it must never outlive the plugins it
+    // touches.
+    if (impl_) impl_->stopPluginUpdates();
 }
 
 bool ProxyServer::running() const {
@@ -4390,6 +4394,10 @@ std::expected<void, std::string> ProxyServer::start(const AppConfig &config) {
         }
     }
     impl_->stopping.store(false);
+    // A restarted server must run its periodic plugin checks again: the previous
+    // stop() left this flag set, and startPluginUpdates() would then spin up a
+    // worker that exits on its first tick.
+    impl_->plugin_update_stop.store(false, std::memory_order_relaxed);
 
     if (config.server.tls_cert_file.empty()) {
         impl_->server = std::make_unique<h::Server>();

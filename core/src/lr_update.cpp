@@ -1341,7 +1341,19 @@ std::expected<UpdateInfo, std::string> checkForUpdate(const UpdateCheckOptions &
         auto sig_text = fetchText(sig_url, "text/plain", options.timeout_sec);
         if (!sums_text || !sig_text) {
             // Older releases before signing was enabled may not carry SHA256SUMS.sig.
-            return {};
+            // Only an explicit 404 may be tolerated; timeouts, TLS errors, 403 and 5xx
+            // must fail so a transient network error cannot silently downgrade a
+            // signed release to an unverified download.
+            const bool missing_sums = !sums_text &&
+                                      sums_text.error().find("HTTP 404") != std::string::npos;
+            const bool missing_sig = !sig_text &&
+                                     sig_text.error().find("HTTP 404") != std::string::npos;
+            if (missing_sums || missing_sig) {
+                return {};
+            }
+            return std::unexpected(std::format(
+                "cannot fetch release signature metadata: {}",
+                !sums_text ? sums_text.error() : sig_text.error()));
         }
         if (auto verified = verifyEd25519Signature(*sums_text, *sig_text, pubkey_b64); !verified) {
             return std::unexpected(
@@ -1509,11 +1521,12 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
     if (!info.signature_verified && !info.asset.sha256_url.empty()) {
         auto sha_text = fetchText(info.asset.sha256_url, "text/plain", std::min(timeout_sec, 30));
         if (!sha_text) {
-            if (expected_sha.empty()) {
-                return std::unexpected(
-                    std::format("cannot fetch SHA-256 checksum: {}", sha_text.error()));
-            }
-        } else {
+            // A failed cross-check fetch must fail: skipping it silently would let a
+            // transient error downgrade the verification to the API digest alone.
+            return std::unexpected(
+                std::format("cannot fetch SHA-256 checksum: {}", sha_text.error()));
+        }
+        {
             auto parsed = parseSha256ChecksumText(*sha_text);
             if (!parsed) {
                 return std::unexpected(
@@ -1699,7 +1712,6 @@ std::expected<UpdateApplyResult, std::string> applyCliUpdate(
     std::error_code clean_ec;
     std::filesystem::remove(backup, clean_ec);
 #else
-    ::chmod(staged.c_str(), 0755);
     std::filesystem::rename(staged, current_executable, ec);
     if (ec) {
         std::error_code rm_ec;
@@ -1714,6 +1726,9 @@ std::expected<UpdateApplyResult, std::string> applyCliUpdate(
                 pathToUtf8(current_executable), ec.message(), pathToUtf8(verified_binary)),
         };
     }
+    // Apply the mode after the rename: a strict umask (e.g. 077) can strip the
+    // execute bits from the newly created destination.
+    ::chmod(current_executable.c_str(), 0755);
 #endif
 
     return UpdateApplyResult{
@@ -1736,7 +1751,6 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     }
 
 #if defined(_WIN32)
-    (void)relaunch_args;
     const std::filesystem::path install_dir = current_executable.parent_path();
     const bool has_uninstaller =
         !install_dir.empty() && std::filesystem::is_regular_file(install_dir / "unins000.exe", ec);
@@ -1756,21 +1770,34 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
                     << "set \"PID=%~1\"\r\n"
                     << "set \"SETUP=%~2\"\r\n"
                     << "set \"APP=%~3\"\r\n"
+                    << "shift 3\r\n"
+                    << "set \"APPARGS=\"\r\n"
+                    << ":collect_args\r\n"
+                    << "if \"%~1\"==\"\" goto args_done\r\n"
+                    << "set APPARGS=%APPARGS% \"%~1\"\r\n"
+                    << "shift\r\n"
+                    << "goto collect_args\r\n"
+                    << ":args_done\r\n"
                     << "for /L %%i in (1,1,40) do (\r\n"
                     << "  tasklist /FI \"PID eq %PID%\" 2>NUL | find \"%PID%\" >NUL || goto run_setup\r\n"
                     << "  ping -n 2 127.0.0.1 >NUL\r\n"
                     << ")\r\n"
                     << ":run_setup\r\n"
                     << "\"%SETUP%\" /SP- /SILENT /NORESTART /CLOSEAPPLICATIONS\r\n"
-                    << "if exist \"%APP%\" start \"\" \"%APP%\" --serve\r\n"
+                    << "if exist \"%APP%\" start \"\" \"%APP%\" %APPARGS%\r\n"
                     << "del \"%~f0\" >NUL 2>&1\r\n";
             }
         }
         if (std::filesystem::is_regular_file(helper, ec)) {
+            std::wstring extra_args;
+            for (const auto &arg : relaunch_args) {
+                extra_args += L" \"" + std::wstring(arg.begin(), arg.end()) + L"\"";
+            }
             const std::wstring cmdline =
                 L"cmd.exe /c \"\"" + helper.wstring() + L"\" " +
                 std::to_wstring(::GetCurrentProcessId()) + L" \"" +
-                verified_artifact.wstring() + L"\" \"" + current_executable.wstring() + L"\"\"";
+                verified_artifact.wstring() + L"\" \"" + current_executable.wstring() + L"\"" +
+                extra_args + L"\"";
             std::wstring mutable_cmd = cmdline;
             STARTUPINFOW si{};
             si.cb = sizeof(si);
@@ -1815,7 +1842,6 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
     };
 
 #elif defined(__APPLE__)
-    (void)relaunch_args;
     // Locate enclosing gale.app bundle: <bundle>/Contents/MacOS/<exe>.
     std::filesystem::path bundle;
     if (!current_executable.empty()) {
@@ -1882,6 +1908,7 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
             << "staging=\"$4\"\n"
             << "relaunch=\"$5\"\n"
             << "self=\"$0\"\n"
+            << "shift 5\n"
             << "i=0\n"
             << "while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 150 ]; do\n"
             << "  sleep 0.2\n"
@@ -1897,14 +1924,19 @@ std::expected<UpdateApplyResult, std::string> applyDesktopUpdate(
             << "fi\n"
             << "rm -rf \"$backup\" \"$staging\" \"$self\"\n"
             << "if [ \"$relaunch\" = \"1\" ]; then\n"
-            << "  /usr/bin/open -a \"$target\" >/dev/null 2>&1 || true\n"
+            << "  /usr/bin/open -a \"$target\" --args \"$@\" >/dev/null 2>&1 || true\n"
             << "fi\n";
     }
     ::chmod(helper.c_str(), 0700);
 
-    if (!spawnDetachedSh(helper, {std::to_string(::getpid()), pathToUtf8(bundle),
-                                  pathToUtf8(extracted_app), pathToUtf8(staging),
-                                  relaunch ? "1" : "0"})) {
+    std::vector<std::string> macHelperArgs{std::to_string(::getpid()), pathToUtf8(bundle),
+                                          pathToUtf8(extracted_app), pathToUtf8(staging),
+                                          relaunch ? "1" : "0"};
+    for (const auto &arg : relaunch_args) {
+        macHelperArgs.push_back(arg);
+    }
+
+    if (!spawnDetachedSh(helper, macHelperArgs)) {
         std::filesystem::remove(helper, ec);
         std::filesystem::remove_all(staging, ec);
         return std::unexpected("failed to launch macOS update helper");

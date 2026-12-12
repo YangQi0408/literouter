@@ -389,6 +389,7 @@ int main() {
         MockReleaseServer mock;
         LR_CHECK(mock.start());
         bool serve_bad_sig = false;
+        int sig_fetch_status = 0;  // 0 = serve the signature, otherwise this HTTP status
         bool return_504_on_web = true;
         bool hit_api_route = false;
 
@@ -410,6 +411,11 @@ int main() {
             res.set_content(sums, "text/plain");
         });
         mock.server.Get("/web/SHA256SUMS.sig", [&](const httplib::Request &, httplib::Response &res) {
+            if (sig_fetch_status != 0) {
+                res.status = sig_fetch_status;
+                res.set_content("signature unavailable", "text/plain");
+                return;
+            }
             res.set_content(serve_bad_sig ? bad_sig : good_sig, "text/plain");
         });
         mock.server.Get("/web/" + cli_asset, [&](const httplib::Request &, httplib::Response &res) {
@@ -455,6 +461,41 @@ int main() {
         serve_bad_sig = true;
         const auto bad_checked = checkForUpdate(opts);
         LR_CHECK_MSG(!bad_checked.has_value(), "bad SHA256SUMS.sig must be refused");
+        serve_bad_sig = false;
+
+        // A signature fetch that fails for any reason other than an explicit
+        // 404 (here: 500) must fail the check rather than silently downgrade to
+        // an unsigned release. A transient network error is not "pre-signing".
+        sig_fetch_status = 500;
+        const auto sig_500 = checkForUpdate(opts);
+        LR_CHECK_MSG(!sig_500.has_value(), "a non-404 signature fetch failure must fail");
+
+        // An explicit 404 on the signature is the pre-signing legacy release and
+        // stays tolerated.
+        sig_fetch_status = 404;
+        const auto sig_404 = checkForUpdate(opts);
+        LR_CHECK_MSG(sig_404.has_value(), sig_404 ? "" : sig_404.error());
+        if (sig_404) {
+            LR_CHECK(!sig_404->signature_verified);
+        }
+        sig_fetch_status = 0;
+
+        // A failed .sha256 cross-check when the signature was not verified must
+        // fail too: skipping it would leave only the API digest.
+        {
+            UpdateInfo unverified;
+            unverified.tag = "v9.8.0";
+            unverified.latest_version = "9.8.0";
+            unverified.current_version = "0.0.1";
+            unverified.platform = platform;
+            unverified.asset_available = true;
+            unverified.asset.name = cli_asset;
+            unverified.asset.download_url = mock.url() + "/web/" + cli_asset;
+            unverified.asset.sha256 = expected_sha;
+            unverified.asset.sha256_url = mock.url() + "/missing/" + cli_asset + ".sha256";
+            const auto res = downloadAndVerifyUpdate(unverified, dir / "nosums", {}, 15);
+            LR_CHECK_MSG(!res.has_value(), "a failed .sha256 fetch must fail the download");
+        }
 
         // Invalid channel name must be refused.
         opts.channel = "nightly-invalid";
