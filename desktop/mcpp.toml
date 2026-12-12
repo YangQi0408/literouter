@@ -13,7 +13,7 @@
 [package]
 namespace = "gale"
 name = "desktop"
-version = "0.8.1"
+version = "0.8.2"
 standard = "c++23"
 license = "Apache-2.0"
 mcpp = ">=2026.11.27.1"

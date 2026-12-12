@@ -5,6 +5,19 @@
 
 ---
 
+## [0.8.2] - 2026-12-12
+
+详细说明见 [docs/release-notes/v0.8.2.md](docs/release-notes/v0.8.2.md)。
+
+### Changed
+- **迁移至 `gale-labs` 组织**：将自更新端点、GitHub SLSA 构建证明校验仓库、插件市场源（`gale-labs/gale-plugins`）、jsDelivr 可信仓库白名单、Docker 镜像（`ghcr.io/gale-labs/gale`）、macOS Bundle ID / LaunchAgent 标识（`io.github.gale-labs.gale`）以及安装/打包脚本与文档全面切换至 `gale-labs`。
+- **桌面依赖升级与 CI 优化**：桌面端升级 HuxerUI 至 `v0.6.0` 并移除临时 MSVC STL 补丁；CI 合并工作区构建并跳过纯文档改动的无效构建。
+
+### Docs
+- **补充桌面端截图与首次启动说明**：在 `README.md` / `README_en.md` 中新增桌面控制台截图，以及 macOS quarantine 与 Windows SmartScreen 的首次运行指引。
+
+---
+
 ## [0.8.1] - 2026-12-12
 
 详细说明见 [docs/release-notes/v0.8.1.md](docs/release-notes/v0.8.1.md)。
