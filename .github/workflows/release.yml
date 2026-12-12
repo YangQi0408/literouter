@@ -191,22 +191,6 @@ jobs:
           mcpp build -p core --release
           mcpp build -p cli --release
 
-      # The desktop app. It links core, so it builds after it; it also needs the
-      # graphics closure HuxerUI pulls (GLFW, OpenGL, freetype, libpng, glib).
-      #
-      # Desktop artifacts are advertised on every release platform; their build
-      # is therefore a release requirement, not an optional green-workflow skip.
-      # Same temporary patch as ci.yml, and for the same reason: windows-latest
-      # moved its MSVC STL to 14.52.37025, where a defaulted operator== on a
-      # 24-byte type sends std::ranges::find down _Find_vectorized, whose
-      # static_assert admits only 1/2/4/8-byte elements. HuxerUI 0.5.5 has that
-      # shape. Drop this once the pinned rev contains HuxerUI#219.
-      - name: Patch HuxerUI for MSVC STL (Windows, temporary)
-        if: runner.os == 'Windows'
-        run: |
-          mcpp fetch -p desktop
-          python scripts/patch_huxerui_msvc.py
-
       - name: Build desktop app
         id: desktop
         run: mcpp build -p desktop --release

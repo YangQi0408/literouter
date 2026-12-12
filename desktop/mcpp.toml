@@ -25,7 +25,7 @@ default = "llvm@22.1.8"
 # Pinned to a commit rather than a tag: the tray and window APIs this drives are
 # the parts still moving in 0.5.x, and a floating tag would make a build
 # unreproducible without warning.
-huxerui = { git = "https://github.com/HuxerUI/HuxerUI.git", rev = "f52ce2e05427740d3348ccb21885c50ad290370d" }
+huxerui = { git = "https://github.com/HuxerUI/HuxerUI.git", rev = "3dd5333c73301ba856cb43714567979bf3969b47" }
 nlohmann.json = "3.12.0"
 
 [dependencies.gale]

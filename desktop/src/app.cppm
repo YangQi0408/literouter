@@ -300,8 +300,14 @@ Task<Reply> send(HttpClient &http, std::string key, HttpMethod method, std::stri
         reply.transport_error = result.Error().message;
         co_return reply;
     }
-    reply.status = result.Value().status_code;
-    reply.body = utf8(result.Value().body);
+    HttpResponse response = std::move(result.Value());
+    reply.status = response.StatusCode();
+    auto text = co_await response.ReadStringAsync();
+    if (!text.Succeeded()) {
+        reply.transport_error = text.Error().message;
+        co_return reply;
+    }
+    reply.body = std::move(text.Value());
     co_return reply;
 }
 
