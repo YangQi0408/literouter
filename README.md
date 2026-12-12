@@ -11,6 +11,18 @@
 
 ---
 
+## 界面预览
+
+| 概览（实时遥测与流量趋势） | 中转站管理 |
+|---|---|
+| ![Gale Overview](docs/assets/overview.png) | ![Gale Providers](docs/assets/providers.png) |
+
+| 插件市场（动态索引、国内镜像与在线更新） |
+|---|
+| ![Gale Plugins](docs/assets/plugins.png) |
+
+---
+
 ## 什么是 gale？
 
 `gale` 是一个面向个人开发者的本地 AI 网关。它对外提供统一的本地端点（默认 `http://127.0.0.1:8787`），对内根据你配置的策略将请求分发至各个上游模型中转站与官方 API。它是单用户工具：同一把 `server.api_key` 保护模型与管理接口，不提供账户、权限组或配额分发。
@@ -45,9 +57,9 @@
 
 | 平台 | 下载 | 怎么用 |
 |---|---|---|
-| **macOS** (Apple Silicon，14+) | `gale-<版本>-macos-arm64-app.zip` | 解压，把 `gale.app` 拖进「应用程序」，双击；未公证版本需按系统提示允许打开 |
-| **Windows** (x86_64) | `gale-<版本>-windows-x86_64-setup.exe` | 运行安装程序，从开始菜单启动 |
-| **Linux** (x86_64) | `gale-<版本>-linux-x86_64.tar.gz` | 解压后运行其中的 `gale-desktop` |
+| **macOS** (Apple Silicon，14+) | `gale-<版本>-macos-arm64-app.zip` | 解压，把 `gale.app` 拖进「应用程序」；因未做 Apple 公证，首次打开前在终端执行 `xattr -dr com.apple.quarantine /Applications/gale.app` 即可双击运行 |
+| **Windows** (x86_64) | `gale-<版本>-windows-x86_64-setup.exe` | 运行安装程序（若出现 SmartScreen 提示，点「更多信息 → 仍要运行」），安装后从开始菜单启动 |
+| **Linux** (x86_64) | `gale-<版本>-linux-x86_64.tar.gz` | 一键安装：`curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`，或解压后运行 `gale-desktop` |
 
 启动后，网关在**同一进程内**起跑，控制台就是应用自己的原生窗口，图标同时进入系统托盘。默认监听 `http://127.0.0.1:8787`；端口 `0` 与 HTTPS 使用实际端口及协议。**不需要浏览器**，也不再有网页界面。
 
@@ -55,7 +67,7 @@
 
 Linux 发布包的 `gale-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
-`v0.7.0` 基于 Material Design 3 全面重构原生桌面控制台，新增浅色/深色主题与 EN/中文运行期实时切换、开关与分段选项即时保存、Canvas 流量趋势图、结构化路由与自动映射建议，以及六分区设置与 Linux GSettings 启动修复。升级说明见 [v0.7.0](docs/release-notes/v0.7.0.md)，验证步骤见[构建和打包手册](scripts/README.md)。
+`v0.8.1` 基于 Material Design 3 原生桌面控制台，内置 Ed25519 签名 + GitHub SLSA 构建证明校验的自更新引擎（支持 `every`/`stable`/`daily` 通道、自定义镜像前缀与 504 回退）、一键「国内镜像」（jsDelivr）、以及由 [`YangQi0408/gale-plugins`](https://github.com/YangQi0408/gale-plugins) 驱动的动态插件市场与按插件粒度自动更新。详见 [v0.8.1](docs/release-notes/v0.8.1.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
 托盘菜单只有两项：
 

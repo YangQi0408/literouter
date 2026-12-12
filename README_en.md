@@ -11,6 +11,18 @@
 
 ---
 
+## Screenshots
+
+| Overview (Live Telemetry & Traffic Trend) | Relays / Providers |
+|---|---|
+| ![Gale Overview](docs/assets/overview.png) | ![Gale Providers](docs/assets/providers.png) |
+
+| Plugin Marketplace (Dynamic Index, China Mirror & Auto-Update) |
+|---|
+| ![Gale Plugins](docs/assets/plugins.png) |
+
+---
+
 ## What is gale?
 
 `gale` is a local AI gateway for individual developers. It provides a single local endpoint (default `http://127.0.0.1:8787`) while dispatching requests across upstream relays and official APIs. It is a single-user tool: one `server.api_key` protects both model and management endpoints, with no accounts, permission groups or quota distribution.
@@ -45,9 +57,9 @@ Download the file for your platform from [GitHub Releases](https://github.com/Ya
 
 | Platform | Download | How to run |
 |---|---|---|
-| **macOS** (Apple Silicon, 14+) | `gale-<version>-macos-arm64-app.zip` | Unzip, drag into Applications, double-click; allow an unnotarized build through the OS prompt |
-| **Windows** (x86_64) | `gale-<version>-windows-x86_64-setup.exe` | Run the installer, launch from the Start menu |
-| **Linux** (x86_64) | `gale-<version>-linux-x86_64.tar.gz` | Unzip and run the `gale-desktop` inside |
+| **macOS** (Apple Silicon, 14+) | `gale-<version>-macos-arm64-app.zip` | Unzip, drag `gale.app` into Applications; for an unnotarized build, run `xattr -dr com.apple.quarantine /Applications/gale.app` once before double-clicking |
+| **Windows** (x86_64) | `gale-<version>-windows-x86_64-setup.exe` | Run the installer (if SmartScreen prompts, click **More info → Run anyway**), then launch from the Start menu |
+| **Linux** (x86_64) | `gale-<version>-linux-x86_64.tar.gz` | One-line install: `curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`, or extract and run `gale-desktop` |
 
 On launch the gateway starts **in the same process**, the console opens as the app's own native window, and an icon appears in the tray. The default listener is `http://127.0.0.1:8787`; port `0` and HTTPS use the actual port and scheme. **No browser is involved**, and there is no web page.
 
@@ -55,7 +67,7 @@ On launch the gateway starts **in the same process**, the console opens as the a
 
 On Linux, `gale-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
-`v0.7.0` rebuilds the native desktop console on Material Design 3 with runtime Light/Dark theme switching, runtime English/Chinese switching, instant-save toggles and editors, a Canvas traffic chart, structured route mapping, a six-section Settings view, and a Linux GSettings schema lookup fix. See [v0.7.0 upgrade notes](docs/release-notes/v0.7.0.md) and the [packaging guide](scripts/README.md).
+`v0.8.1` ships the Material Design 3 native desktop console, built-in self-update verified with Ed25519 signatures and GitHub SLSA build attestations (`every`/`stable`/`daily` channels, custom mirror prefix, 504 Asset API fallback), one-click China mirror (jsDelivr), and a dynamic plugin marketplace backed by [`YangQi0408/gale-plugins`](https://github.com/YangQi0408/gale-plugins) with per-plugin auto-update. See [v0.8.1 release notes](docs/release-notes/v0.8.1.md) and the [packaging guide](scripts/README.md).
 
 The tray menu has two entries:
 
