@@ -67,7 +67,7 @@ On launch the gateway starts **in the same process**, the console opens as the a
 
 On Linux, `gale-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
-`v0.8.2` ships the Material Design 3 native desktop console, built-in self-update verified with Ed25519 signatures and GitHub SLSA build attestations (`every`/`stable`/`daily` channels, custom mirror prefix, 504 Asset API fallback), one-click China mirror (jsDelivr), a dynamic plugin marketplace backed by [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) with per-plugin auto-update, and migrated `gale-labs` organization endpoints. See [v0.8.2 release notes](docs/release-notes/v0.8.2.md) and the [packaging guide](scripts/README.md).
+`v0.8.3` ships the Material Design 3 native desktop console, built-in self-update verified with Ed25519 signatures and GitHub SLSA build attestations (`every`/`stable`/`daily` channels, custom mirror prefix, 504 Asset API fallback), one-click China mirror (jsDelivr), a dynamic plugin marketplace backed by [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) with per-plugin auto-update, and migrated `gale-labs` organization endpoints. See [v0.8.3 release notes](docs/release-notes/v0.8.3.md) and the [packaging guide](scripts/README.md).
 
 The tray menu has two entries:
 

@@ -67,7 +67,7 @@
 
 Linux 发布包的 `gale-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
-`v0.8.2` 基于 Material Design 3 原生桌面控制台，内置 Ed25519 签名 + GitHub SLSA 构建证明校验的自更新引擎（支持 `every`/`stable`/`daily` 通道、自定义镜像前缀与 504 回退）、一键「国内镜像」（jsDelivr）、以及由 [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) 驱动的动态插件市场与按插件粒度自动更新，并将仓库与更新/插件源统一迁移至 `gale-labs` 组织。详见 [v0.8.2](docs/release-notes/v0.8.2.md)，验证步骤见[构建和打包手册](scripts/README.md)。
+`v0.8.3` 基于 Material Design 3 原生桌面控制台，内置 Ed25519 签名 + GitHub SLSA 构建证明校验的自更新引擎（支持 `every`/`stable`/`daily` 通道、自定义镜像前缀与 504 回退）、一键「国内镜像」（jsDelivr）、以及由 [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) 驱动的动态插件市场与按插件粒度自动更新，并将仓库与更新/插件源统一迁移至 `gale-labs` 组织。详见 [v0.8.3](docs/release-notes/v0.8.3.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
 托盘菜单只有两项：
 

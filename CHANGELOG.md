@@ -5,6 +5,18 @@
 
 ---
 
+## [0.8.3] - 2026-12-12
+
+详细说明见 [docs/release-notes/v0.8.3.md](docs/release-notes/v0.8.3.md)。
+
+### Fixed
+- **桌面端「发现模型」HTTP 422 修复**：修正 `inlineProbeRequest()` 多包一层 `"provider"` 导致的请求格式错位；`POST /__gale/probe` 现在同时兼容平铺 provider 对象与 `{"provider": {...}}` 包装格式，并在显式传入已有中转站 `id` 且字段脱敏置空时自动回填服务端保存的 `api_key`、AWS 凭据与敏感请求头；`formatProbe()` 在非 200 响应时透出校验问题或服务端错误原因。
+- **桌面端中转站卡片高度自适应修复**：双列中转站网格由 `CrossAxisAlignment::Stretch` 改为 `CrossAxisAlignment::Start`，并将协议/分组标签行改为 `Flow`，避免模型标签或分组徽章折行时卡片高度被外层锁死导致底部「探测 / 复制 / 编辑 / 删除」按钮溢出卡片边界，同时更新文档示例截图。
+- **桌面端插件安装 201 状态码兼容**：`Reply::ok()` 接受所有 HTTP 2xx 响应（兼容服务端安装接口返回的 `201 Created`），修复本地上传与插件市场安装成功后误报失败且不自动刷新的问题。
+- **Linux 打包脚本重试**：为 `scripts/stage_runtime_sources.py` 的上游源码包拉取补充网络错误重试机制。
+
+---
+
 ## [0.8.2] - 2026-12-12
 
 详细说明见 [docs/release-notes/v0.8.2.md](docs/release-notes/v0.8.2.md)。
