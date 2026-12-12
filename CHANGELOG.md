@@ -5,6 +5,18 @@
 
 ---
 
+## [0.8.1] - 2026-12-12
+
+详细说明见 [docs/release-notes/v0.8.1.md](docs/release-notes/v0.8.1.md)。
+
+### Fixed
+- **桌面端路由分组与表单状态修复**：修复新增/编辑路由时将目标类型切换为 `group` 或 `route` 会回弹并报错的问题；`ModelPriceRow` 与 `PluginMapRow` 改用稳定唯一 ID 作为 `.Key(...)`，避免删除中间行串改其它行数据；编辑中转站改按 `id` 匹配。
+- **桌面端错误反馈与交互修复**：自动映射 Apply、插件开关/更新、插件市场安装与设置行全部捕获并展示服务端拒绝原因；日志详情「开启请求体记录」正确跳转 Settings → Telemetry；「重置筛选」同步清空搜索框；OAuth 登录弹窗按 `provider:id` 设 Key 避免跨插件残留 callback。
+- **自更新安全加固与跨平台重启**：`verifySignedSumsIfPresent` 仅允许明确 `HTTP 404` 兼容旧版无签名发布，非 404 错误一律拒绝；未验签模式下 `.sha256` 获取失败不再跳过校验；Windows/macOS 桌面自更新重启正确保留 `relaunch_args`；POSIX CLI `chmod(0755)` 移至 `rename` 之后。
+- **插件生命周期与脚本/CI 修复**：离线内置安装补写 `.gale-meta.json`，`updatePlugin` 校验元数据写入结果；`ProxyServer::start()` 复位插件后台更新停止标志并确保析构安全 join；`install.sh --uninstall` 仅在目标目录不可写时要求 root；`channels.yml` 定时任务同步刷新 `stable.json`；`release.yml` 强制要求配置 `RELEASE_SIGNING_KEY` 并加入 Windows Defender 排除与发布构建树缓存。
+
+---
+
 ## [0.8.0] - 2026-12-11
 
 详细说明见 [docs/release-notes/v0.8.0.md](docs/release-notes/v0.8.0.md)。
