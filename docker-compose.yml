@@ -18,7 +18,7 @@ services:
     # Pin a version (`:0.5.1`) rather than tracking `:latest` if you want
     # upgrades to be a decision. To build locally anyway, use
     # `docker compose build` (see docs/*/deployment.md).
-    image: ghcr.io/yangqi0408/gale:latest
+    image: ghcr.io/gale-labs/gale:latest
     container_name: gale
     restart: unless-stopped
     # Published to the host's loopback on purpose. The admin API can read the

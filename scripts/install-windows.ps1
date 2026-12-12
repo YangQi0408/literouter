@@ -26,10 +26,10 @@ New-Item -ItemType Directory -Path $tempDir | Out-Null
 try {
     if ([string]::IsNullOrWhiteSpace($From)) {
         if ($Version -eq 'latest') {
-            $url = 'https://github.com/YangQi0408/gale/releases/latest/download/gale-windows-x86_64.exe'
+            $url = 'https://github.com/gale-labs/gale/releases/latest/download/gale-windows-x86_64.exe'
         } else {
             $tag = 'v' + $Version.TrimStart('v')
-            $url = "https://github.com/YangQi0408/gale/releases/download/$tag/gale-$tag-windows-x86_64.exe"
+            $url = "https://github.com/gale-labs/gale/releases/download/$tag/gale-$tag-windows-x86_64.exe"
         }
         $source = Join-Path $tempDir 'gale.exe'
         Write-Host "Downloading $url"

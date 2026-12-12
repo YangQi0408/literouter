@@ -8,7 +8,7 @@
 // location below is one the user can delete by hand without sudo:
 //
 //   Linux    $XDG_CONFIG_HOME/autostart/gale.desktop   (freedesktop)
-//   macOS    ~/Library/LaunchAgents/io.github.yangqi0408.gale.plist
+//   macOS    ~/Library/LaunchAgents/io.github.gale-labs.gale.plist
 //   Windows  %APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk
 //
 // Nothing here is called unless the user asks for it. The app never registers
@@ -332,7 +332,7 @@ namespace {
 // LaunchAgents load from this directory at login, for this user only. The
 // system-wide /Library/LaunchAgents and /Library/LaunchDaemons are the ones
 // that would need sudo, and are deliberately not used.
-std::string launchAgentLabel() { return "io.github.yangqi0408.gale"; }
+std::string launchAgentLabel() { return "io.github.gale-labs.gale"; }
 } // namespace
 
 inline std::string autostartPath() {

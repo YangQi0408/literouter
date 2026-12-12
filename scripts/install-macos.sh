@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="YangQi0408/gale"
+REPO="gale-labs/gale"
 PREFIX="${HOME}/.local"
 VERSION="latest"
 FROM=""

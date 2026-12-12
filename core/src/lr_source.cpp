@@ -24,8 +24,8 @@ constexpr std::string_view kDefaultGithubMirror = "https://gh-proxy.com";
 // GitHub repositories whose raw files jsDelivr mirrors byte-for-byte when the
 // China mirror switch is enabled.
 constexpr std::string_view kTrustedRawRepos[] = {
-    "YangQi0408/gale",
-    "YangQi0408/gale-plugins",
+    "gale-labs/gale",
+    "gale-labs/gale-plugins",
     "magpie-community/plugins",
 };
 

@@ -53,13 +53,13 @@
 
 ### 方式 1：桌面应用（推荐给个人用户）
 
-去 [GitHub Releases](https://github.com/YangQi0408/gale/releases) 下载对应平台的文件：
+去 [GitHub Releases](https://github.com/gale-labs/gale/releases) 下载对应平台的文件：
 
 | 平台 | 下载 | 怎么用 |
 |---|---|---|
 | **macOS** (Apple Silicon，14+) | `gale-<版本>-macos-arm64-app.zip` | 解压，把 `gale.app` 拖进「应用程序」；因未做 Apple 公证，首次打开前在终端执行 `xattr -dr com.apple.quarantine /Applications/gale.app` 即可双击运行 |
 | **Windows** (x86_64) | `gale-<版本>-windows-x86_64-setup.exe` | 运行安装程序（若出现 SmartScreen 提示，点「更多信息 → 仍要运行」），安装后从开始菜单启动 |
-| **Linux** (x86_64) | `gale-<版本>-linux-x86_64.tar.gz` | 一键安装：`curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`，或解压后运行 `gale-desktop` |
+| **Linux** (x86_64) | `gale-<版本>-linux-x86_64.tar.gz` | 一键安装：`curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`，或解压后运行 `gale-desktop` |
 
 启动后，网关在**同一进程内**起跑，控制台就是应用自己的原生窗口，图标同时进入系统托盘。默认监听 `http://127.0.0.1:8787`；端口 `0` 与 HTTPS 使用实际端口及协议。**不需要浏览器**，也不再有网页界面。
 
@@ -67,7 +67,7 @@
 
 Linux 发布包的 `gale-desktop` 是启动器，使用 `lib/desktop/` 下配套的加载器与共享库；请保留整个解压目录，不要只拷贝一个可执行文件。托盘图标需要 StatusNotifierWatcher（KDE，或 GNOME AppIndicator 扩展/支持托盘的面板）；没有托盘时关窗即退出进程。CLI 仍是独立可执行文件，不链接任何图形库，要求 glibc 2.38+。macOS 签名与公证是两件事，项目不把 ad-hoc/Developer ID 签名宣称为已公证。
 
-`v0.8.1` 基于 Material Design 3 原生桌面控制台，内置 Ed25519 签名 + GitHub SLSA 构建证明校验的自更新引擎（支持 `every`/`stable`/`daily` 通道、自定义镜像前缀与 504 回退）、一键「国内镜像」（jsDelivr）、以及由 [`YangQi0408/gale-plugins`](https://github.com/YangQi0408/gale-plugins) 驱动的动态插件市场与按插件粒度自动更新。详见 [v0.8.1](docs/release-notes/v0.8.1.md)，验证步骤见[构建和打包手册](scripts/README.md)。
+`v0.8.1` 基于 Material Design 3 原生桌面控制台，内置 Ed25519 签名 + GitHub SLSA 构建证明校验的自更新引擎（支持 `every`/`stable`/`daily` 通道、自定义镜像前缀与 504 回退）、一键「国内镜像」（jsDelivr）、以及由 [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) 驱动的动态插件市场与按插件粒度自动更新。详见 [v0.8.1](docs/release-notes/v0.8.1.md)，验证步骤见[构建和打包手册](scripts/README.md)。
 
 托盘菜单只有两项：
 
@@ -97,7 +97,7 @@ gale-desktop --autostart-status  # 只查询
 | 平台 | 位置 |
 |---|---|
 | Linux | `~/.config/autostart/gale.desktop` |
-| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.gale.plist` |
+| macOS | `~/Library/LaunchAgents/io.github.gale-labs.gale.plist` |
 | Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk` |
 
 **不写系统服务、不改 PATH、不开防火墙、不动注册表 Run 键。**
@@ -108,16 +108,16 @@ gale-desktop --autostart-status  # 只查询
 
 ```bash
 # 装到 /usr/local/bin（需要 sudo）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
 
 # 装到当前用户目录，不需要 root
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # 同时注册为 systemd 系统服务（Linux）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 
 # 卸载（保留配置与遥测数据）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 **支持平台**：Linux x86_64、macOS Apple Silicon。Intel Mac 会被明确拒绝（提示用 Rosetta 或自行编译）。
@@ -128,10 +128,10 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/instal
 
 ```powershell
 # 装到 %LOCALAPPDATA%\gale
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1)))
 
 # 同时注册为计划任务（登录自启）
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 如果你已经装了桌面应用，`--service` 这条路径仍然独立可用——它适合「不要托盘、开机就跑」的场景。
@@ -140,7 +140,7 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/instal
 
 ```bash
 # 官方镜像，发布时由 CI 打包，秒级完成
-docker pull ghcr.io/yangqi0408/gale:latest
+docker pull ghcr.io/gale-labs/gale:latest
 
 # 一行命令拉起（端口绑回环，配置与状态持久化）
 docker compose up -d

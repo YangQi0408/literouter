@@ -13,7 +13,7 @@
 # survive restarts.
 [Unit]
 Description=gale — local AI relay aggregator
-Documentation=https://github.com/YangQi0408/gale
+Documentation=https://github.com/gale-labs/gale
 After=network-online.target
 Wants=network-online.target
 

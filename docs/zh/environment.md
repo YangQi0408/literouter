@@ -17,13 +17,13 @@
 | `NO_PROXY` / `no_proxy` | 逗号分隔的直连名单（域名后缀、IP、CIDR），命中者不经过代理 | 未设置 (全部走代理) | 核心 |
 | `NO_COLOR` | 遵循 no-color.org 规范，设为非空值时禁用终端彩色输出 | 未设置 (开启彩色) | CLI |
 | `GALE_RELEASE_BASE` | 覆盖内置更新与安装脚本下载发布产物的镜像基址 | GitHub Releases 官方地址 | 核心 / 脚本 |
-| `GALE_UPDATE_API` | 覆盖内置更新查询最新版本元数据所用的 API 基址 | `https://api.github.com/repos/YangQi0408/gale` | 核心 |
+| `GALE_UPDATE_API` | 覆盖内置更新查询最新版本元数据所用的 API 基址 | `https://api.github.com/repos/gale-labs/gale` | 核心 |
 | `GALE_MIRRORS` | 设为 `on` / `1` / `cn` 时，为 GitHub 源启用兜底镜像前缀回退 | 未设置 (关闭) | 核心 |
 | `GALE_GITHUB_MIRROR` | 配合 `GALE_MIRRORS=on` 使用的自定义 GitHub 镜像前缀 | `https://gh-proxy.com` | 核心 |
 | `GALE_NO_UPDATE_CHECK` | 设为 `1` 时禁用桌面应用启动时的自动静默更新检查 | 未设置 (受 `server.check_updates` 控制) | 桌面端 |
-| `GALE_PLUGIN_INDEX_URL` | 覆盖插件市场索引 `index.json` 的下载地址 | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/index.json` | 核心 |
-| `GALE_PLUGIN_TAGGED_URL` | 覆盖插件市场 `tagged.json` 的下载地址 | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/tagged.json` | 核心 |
-| `GALE_PLUGIN_DIST_BASE` | 覆盖 `dist_path` 的拼接基址（主要用于自建镜像与测试） | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/` | 核心 |
+| `GALE_PLUGIN_INDEX_URL` | 覆盖插件市场索引 `index.json` 的下载地址 | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/index.json` | 核心 |
+| `GALE_PLUGIN_TAGGED_URL` | 覆盖插件市场 `tagged.json` 的下载地址 | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/tagged.json` | 核心 |
+| `GALE_PLUGIN_DIST_BASE` | 覆盖 `dist_path` 的拼接基址（主要用于自建镜像与测试） | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/` | 核心 |
 | `GALE_NO_PLUGIN_AUTO_UPDATE` | 设为任意值时，网关不再启动每小时一次的插件自动更新线程 | 未设置 (按插件策略自动更新) | 核心 |
 
 ---

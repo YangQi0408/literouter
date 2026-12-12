@@ -914,7 +914,7 @@ int main() {
         const std::vector<Plugin> installed{Plugin{.id = "codex-subscription"}};
         const auto market = parseMarket(200, R"({"entries": [
             {"id":"codex-subscription","kind":"provider","version":"0.5.1","source":"gale",
-             "url":"https://github.com/YangQi0408/gale/tree/main/plugins-market/codex-subscription"},
+             "url":"https://github.com/gale-labs/gale/tree/main/plugins-market/codex-subscription"},
             {"id":"model-map","kind":"middleware","version":"1.0.0","source":"magpie-community",
              "url":"https://github.com/x/tree/abc/packages/model-map"}
         ]})", installed);

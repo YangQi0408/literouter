@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           PREFIX="$HOME/.local-gale-test"
-          curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \
+          curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh \
             | bash -s -- --prefix "$PREFIX" --version "$TAG" --cli-only
           "$PREFIX/bin/gale" --version
           "$PREFIX/bin/gale" update --check --channel stable --china-mirror --json
@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           PREFIX="$HOME/.local-gale-test"
-          curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-macos.sh \
+          curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-macos.sh \
             | bash -s -- --prefix "$PREFIX" --version "$TAG"
           "$PREFIX/bin/gale" --version
           "$PREFIX/bin/gale" update --check --channel stable --china-mirror --json
@@ -57,7 +57,7 @@ jobs:
           $dir = "$env:TEMP\gale-verify"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $cli = "$dir\gale.exe"
-          Invoke-WebRequest -Uri "https://github.com/YangQi0408/gale/releases/download/$env:TAG/gale-$env:TAG-windows-x86_64.exe" -OutFile $cli
+          Invoke-WebRequest -Uri "https://github.com/gale-labs/gale/releases/download/$env:TAG/gale-$env:TAG-windows-x86_64.exe" -OutFile $cli
           & $cli --version
           & $cli update --check --channel stable --china-mirror --json
           & $cli update --force --version $env:TAG --json

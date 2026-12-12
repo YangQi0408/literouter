@@ -17,13 +17,13 @@ This document lists all environment variables supported by `gale`, their default
 | `NO_PROXY` / `no_proxy` | Comma-separated bypass list (domain suffixes, IPs, CIDR); matches connect directly | Unset (everything proxied) | Core |
 | `NO_COLOR` | Adheres to no-color.org; disables ANSI terminal colors when set | Unset (colors enabled) | CLI |
 | `GALE_RELEASE_BASE` | Mirror base URL for built-in update downloads and `install.sh` | GitHub Releases | Core / Scripts |
-| `GALE_UPDATE_API` | API base URL override for built-in release metadata queries | `https://api.github.com/repos/YangQi0408/gale` | Core |
+| `GALE_UPDATE_API` | API base URL override for built-in release metadata queries | `https://api.github.com/repos/gale-labs/gale` | Core |
 | `GALE_MIRRORS` | Set to `on` / `1` / `cn` to enable fallback GitHub mirror prefix resolution | Unset (disabled) | Core |
 | `GALE_GITHUB_MIRROR` | Custom GitHub mirror prefix used when `GALE_MIRRORS=on` | `https://gh-proxy.com` | Core |
 | `GALE_NO_UPDATE_CHECK` | Set to `1` to skip the desktop app's automatic startup update check | Unset (follows `server.check_updates`) | Desktop |
-| `GALE_PLUGIN_INDEX_URL` | Overrides the plugin market's `index.json` URL | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/index.json` | Core |
-| `GALE_PLUGIN_TAGGED_URL` | Overrides the plugin market's `tagged.json` URL | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/tagged.json` | Core |
-| `GALE_PLUGIN_DIST_BASE` | Overrides the base a `dist_path` is joined onto (self-hosted mirrors and tests) | `https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/` | Core |
+| `GALE_PLUGIN_INDEX_URL` | Overrides the plugin market's `index.json` URL | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/index.json` | Core |
+| `GALE_PLUGIN_TAGGED_URL` | Overrides the plugin market's `tagged.json` URL | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/tagged.json` | Core |
+| `GALE_PLUGIN_DIST_BASE` | Overrides the base a `dist_path` is joined onto (self-hosted mirrors and tests) | `https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/` | Core |
 | `GALE_NO_PLUGIN_AUTO_UPDATE` | Set to any value to skip the gateway's hourly plugin auto-update thread | Unset (per-plugin policy applies) | Core |
 
 ---

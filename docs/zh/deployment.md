@@ -44,13 +44,13 @@
 
 ```bash
 # 默认安装至 /usr/local（需 sudo 权限）
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
 
 # 若无 root 权限，装到当前用户目录
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # 同时安装并注册为 systemd 系统自启服务（仅 Linux）：
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 ```
 
 Linux 上脚本装的是**整包**：`PREFIX/bin/gale`（命令行）+ `PREFIX/lib/gale/`（桌面应用及其私有 loader/libc 闭包）+ 应用菜单项 `~/.local/share/applications/gale.desktop`。装完直接从菜单打开 `gale` 即可，不需要浏览器，也不需要手写 `.desktop`。
@@ -70,7 +70,7 @@ Linux 上脚本装的是**整包**：`PREFIX/bin/gale`（命令行）+ `PREFIX/l
 
 ### 方式 B：GitHub Releases 预编译包（Linux / macOS / Windows）
 
-如果你偏好手动管理，直接前往 [GitHub Releases](https://github.com/YangQi0408/gale/releases) 页面下载对应系统的产物。每个平台提供两种形式，**日常使用建议选带安装器的那个**：
+如果你偏好手动管理，直接前往 [GitHub Releases](https://github.com/gale-labs/gale/releases) 页面下载对应系统的产物。每个平台提供两种形式，**日常使用建议选带安装器的那个**：
 
 | 平台 | 推荐形式 | 说明 |
 |---|---|---|
@@ -141,7 +141,7 @@ macOS 与 Windows 的安装形态装的是**桌面应用**（原生窗口 + 托�
 
 **编译步骤**：
 ```bash
-git clone https://github.com/YangQi0408/gale.git
+git clone https://github.com/gale-labs/gale.git
 cd gale
 
 # 一键全量编译整个工作区（core 静态库 + cli 命令行前端）
@@ -290,7 +290,7 @@ mcpp build --workspace --release
 仓库提供了自动安装脚本。它会安装二进制、生成 LaunchAgent、立即启动，并设置为登录时自动启动：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-macos.sh \
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-macos.sh \
   | bash -s -- --service
 ```
 
@@ -358,7 +358,7 @@ curl http://127.0.0.1:8787/health
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 更稳妥的做法是先下载脚本，再执行：
@@ -401,7 +401,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Uninstal
 **直接拉取官方镜像（推荐）**。每次发布都会由 CI 用当次发布的 Linux 二进制打包镜像并推送到 GHCR，因此拉取只需几秒：
 
 ```bash
-docker pull ghcr.io/yangqi0408/gale:latest
+docker pull ghcr.io/gale-labs/gale:latest
 ```
 
 项目根目录提供了开箱即用的 [docker-compose.yml](../../docker-compose.yml)，它默认就指向这个镜像：
@@ -409,7 +409,7 @@ docker pull ghcr.io/yangqi0408/gale:latest
 ```yaml
 services:
   gale:
-    image: ghcr.io/yangqi0408/gale:latest
+    image: ghcr.io/gale-labs/gale:latest
     container_name: gale
     restart: unless-stopped
     # 强烈建议绑定到宿主机回环地址 127.0.0.1，避免无意暴露日志与提示词
@@ -555,7 +555,7 @@ ai.example.com {
 - **使用安装脚本更新**：
   直接重新执行安装脚本即可安全覆盖旧二进制，现有配置文件与历史遥测数据完全保留：
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
   ```
   如果运行了 systemd 服务，随后执行一次重启：
   ```bash
@@ -569,7 +569,7 @@ ai.example.com {
 
 若不再需要运行 `gale`，可通过脚本安全移除：
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 该命令会自动停止并移除 systemd 服务单元以及 `/usr/local/bin/gale` 二进制文件，保留您的配置文件（`/etc/gale`）与状态记录（`/var/lib/gale`）以防误删。若需彻底删除配置与数据，可手动清理上述两个目录。
 

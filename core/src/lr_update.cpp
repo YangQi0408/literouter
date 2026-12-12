@@ -49,9 +49,9 @@ namespace {
 namespace h = httplib;
 using json = nlohmann::json;
 
-constexpr std::string_view kDefaultUpdateApi = "https://api.github.com/repos/YangQi0408/gale";
-constexpr std::string_view kDefaultRepoWeb = "https://github.com/YangQi0408/gale";
-constexpr std::string_view kDefaultRepoRaw = "https://raw.githubusercontent.com/YangQi0408/gale";
+constexpr std::string_view kDefaultUpdateApi = "https://api.github.com/repos/gale-labs/gale";
+constexpr std::string_view kDefaultRepoWeb = "https://github.com/gale-labs/gale";
+constexpr std::string_view kDefaultRepoRaw = "https://raw.githubusercontent.com/gale-labs/gale";
 constexpr std::string_view kDefaultChannelsRef = "channels";
 constexpr std::string_view kReleaseSigningPublicKeyB64 =
     "QFlmu6Z2yYxXT0wNkHigUaMoCGm0t+I3QfBqILlbDMs=";
@@ -1603,7 +1603,7 @@ std::expected<UpdateDownloadResult, std::string> downloadAndVerifyUpdate(
     std::string attestation_note;
     std::string attest_base = trimTrailingSlash(std::string{attestation_api_base});
     if (attest_base.empty() && info.signature_verified &&
-        startsWith(info.asset.download_url, "https://github.com/YangQi0408/gale/")) {
+        startsWith(info.asset.download_url, "https://github.com/gale-labs/gale/")) {
         attest_base = std::string{kDefaultUpdateApi};
     }
     if (!attest_base.empty()) {

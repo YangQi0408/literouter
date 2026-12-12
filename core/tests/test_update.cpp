@@ -585,7 +585,7 @@ int main() {
             const std::string san_val = std::format("URI:{}", san_uri);
             addExt(leaf.get(), ca_cert.get(), NID_subject_alt_name, san_val.c_str());
             addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.1", oidc_issuer);
-            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.12", "https://github.com/YangQi0408/gale");
+            addCustomExt(leaf.get(), "1.3.6.1.4.1.57264.1.12", "https://github.com/gale-labs/gale");
             LR_CHECK(X509_sign(leaf.get(), ca_key.get(), EVP_sha256()) > 0);
 
             const std::string pt = "application/vnd.in-toto+json";
@@ -621,30 +621,30 @@ int main() {
         const std::string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
         const std::string good_bundle = makeBundle(
-            "https://github.com/YangQi0408/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://github.com/gale-labs/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
             "https://token.actions.githubusercontent.com",
             digest);
-        const auto ok = verifyBuildAttestationBundle(good_bundle, digest, "YangQi0408/gale", root_json);
+        const auto ok = verifyBuildAttestationBundle(good_bundle, digest, "gale-labs/gale", root_json);
         LR_CHECK_MSG(ok.has_value(), ok ? "" : ok.error());
 
         // Wrong digest must fail.
         LR_CHECK(!verifyBuildAttestationBundle(
             good_bundle, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "YangQi0408/gale", root_json).has_value());
+            "gale-labs/gale", root_json).has_value());
 
         // Wrong workflow SAN must fail.
         const std::string bad_san = makeBundle(
-            "https://github.com/YangQi0408/gale/.github/workflows/other.yml@refs/heads/main",
+            "https://github.com/gale-labs/gale/.github/workflows/other.yml@refs/heads/main",
             "https://token.actions.githubusercontent.com",
             digest);
-        LR_CHECK(!verifyBuildAttestationBundle(bad_san, digest, "YangQi0408/gale", root_json).has_value());
+        LR_CHECK(!verifyBuildAttestationBundle(bad_san, digest, "gale-labs/gale", root_json).has_value());
 
         // Wrong OIDC issuer must fail.
         const std::string bad_issuer = makeBundle(
-            "https://github.com/YangQi0408/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
+            "https://github.com/gale-labs/gale/.github/workflows/release.yml@refs/tags/v0.8.0",
             "https://evil.example.com",
             digest);
-        LR_CHECK(!verifyBuildAttestationBundle(bad_issuer, digest, "YangQi0408/gale", root_json).has_value());
+        LR_CHECK(!verifyBuildAttestationBundle(bad_issuer, digest, "gale-labs/gale", root_json).has_value());
     }
 
     return LR_SUMMARY("update engine");

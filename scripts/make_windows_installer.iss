@@ -36,7 +36,7 @@
   #define SourceApp ""
 #endif
 #define AppPublisher   "gale contributors"
-#define AppUrl         "https://github.com/YangQi0408/gale"
+#define AppUrl         "https://github.com/gale-labs/gale"
 #define AppExeName     "gale.exe"
 #define AppId          "{{8F3C2A16-5B7E-4D9A-9E41-2C6B7A0D3F58}"
 

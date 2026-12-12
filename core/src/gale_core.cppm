@@ -1647,7 +1647,7 @@ std::expected<std::string, std::string> lookupSha256Sums(std::string_view sums_t
 std::expected<void, std::string> verifyBuildAttestationBundle(
     std::string_view bundle_json,
     std::string_view expected_sha256_hex,
-    std::string_view expected_repo = "YangQi0408/gale",
+    std::string_view expected_repo = "gale-labs/gale",
     std::string_view trusted_root_json = {});
 
 // SemVer X.Y.Z comparison (leading 'v' ignored). Returns -1, 0, or +1.

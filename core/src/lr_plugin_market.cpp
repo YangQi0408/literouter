@@ -23,11 +23,11 @@ namespace fs = std::filesystem;
 constexpr std::string_view kCommunity = "https://github.com/magpie-community/plugins";
 constexpr std::string_view kRevision = "ab3b1942f080bf925964431931961f4b3ecdb7f0";
 constexpr std::string_view kDefaultIndexUrl =
-    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/index.json";
+    "https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/index.json";
 constexpr std::string_view kDefaultTaggedUrl =
-    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/tagged.json";
+    "https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/tagged.json";
 constexpr std::string_view kDefaultDistBase =
-    "https://raw.githubusercontent.com/YangQi0408/gale-plugins/dist/";
+    "https://raw.githubusercontent.com/gale-labs/gale-plugins/dist/";
 constexpr auto kCatalogTtl = std::chrono::minutes(10);
 constexpr std::size_t kMaxIndexBytes = 2 * 1024 * 1024;
 constexpr std::size_t kMaxPluginFileBytes = 512 * 1024;
@@ -144,7 +144,7 @@ json builtinEntries() {
     };
 #ifdef LR_MARKET_CODEX
     curated(kCodexPlugin, "provider", kVersion,
-            "https://github.com/YangQi0408/gale/tree/main/plugins-market/codex-subscription");
+            "https://github.com/gale-labs/gale/tree/main/plugins-market/codex-subscription");
 #endif
     for (const auto &entry : kCommunityEntries) {
         entries.push_back({{"id", entry.id}, {"name", entry.id}, {"kind", "middleware"},
@@ -155,11 +155,11 @@ json builtinEntries() {
     }
 #ifdef LR_MARKET_COMPACTOR
     curated(kCompactorPlugin, "middleware", kVersion,
-            "https://github.com/YangQi0408/gale/tree/main/plugins-market/context-compactor");
+            "https://github.com/gale-labs/gale/tree/main/plugins-market/context-compactor");
 #endif
 #ifdef LR_MARKET_EXAMPLE
     curated(kExample, "provider", kVersion,
-            "https://github.com/YangQi0408/gale/tree/main/examples/plugins/example-provider");
+            "https://github.com/gale-labs/gale/tree/main/examples/plugins/example-provider");
 #endif
     return entries;
 }

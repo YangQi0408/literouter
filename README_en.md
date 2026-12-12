@@ -53,13 +53,13 @@ Both share the same config and the same core; installing one does not affect the
 
 ### Option 1: Desktop App (recommended for individuals)
 
-Download the file for your platform from [GitHub Releases](https://github.com/YangQi0408/gale/releases):
+Download the file for your platform from [GitHub Releases](https://github.com/gale-labs/gale/releases):
 
 | Platform | Download | How to run |
 |---|---|---|
 | **macOS** (Apple Silicon, 14+) | `gale-<version>-macos-arm64-app.zip` | Unzip, drag `gale.app` into Applications; for an unnotarized build, run `xattr -dr com.apple.quarantine /Applications/gale.app` once before double-clicking |
 | **Windows** (x86_64) | `gale-<version>-windows-x86_64-setup.exe` | Run the installer (if SmartScreen prompts, click **More info → Run anyway**), then launch from the Start menu |
-| **Linux** (x86_64) | `gale-<version>-linux-x86_64.tar.gz` | One-line install: `curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`, or extract and run `gale-desktop` |
+| **Linux** (x86_64) | `gale-<version>-linux-x86_64.tar.gz` | One-line install: `curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh \| bash -s -- --prefix ~/.local`, or extract and run `gale-desktop` |
 
 On launch the gateway starts **in the same process**, the console opens as the app's own native window, and an icon appears in the tray. The default listener is `http://127.0.0.1:8787`; port `0` and HTTPS use the actual port and scheme. **No browser is involved**, and there is no web page.
 
@@ -67,7 +67,7 @@ On launch the gateway starts **in the same process**, the console opens as the a
 
 On Linux, `gale-desktop` is a launcher using the matching loader and shared libraries under `lib/desktop/`; keep the entire extracted directory. The tray icon needs a StatusNotifierWatcher (KDE, GNOME AppIndicator, or a tray-enabled panel); with no tray, closing the window exits the process. The standalone CLI links no graphics library and requires glibc 2.38+. macOS code signing is not notarization; ad-hoc or Developer ID signing alone is not advertised as notarized.
 
-`v0.8.1` ships the Material Design 3 native desktop console, built-in self-update verified with Ed25519 signatures and GitHub SLSA build attestations (`every`/`stable`/`daily` channels, custom mirror prefix, 504 Asset API fallback), one-click China mirror (jsDelivr), and a dynamic plugin marketplace backed by [`YangQi0408/gale-plugins`](https://github.com/YangQi0408/gale-plugins) with per-plugin auto-update. See [v0.8.1 release notes](docs/release-notes/v0.8.1.md) and the [packaging guide](scripts/README.md).
+`v0.8.1` ships the Material Design 3 native desktop console, built-in self-update verified with Ed25519 signatures and GitHub SLSA build attestations (`every`/`stable`/`daily` channels, custom mirror prefix, 504 Asset API fallback), one-click China mirror (jsDelivr), and a dynamic plugin marketplace backed by [`gale-labs/gale-plugins`](https://github.com/gale-labs/gale-plugins) with per-plugin auto-update. See [v0.8.1 release notes](docs/release-notes/v0.8.1.md) and the [packaging guide](scripts/README.md).
 
 The tray menu has two entries:
 
@@ -99,7 +99,7 @@ The entry goes in a **user-scoped** location you can delete by hand, no elevatio
 | Platform | Path |
 |---|---|
 | Linux | `~/.config/autostart/gale.desktop` |
-| macOS | `~/Library/LaunchAgents/io.github.yangqi0408.gale.plist` |
+| macOS | `~/Library/LaunchAgents/io.github.gale-labs.gale.plist` |
 | Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\gale.lnk` |
 
 **No system services, no PATH edits, no firewall rules, no registry Run keys.**
@@ -110,16 +110,16 @@ For servers and command-line users. This installs the `gale` CLI:
 
 ```bash
 # Install to /usr/local/bin (needs sudo)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
 
 # Install into your home directory, no root needed
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # Also register as a systemd service (Linux)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 
 # Uninstall (keeps config and telemetry)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 
 **Supported platforms**: Linux x86_64 and macOS Apple Silicon. Intel Macs are refused with a clear message (use Rosetta or build from source).
@@ -130,10 +130,10 @@ curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/instal
 
 ```powershell
 # Install to %LOCALAPPDATA%\gale
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1)))
 
 # Also register a scheduled task (start at login)
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 If you already installed the desktop app, the `-Service` path still works on its own — it is the "no tray, just run at boot" case.
@@ -142,7 +142,7 @@ If you already installed the desktop app, the `-Service` path still works on its
 
 ```bash
 # The published image, packaged by CI at release time (takes seconds)
-docker pull ghcr.io/yangqi0408/gale:latest
+docker pull ghcr.io/gale-labs/gale:latest
 
 # Bring it up (loopback binding, persistent config and state)
 docker compose up -d

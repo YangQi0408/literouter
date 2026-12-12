@@ -28,7 +28,7 @@ gale plugin install model-map
 1. 在自己的仓库保存 `gale.json`、JavaScript ES 模块、README 和许可证。README 写明所需版本、如何取得凭据、支持哪些接口、模型如何发现，以及哪些行为用真实服务验证过。用包内相对路径导入，不能依赖 Node.js 或 Bun API。
 2. 运行 `gale plugin add ./my-provider --id my-provider`，再对使用同一份配置的运行中代理执行 `gale plugin reload`。安装默认禁用，审查源码后启用；Provider 插件启用后到 **中转站 → 从插件添加** 选预设。
 3. 用本地模拟上游验证模型发现、普通响应、SSE 和错误处理，再按服务商支持的方式做真实测试。插件 `options` 是普通配置，不要放 API Key 或订阅令牌；普通 API Key 由 gale 的中转站配置管理，OAuth 令牌由宿主托管。脚本不能直接访问凭据、网络或文件。
-4. 可以直接发布带版本号的源码包，其他用户解压后安装。希望进入「发现」页，可向 [gale](https://github.com/YangQi0408/gale) 提交 PR，附固定版本的源码、许可证、中文和英文说明及验证结果。当前市场随 gale 构建发布，不会自动抓取用户仓库，也没有自助上架入口。
+4. 可以直接发布带版本号的源码包，其他用户解压后安装。希望进入「发现」页，可向 [gale](https://github.com/gale-labs/gale) 提交 PR，附固定版本的源码、许可证、中文和英文说明及验证结果。当前市场随 gale 构建发布，不会自动抓取用户仓库，也没有自助上架入口。
 
 Magpie 的做法可参考 [社区源码 `packages/`](https://github.com/magpie-community/plugins/tree/main/packages)、[市场清单 `registry.json`](https://github.com/magpie-community/plugins/blob/main/registry.json) 和 [发布分支 `dist`](https://github.com/magpie-community/plugins/tree/dist)：源码与市场索引分开，安装包发布到 npm 和 `dist`（后者带 SHA-512 校验）。Magpie 也会搜索 npm 和带 `magpie-plugin` topic 的独立 GitHub 仓库，列表不全来自一个仓库。这里参考的是开发、审核与发布流程，不是 Magpie 的插件运行接口。
 

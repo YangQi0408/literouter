@@ -92,7 +92,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key>              <string>gale</string>
     <key>CFBundleDisplayName</key>       <string>gale</string>
-    <key>CFBundleIdentifier</key>        <string>io.github.yangqi0408.gale</string>
+    <key>CFBundleIdentifier</key>        <string>io.github.gale-labs.gale</string>
     <key>CFBundleVersion</key>           <string>${NUMERIC_VERSION}</string>
     <key>CFBundleShortVersionString</key><string>${NUMERIC_VERSION}</string>
     <key>CFBundlePackageType</key>       <string>APPL</string>

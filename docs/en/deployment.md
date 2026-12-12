@@ -44,13 +44,13 @@ The repository provides an automated installation script for Linux x86_64 and ma
 
 ```bash
 # Default install to /usr/local (requires sudo)
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
 
 # Non-root installation under the home directory
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash -s -- --prefix ~/.local
 
 # Install and register as a systemd service automatically (Linux only):
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --service -y
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --service -y
 ```
 
 On Linux the script installs the **whole package**: `PREFIX/bin/gale` (command line), `PREFIX/lib/gale/` (the desktop app and its private loader/libc closure), and an application-menu entry at `~/.local/share/applications/gale.desktop`. Open `gale` from your menu afterwards — no browser, no hand-written `.desktop` file.
@@ -70,7 +70,7 @@ On Linux the script installs the **whole package**: `PREFIX/bin/gale` (command l
 
 ### Option B: GitHub Releases Prebuilt Binaries (Linux / macOS / Windows)
 
-For manual installation, head over to the [GitHub Releases](https://github.com/YangQi0408/gale/releases) page and download the artifact for your operating system. Each platform ships two forms — **the installer is the one to pick for everyday use**:
+For manual installation, head over to the [GitHub Releases](https://github.com/gale-labs/gale/releases) page and download the artifact for your operating system. Each platform ships two forms — **the installer is the one to pick for everyday use**:
 
 | Platform | Recommended | Notes |
 |---|---|---|
@@ -144,7 +144,7 @@ Developers or users on specialized architectures (like Linux arm64) can build fr
 
 **Build Steps**:
 ```bash
-git clone https://github.com/YangQi0408/gale.git
+git clone https://github.com/gale-labs/gale.git
 cd gale
 
 # Build entire workspace in release mode (core library + cli executable)
@@ -283,7 +283,7 @@ On macOS, configure a `launchd` user agent for automatic background startup on l
 The repository includes an installer that installs the binary, generates the LaunchAgent, starts it immediately, and enables it for future logins:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-macos.sh \
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-macos.sh \
   | bash -s -- --service
 ```
 
@@ -347,7 +347,7 @@ The repository includes a PowerShell installer that registers a per-user Task Sc
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install-windows.ps1))) -Service
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install-windows.ps1))) -Service
 ```
 
 For a checked-out repository or local binary:
@@ -385,7 +385,7 @@ For containerized hosts (Synology/QNAP NAS, Unraid, Proxmox, or cloud servers):
 **Pull the published image (recommended).** Every release has CI package the Linux binary it just published into an image on GHCR, so pulling takes seconds:
 
 ```bash
-docker pull ghcr.io/yangqi0408/gale:latest
+docker pull ghcr.io/gale-labs/gale:latest
 ```
 
 The included [docker-compose.yml](../../docker-compose.yml) already points at it:
@@ -393,7 +393,7 @@ The included [docker-compose.yml](../../docker-compose.yml) already points at it
 ```yaml
 services:
   gale:
-    image: ghcr.io/yangqi0408/gale:latest
+    image: ghcr.io/gale-labs/gale:latest
     container_name: gale
     restart: unless-stopped
     # Strongly recommended: bind to host loopback 127.0.0.1
@@ -539,7 +539,7 @@ ai.example.com {
 - **Via Installer Script**:
   Re-running the installation script safely replaces the binary while preserving your configuration and telemetry data:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | bash
   ```
   If running systemd, restart the service:
   ```bash
@@ -552,7 +552,7 @@ ai.example.com {
 ### Uninstallation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/YangQi0408/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/gale-labs/gale/main/scripts/install.sh | sudo bash -s -- --uninstall
 ```
 This safely disables and removes the systemd service and binary while preserving `/etc/gale` and `/var/lib/gale` against accidental data loss.
 
