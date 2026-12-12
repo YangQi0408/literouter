@@ -3756,6 +3756,25 @@ inline void setTargetName(RouteTarget &target, std::string_view kind, std::strin
     }
 }
 
+// Switches a route hop's target kind and seeds it with the first available
+// candidate of that kind so the hop does not lose its kind when its previous
+// name is cleared.
+inline void switchTargetKind(RouteTarget &target, std::string_view wanted,
+                             const std::vector<std::string> &providers,
+                             const std::vector<std::string> &groups,
+                             const std::vector<std::string> &routes) {
+    std::string fallback;
+    if (wanted == "group" && !groups.empty()) {
+        fallback = groups.front();
+    } else if (wanted == "route" && !routes.empty()) {
+        fallback = routes.front();
+    } else if (wanted == "provider" && !providers.empty()) {
+        fallback = providers.front();
+    }
+    setTargetName(target, wanted, std::move(fallback));
+    target.model.clear();
+}
+
 // What is wrong with one hop, in the words the operator needs. Empty when the
 // hop will serve. The server reports the same problems as `validation.issues`
 // with a `routes[i].targets[j]` path; a route card is read without scrolling to

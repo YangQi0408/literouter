@@ -1910,5 +1910,37 @@ int main() {
         LR_CHECK_MSG(err.empty(), err);
         LR_CHECK_MSG(written.find("\"check_updates\": false") != std::string::npos, written);
     }
+
+    LR_GROUP("switching route target kind seeds a valid group or route candidate");
+    {
+        RouteTarget hop;
+        hop.provider = "primary";
+        hop.model = "gpt-4o";
+        const std::vector<std::string> providers{"primary", "backup"};
+        const std::vector<std::string> groups{"pool-a", "pool-b"};
+        const std::vector<std::string> routes{"gpt-4o"};
+
+        switchTargetKind(hop, "group", providers, groups, routes);
+        LR_CHECK_EQ(targetKind(hop), std::string{"group"});
+        LR_CHECK_EQ(hop.group, std::string{"pool-a"});
+        LR_CHECK(hop.provider.empty());
+        LR_CHECK(hop.route.empty());
+        LR_CHECK(hop.model.empty());
+
+        switchTargetKind(hop, "route", providers, groups, routes);
+        LR_CHECK_EQ(targetKind(hop), std::string{"route"});
+        LR_CHECK_EQ(hop.route, std::string{"gpt-4o"});
+        LR_CHECK(hop.group.empty());
+
+        switchTargetKind(hop, "provider", providers, groups, routes);
+        LR_CHECK_EQ(targetKind(hop), std::string{"provider"});
+        LR_CHECK_EQ(hop.provider, std::string{"primary"});
+        LR_CHECK(hop.route.empty());
+
+        // Switching to group when no groups exist clears fields without crashing.
+        switchTargetKind(hop, "group", providers, {}, routes);
+        LR_CHECK(hop.provider.empty());
+        LR_CHECK(hop.group.empty());
+    }
     return LR_SUMMARY("desktop console logic");
 }

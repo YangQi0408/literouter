@@ -3388,6 +3388,13 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
     // the operator to type `relay · model` with a Unicode middle dot, which no
     // keyboard has, and a typo there silently pointed the route at nothing.
     auto chain = UseStateList(initial.targets);
+    std::vector<std::string> initial_kinds;
+    initial_kinds.reserve(initial.targets.size());
+    for (const auto &t : initial.targets) {
+        const std::string k = targetKind(t);
+        initial_kinds.push_back(k.empty() ? "provider" : k);
+    }
+    auto hop_kinds = UseStateList(std::move(initial_kinds));
 
     const std::vector<std::string> policies = routePolicyChoices(data.config_json);
     const std::string server_policy = routingPolicyOf(data.config_json);
@@ -3412,7 +3419,12 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
     Views hops;
     for (std::size_t i = 0; i < chain.Size(); ++i) {
         const RouteTarget target = chain.At(i);
-        const std::string kind = targetKind(target);
+        const std::string inferred_kind = targetKind(target);
+        const std::string kind =
+            !inferred_kind.empty()
+                ? inferred_kind
+                : (i < hop_kinds.Size() && !hop_kinds.At(i).empty() ? hop_kinds.At(i)
+                                                                    : std::string{"provider"});
         std::vector<std::string> names =
             kind == "group" ? groups : kind == "route" ? route_names : provider_ids;
         // A hop pointing at something that no longer exists keeps its name in
@@ -3420,6 +3432,9 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
         const std::string current = targetName(target);
         if (!current.empty() && std::ranges::find(names, current) == names.end()) {
             names.insert(names.begin(), current);
+        }
+        if (names.empty()) {
+            names.emplace_back();
         }
         std::vector<std::string> models{"", target.model};
         if (target.model.empty()) {
@@ -3430,8 +3445,9 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                 models.push_back(one);
             }
         }
-        const auto selected_name =
-            static_cast<std::size_t>(std::ranges::find(names, current) - names.begin());
+        const auto found_name = std::ranges::find(names, current);
+        const std::size_t selected_name =
+            found_name != names.end() ? static_cast<std::size_t>(found_name - names.begin()) : 0;
         const auto selected_model =
             static_cast<std::size_t>(std::ranges::find(models, target.model) - models.begin());
         const auto selected_policy =
@@ -3450,11 +3466,10 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                           RouteTarget next = chain.At(i);
                           const std::string wanted =
                               position == 1 ? "group" : position == 2 ? "route" : "provider";
-                          // The name does not survive a kind change: `primary`
-                          // is a relay id, not a group, and keeping it would
-                          // save a hop the server refuses.
-                          setTargetName(next, wanted, std::string{});
-                          next.model.clear();
+                          switchTargetKind(next, wanted, provider_ids, groups, route_names);
+                          if (i < hop_kinds.Size()) {
+                              hop_kinds.Set(i, wanted);
+                          }
                           chain.Set(i, std::move(next));
                       }));
         steps.Add(Select(names, selected_name, [](const std::string &item) {
@@ -3469,7 +3484,7 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                               return;
                           }
                           RouteTarget next = chain.At(i);
-                          setTargetName(next, kind.empty() ? "provider" : kind, names[position]);
+                          setTargetName(next, kind, names[position]);
                           chain.Set(i, std::move(next));
                       }));
         steps.Add(Select(models, selected_model, [](const std::string &item) {
@@ -3506,6 +3521,9 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                       .OnClick([=] {
                           if (i > 0) {
                               chain.Move(i, i - 1);
+                              if (i < hop_kinds.Size()) {
+                                  hop_kinds.Move(i, i - 1);
+                              }
                           }
                       }));
         steps.Add(IconButton(ImageVariant{icon(Ico::ArrowDown)}, tr({"Move down", "下移"}))
@@ -3513,10 +3531,18 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                       .OnClick([=] {
                           if (i + 1 < chain.Size()) {
                               chain.Move(i, i + 1);
+                              if (i + 1 < hop_kinds.Size()) {
+                                  hop_kinds.Move(i, i + 1);
+                              }
                           }
                       }));
         steps.Add(IconButton(ImageVariant{icon(Ico::Trash)}, tr({"Delete this hop", "删除这一跳"}))
-                      .OnClick([=] { chain.Erase(i); }));
+                      .OnClick([=] {
+                          chain.Erase(i);
+                          if (i < hop_kinds.Size()) {
+                              hop_kinds.Erase(i);
+                          }
+                      }));
 
         hops.Add(TonalCard(Column {
             Row { std::move(steps) }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::End)),
@@ -3566,6 +3592,7 @@ View EditRouteCard(std::size_t index, bool creating, PageData data, State<std::s
                     blank.provider = data.providers.front().id;
                 }
                 chain.PushBack(std::move(blank));
+                hop_kinds.PushBack("provider");
             }), true),
         }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Center)),
         ScrollView {
