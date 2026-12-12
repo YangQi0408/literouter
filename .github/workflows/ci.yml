@@ -5,8 +5,28 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/release-notes/**'
+      - 'README.md'
+      - 'README_en.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'THIRD_PARTY_NOTICES.md'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/release-notes/**'
+      - 'README.md'
+      - 'README_en.md'
+      - 'CHANGELOG.md'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'THIRD_PARTY_NOTICES.md'
   workflow_dispatch:
 
 concurrency:
@@ -121,12 +141,6 @@ jobs:
           mcpp --version
           mcpp self env
 
-      - name: Build core
-        run: mcpp build -p core
-
-      - name: Build cli
-        run: mcpp build -p cli
-
       # Temporary, and only until HuxerUI/HuxerUI#219 lands. windows-latest
       # moved its MSVC STL from 14.51 to 14.52.37025, where a defaulted
       # operator== on a 24-byte type sends std::ranges::find down
@@ -141,11 +155,8 @@ jobs:
           mcpp fetch -p desktop
           python scripts/patch_huxerui_msvc.py
 
-      # The desktop app links core, so it builds after it. Kept as its own step
-      # so a failure in HuxerUI's graphics closure reads as that and not as a
-      # failure of the product's own code.
-      - name: Build desktop
-        run: mcpp build -p desktop
+      - name: Build workspace
+        run: mcpp build --workspace
 
       - name: Test packaging helpers
         run: python3 -m unittest discover -s scripts/tests -v
